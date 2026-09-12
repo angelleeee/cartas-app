@@ -1,0 +1,35 @@
+import "dotenv/config";
+import express from "express";
+import cors from "cors";
+import { errorHandler } from "./middleware/errorHandler";
+
+import { productsRouter } from "./routes/products.routes";
+import { sellersRouter } from "./routes/sellers.routes";
+import { customersRouter } from "./routes/customers.routes";
+import { purchasesRouter } from "./routes/purchases.routes";
+import { ordersRouter } from "./routes/orders.routes";
+import { shipmentsRouter } from "./routes/shipments.routes";
+import { expensesRouter } from "./routes/expenses.routes";
+import { salesRouter } from "./routes/sales.routes";
+import { dashboardRouter } from "./routes/dashboard.routes";
+
+const app = express();
+app.use(cors());
+app.use(express.json());
+
+app.use("/products", productsRouter);
+app.use("/sellers", sellersRouter);
+app.use("/customers", customersRouter);
+app.use("/purchases", purchasesRouter);
+app.use("/orders", ordersRouter);
+app.use("/shipments", shipmentsRouter);
+app.use("/expenses", expensesRouter);
+app.use("/sales", salesRouter);
+app.use("/dashboard", dashboardRouter);
+
+app.get("/health", (_req, res) => res.json({ ok: true }));
+
+app.use(errorHandler);
+
+const PORT = process.env.PORT ?? 4000;
+app.listen(PORT, () => console.log(`API corriendo en http://localhost:${PORT}`));

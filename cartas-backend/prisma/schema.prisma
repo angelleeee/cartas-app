@@ -1,0 +1,318 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==========================================================
+// ENUMS
+// ==========================================================
+
+enum ProductType {
+  CARTA
+  ACCESORIO
+  GENERAL
+}
+
+enum ProductStatus {
+  EN_TRANSITO_DEPOSITO
+  EN_DEPOSITO
+  EN_TRANSITO_ARGENTINA
+  EN_ARGENTINA
+  DISPONIBLE
+  RESERVADO
+  VENDIDO
+}
+
+enum ShipmentType {
+  DEPOSITO // Card Hobby -> depósito en China (por vendedor/pedido)
+  INTERNACIONAL // depósito -> Argentina (Marítima / Aérea)
+}
+
+enum ShipmentMode {
+  MARITIMO
+  AEREO
+  OTRO
+}
+
+enum ShipmentStatus {
+  PENDIENTE
+  EN_TRANSITO
+  RECIBIDO
+}
+
+enum DistributionMethod {
+  POR_VALOR
+  POR_PESO
+  POR_CANTIDAD
+  MANUAL
+}
+
+enum Currency {
+  USD
+  ARS
+  CNY
+}
+
+enum ExpenseCategory {
+  ENVIO_CHINA_ARGENTINA
+  ENVIO_DENTRO_CHINA
+  COURIER
+  ADUANA
+  IMPUESTOS
+  EMBALAJE
+  COMISIONES
+  PLATAFORMA
+  OTROS
+  USO_PERSONAL
+}
+
+enum SaleChannel {
+  INSTAGRAM
+  WHATSAPP
+  MERCADO_LIBRE
+  PRESENCIAL
+  OTRO
+}
+
+enum PurchaseItemStatus {
+  COMPRADO
+  PAGADO
+  ENVIADO_DEPOSITO
+  RECIBIDO_DEPOSITO
+  INCLUIDO_EN_ENVIO
+  ENVIADO_ARGENTINA
+  RECIBIDO_ARGENTINA
+  DISPONIBLE
+  VENDIDO
+}
+
+// ==========================================================
+// ENTIDADES PRINCIPALES
+// ==========================================================
+
+model Seller {
+  id               String     @id @default(cuid())
+  name             String
+  platformUsername String?
+  platform         String?
+  country          String?
+  contact          String?
+  profileUrl       String?
+  reputation       String?
+  notes            String?
+  purchases        Purchase[]
+  createdAt        DateTime   @default(now())
+}
+
+model Customer {
+  id        String   @id @default(cuid())
+  name      String
+  contact   String?
+  notes     String?
+  sales     Sale[]
+  createdAt DateTime @default(now())
+}
+
+// Un solo modelo de Producto con campos opcionales por tipo (en vez de
+// tres tablas separadas): más simple de consultar y de mostrar en el
+// inventario, sin obligar a completar campos que no aplican.
+model Product {
+  id       String        @id @default(cuid())
+  type     ProductType
+  name     String
+  quantity Int           @default(1)
+  status   ProductStatus @default(EN_TRANSITO_DEPOSITO)
+  location String?
+  notes    String?
+  photoUrl String?
+  weightGrams Decimal?   @db.Decimal(10, 2) // usado para distribución "por peso"
+
+  // --- Campos específicos de CARTA ---
+  sport          String?
+  year           String?
+  brand          String?
+  set            String?
+  player         String?
+  team           String?
+  cardNumber     String?
+  insertName     String?
+  parallel       String?
+  serialNumber   String?
+  isSerialized   Boolean?
+  isGraded       Boolean?
+  gradingCompany String?
+  grade          String?
+  condition      String?
+
+  // --- Campos específicos de ACCESORIO ---
+  accessoryType String?
+  accessorySize String?
+
+  // --- Campos específicos de PRODUCTO GENERAL ---
+  category    String?
+  description String?
+
+  purchaseItems PurchaseItem[]
+  saleItems     SaleItem[]
+  distributions ShipmentDistribution[]
+  history       ProductHistory[]
+  expenses      Expense[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([type, status])
+  @@index([player])
+}
+
+model Purchase {
+  id           String             @id @default(cuid())
+  seller       Seller             @relation(fields: [sellerId], references: [id])
+  sellerId     String
+  order        Order?             @relation(fields: [orderId], references: [id])
+  orderId      String?
+  date         DateTime
+  currency     Currency
+  exchangeRate Decimal            @db.Decimal(14, 6) // a USD
+  status       PurchaseItemStatus @default(COMPRADO)
+  items        PurchaseItem[]
+  createdAt    DateTime           @default(now())
+}
+
+model PurchaseItem {
+  id                 String             @id @default(cuid())
+  purchase           Purchase           @relation(fields: [purchaseId], references: [id])
+  purchaseId         String
+  product            Product            @relation(fields: [productId], references: [id])
+  productId          String
+  quantity           Int                @default(1)
+  unitPriceOriginal  Decimal            @db.Decimal(14, 4) // en la moneda de la compra
+  totalPriceOriginal Decimal            @db.Decimal(14, 4)
+  unitPriceUsd       Decimal            @db.Decimal(14, 4) // calculado con el tipo de cambio de la compra
+  status             PurchaseItemStatus @default(COMPRADO)
+}
+
+model Order {
+  id         String     @id @default(cuid())
+  number     String     @unique
+  date       DateTime
+  status     String     @default("ABIERTO")
+  shipment   Shipment?  @relation(fields: [shipmentId], references: [id])
+  shipmentId String?
+  purchases  Purchase[]
+  expenses   Expense[]
+  notes      String?
+  createdAt  DateTime   @default(now())
+}
+
+model Shipment {
+  id                 String             @id @default(cuid())
+  name               String
+  type               ShipmentType
+  mode               ShipmentMode       @default(OTRO)
+  departureDate      DateTime?
+  arrivalDate        DateTime?
+  courier            String?
+  weightKg           Decimal?           @db.Decimal(10, 2)
+  volume             Decimal?           @db.Decimal(10, 2)
+  shippingCost       Decimal            @db.Decimal(14, 4)
+  currency           Currency           @default(USD)
+  exchangeRate       Decimal?           @db.Decimal(14, 6)
+  otherCosts         Decimal            @default(0) @db.Decimal(14, 4)
+  trackingNumber     String?
+  status             ShipmentStatus     @default(PENDIENTE)
+  // Método por defecto: DEPOSITO -> POR_CANTIDAD (así lo hacés vos).
+  // INTERNACIONAL no se distribuye por defecto (queda como gasto general);
+  // se puede forzar una distribución manual desde /shipments/:id/distribute.
+  distributionMethod DistributionMethod @default(POR_CANTIDAD)
+  autoDistribute     Boolean            @default(true)
+  notes              String?
+  orders             Order[]
+  distributions      ShipmentDistribution[]
+  expenses           Expense[]
+  createdAt          DateTime           @default(now())
+}
+
+model ShipmentDistribution {
+  id           String             @id @default(cuid())
+  shipment     Shipment           @relation(fields: [shipmentId], references: [id])
+  shipmentId   String
+  product      Product            @relation(fields: [productId], references: [id])
+  productId    String
+  method       DistributionMethod
+  assignedCostUsd Decimal         @db.Decimal(14, 4)
+  createdAt    DateTime           @default(now())
+
+  @@unique([shipmentId, productId])
+}
+
+model Expense {
+  id            String          @id @default(cuid())
+  category      ExpenseCategory
+  description   String?
+  amount        Decimal         @db.Decimal(14, 4)
+  currency      Currency
+  exchangeRate  Decimal?        @db.Decimal(14, 6)
+  amountUsd     Decimal         @db.Decimal(14, 4)
+  date          DateTime
+  isPersonal    Boolean         @default(false)
+  order         Order?          @relation(fields: [orderId], references: [id])
+  orderId       String?
+  shipment      Shipment?       @relation(fields: [shipmentId], references: [id])
+  shipmentId    String?
+  product       Product?        @relation(fields: [productId], references: [id])
+  productId     String?
+  receiptUrl    String?
+  notes         String?
+  createdAt     DateTime        @default(now())
+}
+
+model Sale {
+  id            String      @id @default(cuid())
+  date          DateTime
+  customer      Customer?   @relation(fields: [customerId], references: [id])
+  customerId    String?
+  currency      Currency
+  exchangeRate  Decimal?    @db.Decimal(14, 6)
+  paymentMethod String?
+  channel       SaleChannel
+  status        String      @default("CONFIRMADA")
+  items         SaleItem[]
+  notes         String?
+  createdAt     DateTime    @default(now())
+}
+
+model SaleItem {
+  id               String   @id @default(cuid())
+  sale             Sale     @relation(fields: [saleId], references: [id])
+  saleId           String
+  product          Product  @relation(fields: [productId], references: [id])
+  productId        String
+  quantity         Int      @default(1)
+  unitPriceOriginal Decimal @db.Decimal(14, 4)
+  unitPriceUsd     Decimal  @db.Decimal(14, 4)
+  costRealUsdSnapshot Decimal @db.Decimal(14, 4) // costo real "congelado" al vender
+  profitUsd        Decimal  @db.Decimal(14, 4)
+  marginPct        Decimal  @db.Decimal(6, 2)
+}
+
+model ProductHistory {
+  id        String   @id @default(cuid())
+  product   Product  @relation(fields: [productId], references: [id])
+  productId String
+  date      DateTime @default(now())
+  event     String
+  detail    String?
+}
+
+model ExchangeRate {
+  id           String   @id @default(cuid())
+  fromCurrency Currency
+  toCurrency   Currency @default(USD)
+  rate         Decimal  @db.Decimal(14, 6)
+  date         DateTime @default(now())
+}

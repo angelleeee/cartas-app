@@ -1,0 +1,157 @@
+import { prisma } from "../lib/prisma";
+import { DistributionMethod, ShipmentType } from "@prisma/client";
+import { toUsd, round4 } from "./currency.service";
+
+/**
+ * Junta todos los PurchaseItem (y sus Product) que cuelgan de los Orders
+ * asociados a un Shipment. Esto sirve tanto para un envío DEPOSITO
+ * (Card Hobby -> depósito, uno o varios pedidos de un mismo vendedor)
+ * como para un envío INTERNACIONAL (Marítima/Aérea, que agrupa pedidos).
+ */
+async function getShipmentItems(shipmentId: string) {
+  const shipment = await prisma.shipment.findUniqueOrThrow({
+    where: { id: shipmentId },
+    include: {
+      orders: {
+        include: {
+          purchases: {
+            include: { items: { include: { product: true } } },
+          },
+        },
+      },
+    },
+  });
+
+  const items = shipment.orders.flatMap((order) =>
+    order.purchases.flatMap((purchase) => purchase.items)
+  );
+
+  return { shipment, items };
+}
+
+/**
+ * Distribuye el costo de un envío entre los productos que agrupa.
+ *
+ * Por defecto, según tu proceso real:
+ *  - Envíos tipo DEPOSITO (Card Hobby -> depósito): se distribuyen
+ *    POR_CANTIDAD -> costo total del envío / cantidad total de cartas
+ *    compradas en ese pedido. Esto corre automáticamente si
+ *    shipment.autoDistribute = true.
+ *  - Envíos tipo INTERNACIONAL (Marítima/Aérea): NO se distribuyen
+ *    por defecto, quedan como gasto general del negocio. Si en algún
+ *    momento querés repartirlos entre productos, llamá a este mismo
+ *    método pasando `force: true` y el método que prefieras.
+ */
+export async function distributeShipmentCost(
+  shipmentId: string,
+  opts: { force?: boolean; method?: DistributionMethod; manualAssignments?: Record<string, number> } = {}
+) {
+  const { shipment, items } = await getShipmentItems(shipmentId);
+
+  if (shipment.type === ShipmentType.INTERNACIONAL && !shipment.autoDistribute && !opts.force) {
+    return { distributed: false, reason: "Envío internacional: no se distribuye por defecto." };
+  }
+
+  const method = opts.method ?? shipment.distributionMethod;
+  const totalCostUsd = round4(
+    toUsd(Number(shipment.shippingCost), shipment.exchangeRate ? Number(shipment.exchangeRate) : 1, shipment.currency) +
+      toUsd(Number(shipment.otherCosts), shipment.exchangeRate ? Number(shipment.exchangeRate) : 1, shipment.currency)
+  );
+
+  if (items.length === 0) {
+    return { distributed: false, reason: "El envío no tiene productos asociados todavía." };
+  }
+
+  let weights: { productId: string; weight: number }[] = [];
+
+  switch (method) {
+    case DistributionMethod.POR_CANTIDAD: {
+      weights = items.map((i) => ({ productId: i.productId, weight: i.quantity }));
+      break;
+    }
+    case DistributionMethod.POR_VALOR: {
+      weights = items.map((i) => ({ productId: i.productId, weight: i.quantity * Number(i.unitPriceUsd) }));
+      break;
+    }
+    case DistributionMethod.POR_PESO: {
+      weights = items.map((i) => ({
+        productId: i.productId,
+        weight: i.quantity * Number(i.product.weightGrams ?? 0),
+      }));
+      // Si ningún producto tiene peso cargado, cae a POR_CANTIDAD para no dividir por cero.
+      if (weights.every((w) => w.weight === 0)) {
+        weights = items.map((i) => ({ productId: i.productId, weight: i.quantity }));
+      }
+      break;
+    }
+    case DistributionMethod.MANUAL: {
+      if (!opts.manualAssignments) {
+        throw new Error("Distribución MANUAL requiere manualAssignments: { productId: montoUsd }");
+      }
+      const rows = Object.entries(opts.manualAssignments).map(([productId, assignedCostUsd]) => ({
+        shipmentId,
+        productId,
+        method,
+        assignedCostUsd,
+      }));
+      await prisma.$transaction([
+        prisma.shipmentDistribution.deleteMany({ where: { shipmentId } }),
+        ...rows.map((r) =>
+          prisma.shipmentDistribution.create({ data: r })
+        ),
+      ]);
+      return { distributed: true, method, totalCostUsd, rows };
+    }
+  }
+
+  const totalWeight = weights.reduce((acc, w) => acc + w.weight, 0);
+  if (totalWeight === 0) {
+    return { distributed: false, reason: "No se pudo calcular la distribución (peso total = 0)." };
+  }
+
+  const rows = weights.map((w) => ({
+    shipmentId,
+    productId: w.productId,
+    method,
+    assignedCostUsd: round4((w.weight / totalWeight) * totalCostUsd),
+  }));
+
+  await prisma.$transaction([
+    prisma.shipmentDistribution.deleteMany({ where: { shipmentId } }),
+    ...rows.map((r) => prisma.shipmentDistribution.create({ data: r })),
+  ]);
+
+  return { distributed: true, method, totalCostUsd, rows };
+}
+
+/**
+ * Costo real de un producto = precio de compra (convertido a USD)
+ * + parte proporcional de envíos DEPOSITO distribuidos
+ * + gastos específicos asociados al producto (no personales)
+ *
+ * Los envíos INTERNACIONAL solo entran acá si en algún momento se
+ * distribuyeron manualmente (ver distributeShipmentCost con force:true).
+ */
+export async function calcularCostoReal(productId: string) {
+  const [purchaseItems, distributions, expenses] = await Promise.all([
+    prisma.purchaseItem.findMany({ where: { productId } }),
+    prisma.shipmentDistribution.findMany({ where: { productId } }),
+    prisma.expense.findMany({ where: { productId, isPersonal: false } }),
+  ]);
+
+  const compraUsd = purchaseItems.reduce((acc, i) => acc + i.quantity * Number(i.unitPriceUsd), 0);
+  const envioUsd = distributions.reduce((acc, d) => acc + Number(d.assignedCostUsd), 0);
+  const gastosUsd = expenses.reduce((acc, e) => acc + Number(e.amountUsd), 0);
+
+  const costoRealTotalUsd = round4(compraUsd + envioUsd + gastosUsd);
+  const quantity = purchaseItems.reduce((acc, i) => acc + i.quantity, 0) || 1;
+
+  return {
+    productId,
+    compraUsd: round4(compraUsd),
+    envioUsd: round4(envioUsd),
+    gastosUsd: round4(gastosUsd),
+    costoRealTotalUsd,
+    costoRealUnitarioUsd: round4(costoRealTotalUsd / quantity),
+  };
+}
