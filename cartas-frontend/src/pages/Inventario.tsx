@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
+import { CARD_CATEGORIES } from "../api/types";
 import type { Product, ProductStatus, ProductType } from "../api/types";
 import { TopBar } from "../components/TopBar";
+import { Modal } from "../components/Modal";
+import { ComboBox } from "../components/ComboBox";
 
 const STATUS_LABEL: Record<ProductStatus, string> = {
   EN_TRANSITO_DEPOSITO: "En tránsito al depósito",
@@ -13,30 +16,93 @@ const STATUS_LABEL: Record<ProductStatus, string> = {
   VENDIDO: "Vendido",
 };
 
+interface Facets {
+  player: string[];
+  set: string[];
+  insertName: string[];
+  parallel: string[];
+}
+
 export function Inventario() {
   const [products, setProducts] = useState<Product[]>([]);
   const [search, setSearch] = useState("");
   const [type, setType] = useState<ProductType | "">("");
   const [status, setStatus] = useState<ProductStatus | "">("");
+  const [player, setPlayer] = useState("");
+  const [sport, setSport] = useState("");
+  const [set, setSet] = useState("");
+  const [insertName, setInsertName] = useState("");
+  const [parallel, setParallel] = useState("");
+  const [facets, setFacets] = useState<Facets>({ player: [], set: [], insertName: [], parallel: [] });
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [editing, setEditing] = useState<Product | null>(null);
 
   function load() {
     const params = new URLSearchParams();
     if (search) params.set("search", search);
     if (type) params.set("type", type);
     if (status) params.set("status", status);
+    if (player) params.set("player", player);
+    if (sport) params.set("sport", sport);
+    if (set) params.set("set", set);
+    if (insertName) params.set("insertName", insertName);
+    if (parallel) params.set("parallel", parallel);
     setLoading(true);
+    setError(null);
     api
       .get<Product[]>(`/products?${params.toString()}`)
       .then(setProducts)
+      .catch((err) => setError(err instanceof Error ? err.message : "No se pudo cargar el inventario."))
       .finally(() => setLoading(false));
   }
+
+  useEffect(() => {
+    api.get<Facets>("/products/facets").catch(() => undefined).then((f) => f && setFacets(f));
+  }, []);
 
   useEffect(() => {
     const t = setTimeout(load, 250); // debounce de la búsqueda
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search, type, status]);
+  }, [search, type, status, player, sport, set, insertName, parallel]);
+
+  const limpiarFiltros = () => {
+    setPlayer("");
+    setSport("");
+    setSet("");
+    setInsertName("");
+    setParallel("");
+  };
+  const hayFiltrosDeCarta = player || sport || set || insertName || parallel;
+
+  async function guardarEdicion(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editing) return;
+    setError(null);
+    try {
+      await api.put(`/products/${editing.id}`, {
+        name: editing.name,
+        quantity: editing.quantity,
+        status: editing.status,
+      });
+      setEditing(null);
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo guardar el producto.");
+    }
+  }
+
+  async function eliminar(p: Product) {
+    setError(null);
+    if (!confirm(`¿Eliminar "${p.name}"? Esta acción no se puede deshacer.`)) return;
+    try {
+      await api.del(`/products/${p.id}`);
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo eliminar el producto.");
+    }
+  }
 
   return (
     <div>
@@ -73,6 +139,63 @@ export function Inventario() {
         </select>
       </div>
 
+      <div className="flex flex-wrap gap-3 mb-4">
+        <ComboBox
+          value={player}
+          onChange={setPlayer}
+          options={facets.player}
+          placeholder="Jugador"
+          className="border border-border rounded-md px-3 py-2 text-sm bg-surface w-44 focus:outline-none focus:ring-2 focus:ring-gold/40"
+        />
+        <select
+          value={sport}
+          onChange={(e) => setSport(e.target.value)}
+          className="border border-border rounded-md px-3 py-2 text-sm bg-surface"
+        >
+          <option value="">Todas las categorías</option>
+          {CARD_CATEGORIES.map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </select>
+        <ComboBox
+          value={set}
+          onChange={setSet}
+          options={facets.set}
+          placeholder="Colección"
+          className="border border-border rounded-md px-3 py-2 text-sm bg-surface w-44 focus:outline-none focus:ring-2 focus:ring-gold/40"
+        />
+        <ComboBox
+          value={insertName}
+          onChange={setInsertName}
+          options={facets.insertName}
+          placeholder="Insert"
+          className="border border-border rounded-md px-3 py-2 text-sm bg-surface w-40 focus:outline-none focus:ring-2 focus:ring-gold/40"
+        />
+        <ComboBox
+          value={parallel}
+          onChange={setParallel}
+          options={facets.parallel}
+          placeholder="Paralela"
+          className="border border-border rounded-md px-3 py-2 text-sm bg-surface w-40 focus:outline-none focus:ring-2 focus:ring-gold/40"
+        />
+        {hayFiltrosDeCarta && (
+          <button
+            onClick={limpiarFiltros}
+            className="text-xs text-ink-muted hover:text-ink px-2"
+          >
+            Limpiar filtros de carta
+          </button>
+        )}
+      </div>
+
+      {error && (
+        <div className="mb-4 text-sm text-red-700 bg-red-50 border border-red-200 rounded-md px-3 py-2">
+          {error}
+        </div>
+      )}
+
       <div className="bg-surface border border-border rounded-lg overflow-hidden">
         <table className="w-full text-sm">
           <thead className="bg-paper border-b border-border text-left text-ink-muted">
@@ -81,6 +204,7 @@ export function Inventario() {
               <th className="px-4 py-2.5 font-medium">Jugador / detalle</th>
               <th className="px-4 py-2.5 font-medium">Cantidad</th>
               <th className="px-4 py-2.5 font-medium">Estado</th>
+              <th className="px-4 py-2.5 font-medium text-right">Acciones</th>
             </tr>
           </thead>
           <tbody>
@@ -96,11 +220,27 @@ export function Inventario() {
                     {STATUS_LABEL[p.status]}
                   </span>
                 </td>
+                <td className="px-4 py-2.5 text-right">
+                  <button
+                    onClick={() => setEditing(p)}
+                    className="text-ink-muted hover:text-ink mr-3"
+                    title="Editar"
+                  >
+                    ✎
+                  </button>
+                  <button
+                    onClick={() => eliminar(p)}
+                    className="text-ink-muted hover:text-red-600"
+                    title="Eliminar"
+                  >
+                    ✕
+                  </button>
+                </td>
               </tr>
             ))}
             {!loading && products.length === 0 && (
               <tr>
-                <td colSpan={4} className="px-4 py-8 text-center text-ink-muted">
+                <td colSpan={5} className="px-4 py-8 text-center text-ink-muted">
                   No hay productos que coincidan con la búsqueda.
                 </td>
               </tr>
@@ -108,6 +248,57 @@ export function Inventario() {
           </tbody>
         </table>
       </div>
+
+      {editing && (
+        <Modal title="Editar producto" onClose={() => setEditing(null)}>
+          <form onSubmit={guardarEdicion} className="space-y-3">
+            <label className="block text-sm">
+              <span className="text-ink-muted">Nombre</span>
+              <input
+                value={editing.name}
+                onChange={(e) => setEditing({ ...editing, name: e.target.value })}
+                className="mt-1 w-full border border-border rounded-md px-3 py-2 text-sm bg-surface"
+              />
+            </label>
+            <label className="block text-sm">
+              <span className="text-ink-muted">Cantidad</span>
+              <input
+                type="number"
+                min={0}
+                value={editing.quantity}
+                onChange={(e) => setEditing({ ...editing, quantity: Number(e.target.value) })}
+                className="mt-1 w-full border border-border rounded-md px-3 py-2 text-sm bg-surface"
+              />
+            </label>
+            <label className="block text-sm">
+              <span className="text-ink-muted">Estado</span>
+              <select
+                value={editing.status}
+                onChange={(e) => setEditing({ ...editing, status: e.target.value as ProductStatus })}
+                className="mt-1 w-full border border-border rounded-md px-3 py-2 text-sm bg-surface"
+              >
+                {Object.entries(STATUS_LABEL).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditing(null)}
+                className="border border-border rounded-md px-4 py-2 text-sm hover:bg-paper"
+              >
+                Cancelar
+              </button>
+              <button className="bg-ink text-white rounded-md px-4 py-2 text-sm font-medium hover:bg-ink-soft">
+                Guardar
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
     </div>
   );
 }

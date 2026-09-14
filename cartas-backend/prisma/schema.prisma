@@ -28,8 +28,9 @@ enum ProductStatus {
 }
 
 enum ShipmentType {
-  DEPOSITO // Card Hobby -> depósito en China (por vendedor/pedido)
-  INTERNACIONAL // depósito -> Argentina (Marítima / Aérea)
+  DEPOSITO // Card Hobby -> depósito en China (uno por vendedor)
+  DEPOSITO_COURIER // depósito -> lugar del courier (dentro de China)
+  INTERNACIONAL // courier -> Argentina (Marítima / Aérea)
 }
 
 enum ShipmentMode {
@@ -86,6 +87,7 @@ enum PurchaseItemStatus {
   INCLUIDO_EN_ENVIO
   ENVIADO_ARGENTINA
   RECIBIDO_ARGENTINA
+  NO_LLEGADO // se esperaba la carta pero no llegó (posible problema)
   DISPONIBLE
   VENDIDO
 }
@@ -96,7 +98,7 @@ enum PurchaseItemStatus {
 
 model Seller {
   id               String     @id @default(cuid())
-  name             String
+  name             String     @unique // No se permiten dos vendedores con el mismo nombre.
   platformUsername String?
   platform         String?
   country          String?
@@ -105,6 +107,7 @@ model Seller {
   reputation       String?
   notes            String?
   purchases        Purchase[]
+  shipments        Shipment[]
   createdAt        DateTime   @default(now())
 }
 
@@ -230,6 +233,9 @@ model Shipment {
   // se puede forzar una distribución manual desde /shipments/:id/distribute.
   distributionMethod DistributionMethod @default(POR_CANTIDAD)
   autoDistribute     Boolean            @default(true)
+  // Solo para el tramo Cardhobby -> depósito: de qué vendedor es ese envío.
+  seller             Seller?            @relation(fields: [sellerId], references: [id])
+  sellerId           String?
   notes              String?
   orders             Order[]
   distributions      ShipmentDistribution[]
@@ -273,14 +279,19 @@ model Expense {
 
 model Sale {
   id            String      @id @default(cuid())
-  date          DateTime
+  date          DateTime // fecha en que se acordó/anotó la venta
   customer      Customer?   @relation(fields: [customerId], references: [id])
   customerId    String?
+  // Comprador anotado "al lado" de la carta (flujo rápido, sin crear Customer).
+  buyerName     String?
+  buyerContact  String? // WhatsApp u otro contacto
   currency      Currency
   exchangeRate  Decimal?    @db.Decimal(14, 6)
   paymentMethod String?
   channel       SaleChannel
+  // PENDIENTE (vendida, esperando pago) | PAGADO (cobrada, cuenta como ingreso)
   status        String      @default("CONFIRMADA")
+  paidDate      DateTime? // fecha en que efectivamente pagó
   items         SaleItem[]
   notes         String?
   createdAt     DateTime    @default(now())
@@ -315,4 +326,45 @@ model ExchangeRate {
   toCurrency   Currency @default(USD)
   rate         Decimal  @db.Decimal(14, 6)
   date         DateTime @default(now())
+}
+
+// ==========================================================
+// CHECKLIST DE REFERENCIA (estilo Beckett)
+// ==========================================================
+// Estructura jerárquica para alimentar los selectores contextuales del
+// formulario de compras: cada Colección (set) tiene SUS inserts y SUS
+// paralelas. Se autocompleta con cada carta cargada y se puede enriquecer
+// importando un checklist. Es solo referencia: el Product sigue guardando
+// sus strings (sport/set/insertName/parallel) como snapshot.
+
+model CardSet {
+  id        String         @id @default(cuid())
+  name      String         @unique // ej: "2023 Panini Prizm"
+  sport     String? // ej: "Fútbol", "NBA", "F1"
+  year      String?
+  brand     String?
+  inserts   CardInsert[]
+  parallels CardParallel[]
+  createdAt DateTime       @default(now())
+
+  @@index([sport])
+}
+
+model CardInsert {
+  id    String  @id @default(cuid())
+  set   CardSet @relation(fields: [setId], references: [id], onDelete: Cascade)
+  setId String
+  name  String // ej: "Base", "Downtown", "Color Blast"
+
+  @@unique([setId, name])
+}
+
+model CardParallel {
+  id       String  @id @default(cuid())
+  set      CardSet @relation(fields: [setId], references: [id], onDelete: Cascade)
+  setId    String
+  name     String // ej: "Silver", "Gold", "Black 1/1"
+  numbered String? // tirada, ej: "/10", "1/1" (opcional)
+
+  @@unique([setId, name])
 }

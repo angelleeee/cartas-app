@@ -1,5 +1,10 @@
 import { NextFunction, Request, Response } from "express";
 
+/** Crea un Error con un código de estado HTTP para devolver respuestas claras. */
+export function httpError(statusCode: number, message: string) {
+  return Object.assign(new Error(message), { statusCode });
+}
+
 export function asyncHandler(fn: (req: Request, res: Response, next: NextFunction) => Promise<any>) {
   return (req: Request, res: Response, next: NextFunction) => {
     fn(req, res, next).catch(next);

@@ -26,11 +26,19 @@ expensesRouter.get(
 expensesRouter.post(
   "/",
   asyncHandler(async (req, res) => {
-    const { amount, currency, exchangeRate, ...rest } = req.body;
+    const { amount, currency, exchangeRate, date, ...rest } = req.body;
     const amountUsd = toUsd(amount, exchangeRate ?? 1, currency);
     const expense = await prisma.expense.create({
-      data: { ...rest, amount, currency, exchangeRate, amountUsd },
+      data: { ...rest, date: date ? new Date(date) : new Date(), amount, currency, exchangeRate, amountUsd },
     });
     res.status(201).json(expense);
+  })
+);
+
+expensesRouter.delete(
+  "/:id",
+  asyncHandler(async (req, res) => {
+    await prisma.expense.delete({ where: { id: req.params.id } });
+    res.status(204).send();
   })
 );

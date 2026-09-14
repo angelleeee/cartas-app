@@ -1,8 +1,23 @@
 import { Router } from "express";
 import { prisma } from "../lib/prisma";
-import { asyncHandler } from "../middleware/errorHandler";
+import { asyncHandler, httpError } from "../middleware/errorHandler";
 
 export const sellersRouter = Router();
+
+/**
+ * Un vendedor se considera duplicado si tiene el MISMO nombre que otro ya
+ * cargado (comparación sin distinguir mayúsculas ni espacios al borde).
+ * `ignoreId` permite editar un vendedor sin que choque consigo mismo.
+ */
+async function findDuplicateSeller(name?: string | null, ignoreId?: string) {
+  if (!name?.trim()) return null;
+  return prisma.seller.findFirst({
+    where: {
+      name: { equals: name.trim(), mode: "insensitive" },
+      ...(ignoreId ? { id: { not: ignoreId } } : {}),
+    },
+  });
+}
 
 sellersRouter.get(
   "/",
@@ -40,6 +55,11 @@ sellersRouter.get(
 sellersRouter.post(
   "/",
   asyncHandler(async (req, res) => {
+    const { name } = req.body as { name?: string };
+    const duplicado = await findDuplicateSeller(name);
+    if (duplicado) {
+      throw httpError(409, `Ya existe un vendedor con el nombre "${duplicado.name}".`);
+    }
     res.status(201).json(await prisma.seller.create({ data: req.body }));
   })
 );
@@ -47,6 +67,29 @@ sellersRouter.post(
 sellersRouter.put(
   "/:id",
   asyncHandler(async (req, res) => {
+    const { name } = req.body as { name?: string };
+    const duplicado = await findDuplicateSeller(name, req.params.id);
+    if (duplicado) {
+      throw httpError(409, `Ya existe otro vendedor con el nombre "${duplicado.name}".`);
+    }
     res.json(await prisma.seller.update({ where: { id: req.params.id }, data: req.body }));
+  })
+);
+
+// DELETE /sellers/:id -> elimina un vendedor.
+// No se permite borrar si el vendedor ya tiene compras cargadas (se perdería
+// el historial). En ese caso se devuelve un error claro.
+sellersRouter.delete(
+  "/:id",
+  asyncHandler(async (req, res) => {
+    const comprasAsociadas = await prisma.purchase.count({ where: { sellerId: req.params.id } });
+    if (comprasAsociadas > 0) {
+      throw httpError(
+        409,
+        `No se puede eliminar: el vendedor tiene ${comprasAsociadas} compra(s) asociada(s). Eliminá o reasigná esas compras primero.`
+      );
+    }
+    await prisma.seller.delete({ where: { id: req.params.id } });
+    res.status(204).send();
   })
 );

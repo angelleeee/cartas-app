@@ -2,9 +2,9 @@ import { NavLink } from "react-router-dom";
 
 const NAV = [
   { to: "/", label: "Dashboard", end: true },
+  { to: "/estadisticas", label: "Estadísticas" },
   { to: "/inventario", label: "Inventario" },
   { to: "/compras", label: "Compras" },
-  { to: "/pedidos", label: "Pedidos" },
   { to: "/envios", label: "Envíos" },
   { to: "/ventas", label: "Ventas" },
   { to: "/gastos", label: "Gastos" },

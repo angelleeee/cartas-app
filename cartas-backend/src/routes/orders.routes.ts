@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { prisma } from "../lib/prisma";
-import { asyncHandler } from "../middleware/errorHandler";
+import { asyncHandler, httpError } from "../middleware/errorHandler";
 
 export const ordersRouter = Router();
 
@@ -56,5 +56,21 @@ ordersRouter.put(
   "/:id",
   asyncHandler(async (req, res) => {
     res.json(await prisma.order.update({ where: { id: req.params.id }, data: req.body }));
+  })
+);
+
+// DELETE /orders/:id -> bloqueado si el pedido tiene compras asociadas.
+ordersRouter.delete(
+  "/:id",
+  asyncHandler(async (req, res) => {
+    const compras = await prisma.purchase.count({ where: { orderId: req.params.id } });
+    if (compras > 0) {
+      throw httpError(
+        409,
+        `No se puede eliminar: el pedido tiene ${compras} compra(s) asociada(s). Quitá o reasigná esas compras primero.`
+      );
+    }
+    await prisma.order.delete({ where: { id: req.params.id } });
+    res.status(204).send();
   })
 );

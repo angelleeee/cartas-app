@@ -9,11 +9,27 @@ export type ProductStatus =
   | "VENDIDO";
 
 export type Currency = "USD" | "ARS" | "CNY";
-export type ShipmentType = "DEPOSITO" | "INTERNACIONAL";
+export type PurchaseItemStatus =
+  | "COMPRADO"
+  | "PAGADO"
+  | "ENVIADO_DEPOSITO"
+  | "RECIBIDO_DEPOSITO"
+  | "INCLUIDO_EN_ENVIO"
+  | "ENVIADO_ARGENTINA"
+  | "RECIBIDO_ARGENTINA"
+  | "NO_LLEGADO"
+  | "DISPONIBLE"
+  | "VENDIDO";
+export type ShipmentType = "DEPOSITO" | "DEPOSITO_COURIER" | "INTERNACIONAL";
 export type ShipmentMode = "MARITIMO" | "AEREO" | "OTRO";
 export type ShipmentStatus = "PENDIENTE" | "EN_TRANSITO" | "RECIBIDO";
 export type DistributionMethod = "POR_VALOR" | "POR_PESO" | "POR_CANTIDAD" | "MANUAL";
 export type SaleChannel = "INSTAGRAM" | "WHATSAPP" | "MERCADO_LIBRE" | "PRESENCIAL" | "OTRO";
+
+// Categorías fijas de cartas (se guardan en Product.sport). Se usan tanto
+// para el selector de carga como para el filtro de inventario.
+export const CARD_CATEGORIES = ["Fútbol", "Básquet", "Pokémon", "Tenis", "Fórmula 1", "Otros"] as const;
+export type CardCategory = (typeof CARD_CATEGORIES)[number];
 
 export interface Product {
   id: string;
@@ -37,6 +53,7 @@ export interface Seller {
   id: string;
   name: string;
   platform?: string | null;
+  platformUsername?: string | null;
   country?: string | null;
   contact?: string | null;
   resumen?: {
@@ -73,10 +90,51 @@ export interface Shipment {
   shippingCost: number;
   otherCosts: number;
   currency: Currency;
+  exchangeRate?: number | null;
+  sellerId?: string | null;
+  seller?: { id: string; name: string } | null;
   distributionMethod: DistributionMethod;
   autoDistribute: boolean;
   trackingNumber?: string | null;
   createdAt: string;
+}
+
+export interface StatsMonthPoint {
+  month: string;
+  comprasUsd: number;
+  comprasCny: number;
+  ventasUsd: number;
+  gananciaUsd: number;
+  gastosUsd: number;
+  gananciaNetaUsd: number;
+}
+
+export interface StatsResponse {
+  filtro: { month: string; sport: string | null };
+  series: StatsMonthPoint[];
+  mes: {
+    month: string;
+    comprasUsd: number;
+    comprasCny: number;
+    ventasUsd: number;
+    gastosUsd: number;
+    enviosUsd: number;
+    gananciaUsd: number;
+    gananciaNetaUsd: number;
+  };
+  porCategoria: {
+    sport: string;
+    comprasUsd: number;
+    ventasUsd: number;
+    gananciaUsd: number;
+    unidadesCompradas: number;
+    unidadesVendidas: number;
+  }[];
+  gastosPorCategoria: { category: string; usd: number; cny: number }[];
+  porCobrar: {
+    byCurrency: { currency: Currency; total: number; count: number }[];
+    count: number;
+  };
 }
 
 export interface DashboardSummary {

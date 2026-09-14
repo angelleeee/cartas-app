@@ -30,6 +30,17 @@ export function Ventas() {
   }
   useEffect(load, []);
 
+  async function eliminar(saleId: string) {
+    setError(null);
+    if (!confirm("¿Anular esta venta? Se va a devolver el stock al inventario.")) return;
+    try {
+      await api.del(`/sales/${saleId}`);
+      load();
+    } catch (err: any) {
+      setError(err.message);
+    }
+  }
+
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
@@ -122,6 +133,7 @@ export function Ventas() {
               <th className="px-4 py-2.5 font-medium">Precio</th>
               <th className="px-4 py-2.5 font-medium">Ganancia</th>
               <th className="px-4 py-2.5 font-medium">Margen</th>
+              <th className="px-4 py-2.5 font-medium text-right">Acciones</th>
             </tr>
           </thead>
           <tbody>
@@ -134,6 +146,17 @@ export function Ventas() {
                   <td className="px-4 py-2.5">US$ {Number(item.unitPriceUsd).toFixed(2)}</td>
                   <td className="px-4 py-2.5 text-positive">US$ {Number(item.profitUsd).toFixed(2)}</td>
                   <td className="px-4 py-2.5">{Number(item.marginPct).toFixed(1)}%</td>
+                  <td className="px-4 py-2.5 text-right">
+                    {i === 0 && (
+                      <button
+                        onClick={() => eliminar(s.id)}
+                        className="text-ink-muted hover:text-red-600"
+                        title="Anular venta"
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </td>
                 </tr>
               ))
             )}
