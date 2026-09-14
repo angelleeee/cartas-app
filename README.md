@@ -28,7 +28,7 @@ cartas-frontend/   SPA en React + Vite + Tailwind
 
    El servidor queda escuchando en `http://localhost:4000` (configurable con `PORT`).
 
-> **Windows + PostgreSQL local**: si `prisma migrate` falla con un error de autenticación, el servicio de PostgreSQL puede tener una contraseña distinta a la del `.env`. El script `reset-postgres-password.ps1` (correr como Administrador) resetea la contraseña del usuario `postgres` a `postgres` y crea la base `cartas_db` si no existe.
+> **Error de autenticación**: si `prisma migrate` falla con "Authentication failed", la contraseña del usuario de PostgreSQL no coincide con la de `DATABASE_URL` en el `.env`. Corregí el `.env` con la contraseña real de tu instalación.
 
 ## Frontend (`cartas-frontend`)
 
