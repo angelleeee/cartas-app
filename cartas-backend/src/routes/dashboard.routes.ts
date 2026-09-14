@@ -8,31 +8,52 @@ export const dashboardRouter = Router();
 dashboardRouter.get(
   "/summary",
   asyncHandler(async (_req, res) => {
+    // Las fechas se guardan a medianoche UTC del día elegido, así que el mes
+    // se corta en UTC (con hora local, lo del día 1 quedaba afuera).
     const now = new Date();
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    const startOfMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
 
-    const [inventoryProducts, purchasesThisMonth, salesThisMonth, expensesThisMonth, inTransit] = await Promise.all([
-      prisma.product.findMany({ where: { status: { not: ProductStatus.VENDIDO } }, include: { purchaseItems: true } }),
+    const [inventoryProducts, purchasesThisMonth, saleItems, expensesThisMonth, inTransit] = await Promise.all([
+      prisma.product.findMany({
+        where: { status: { not: ProductStatus.VENDIDO } },
+        include: {
+          purchaseItems: true,
+          // El envío repartido es parte de lo invertido en la carta.
+          expenseDistributions: { select: { assignedCostUsd: true } },
+          distributions: { select: { assignedCostUsd: true } },
+        },
+      }),
       prisma.purchaseItem.findMany({ where: { purchase: { date: { gte: startOfMonth } } } }),
-      prisma.saleItem.findMany({ where: { sale: { date: { gte: startOfMonth } } } }),
+      // Solo ventas cobradas, imputadas al mes en que se cobraron (igual que
+      // en Estadísticas): una reserva todavía no es ingreso.
+      prisma.saleItem.findMany({
+        where: { sale: { status: { not: "PENDIENTE" } } },
+        include: { sale: { select: { date: true, paidDate: true } } },
+      }),
       prisma.expense.findMany({ where: { date: { gte: startOfMonth }, isPersonal: false } }),
       prisma.product.count({
         where: { status: { in: [ProductStatus.EN_TRANSITO_DEPOSITO, ProductStatus.EN_TRANSITO_ARGENTINA] } },
       }),
     ]);
 
+    const salesThisMonth = saleItems.filter((si) => (si.sale.paidDate ?? si.sale.date) >= startOfMonth);
+
     const valorInventarioUsd = inventoryProducts.reduce(
-      (acc, p) => acc + p.purchaseItems.reduce((a, i) => a + i.quantity * Number(i.unitPriceUsd), 0),
+      (acc, p) =>
+        acc +
+        p.purchaseItems.reduce((a, i) => a + i.quantity * Number(i.unitPriceUsd), 0) +
+        [...p.expenseDistributions, ...p.distributions].reduce((a, d) => a + Number(d.assignedCostUsd), 0),
       0
     );
 
+    const r2 = (n: number) => Math.round(n * 100) / 100;
     res.json({
-      valorInventarioUsd: Math.round(valorInventarioUsd * 100) / 100,
+      valorInventarioUsd: r2(valorInventarioUsd),
       productosEnInventario: inventoryProducts.length,
-      comprasDelMesUsd: purchasesThisMonth.reduce((a, i) => a + i.quantity * Number(i.unitPriceUsd), 0),
-      ventasDelMesUsd: salesThisMonth.reduce((a, i) => a + i.quantity * Number(i.unitPriceUsd), 0),
-      gananciaDelMesUsd: salesThisMonth.reduce((a, i) => a + Number(i.profitUsd), 0),
-      gastosDelMesUsd: expensesThisMonth.reduce((a, e) => a + Number(e.amountUsd), 0),
+      comprasDelMesUsd: r2(purchasesThisMonth.reduce((a, i) => a + i.quantity * Number(i.unitPriceUsd), 0)),
+      ventasDelMesUsd: r2(salesThisMonth.reduce((a, i) => a + i.quantity * Number(i.unitPriceUsd), 0)),
+      gananciaDelMesUsd: r2(salesThisMonth.reduce((a, i) => a + Number(i.profitUsd), 0)),
+      gastosDelMesUsd: r2(expensesThisMonth.reduce((a, e) => a + Number(e.amountUsd), 0)),
       productosEnTransito: inTransit,
     });
   })

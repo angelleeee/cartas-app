@@ -2,6 +2,7 @@ import { Router } from "express";
 import { prisma } from "../lib/prisma";
 import { asyncHandler, httpError } from "../middleware/errorHandler";
 import { calcularCostoReal } from "../services/distribution.service";
+import { PURCHASE_STATUS_FOR, removeIfOrphan, syncProductFromPurchase } from "../services/inventory-sync.service";
 
 export const productsRouter = Router();
 
@@ -30,6 +31,24 @@ productsRouter.get(
               ],
             }
           : {}),
+      },
+      // La venta viaja con la carta: Inventario es donde se gestiona qué pasa
+      // con ella después de comprada (disponible / reservada / vendida).
+      include: {
+        saleItems: {
+          include: {
+            sale: {
+              select: {
+                id: true,
+                status: true,
+                buyerName: true,
+                buyerContact: true,
+                currency: true,
+                paidDate: true,
+              },
+            },
+          },
+        },
       },
       orderBy: { createdAt: "desc" },
     });
@@ -68,7 +87,16 @@ productsRouter.get(
   asyncHandler(async (req, res) => {
     const product = await prisma.product.findUniqueOrThrow({
       where: { id: req.params.id },
-      include: { history: { orderBy: { date: "asc" } }, purchaseItems: true },
+      include: {
+        history: { orderBy: { date: "asc" } },
+        // Con la compra incluida para poder mostrar a qué precio y en qué
+        // moneda se compró la carta (ej: al venderla, sin ir a Compras).
+        purchaseItems: {
+          include: {
+            purchase: { select: { date: true, currency: true, seller: { select: { name: true } } } },
+          },
+        },
+      },
     });
     const costo = await calcularCostoReal(product.id);
     res.json({ ...product, costo });
@@ -86,10 +114,54 @@ productsRouter.post(
   })
 );
 
+/**
+ * POST /products/sync -> alinea todo el inventario con Compras: borra las
+ * cartas cuya compra se eliminó (y no tienen venta) y recalcula estado y
+ * cantidad de cada carta que vino de una compra. Sirve para arreglar datos
+ * cargados antes de que se sincronizaran solos.
+ * Debe ir ANTES de "/:id".
+ */
+productsRouter.post(
+  "/sync",
+  asyncHandler(async (_req, res) => {
+    const huerfanas = await prisma.product.findMany({
+      where: { purchaseItems: { none: {} }, history: { some: { event: "COMPRA_ANULADA" } } },
+      select: { id: true },
+    });
+    let eliminados = 0;
+    for (const p of huerfanas) {
+      if (await prisma.$transaction((tx) => removeIfOrphan(tx, p.id))) eliminados++;
+    }
+
+    const products = await prisma.product.findMany({
+      where: { purchaseItems: { some: {} } },
+      select: { id: true, status: true, quantity: true },
+    });
+    let actualizados = 0;
+    for (const p of products) {
+      const after = await prisma.$transaction(async (tx) => {
+        await syncProductFromPurchase(tx, p.id, { quantity: true });
+        return tx.product.findUniqueOrThrow({ where: { id: p.id }, select: { status: true, quantity: true } });
+      });
+      if (after.status !== p.status || after.quantity !== p.quantity) actualizados++;
+    }
+    res.json({ revisados: products.length, actualizados, eliminados });
+  })
+);
+
 productsRouter.put(
   "/:id",
   asyncHandler(async (req, res) => {
-    const product = await prisma.product.update({ where: { id: req.params.id }, data: req.body });
+    const product = await prisma.$transaction(async (tx) => {
+      const before = await tx.product.findUniqueOrThrow({ where: { id: req.params.id }, select: { status: true } });
+      const updated = await tx.product.update({ where: { id: req.params.id }, data: req.body });
+      // Si se cambió el estado desde Inventario, reflejarlo en Compras.
+      const purchaseStatus = updated.status !== before.status ? PURCHASE_STATUS_FOR[updated.status] : undefined;
+      if (purchaseStatus) {
+        await tx.purchaseItem.updateMany({ where: { productId: updated.id }, data: { status: purchaseStatus } });
+      }
+      return updated;
+    });
     res.json(product);
   })
 );
@@ -113,6 +185,7 @@ productsRouter.delete(
     await prisma.$transaction(async (tx) => {
       await tx.productHistory.deleteMany({ where: { productId: req.params.id } });
       await tx.shipmentDistribution.deleteMany({ where: { productId: req.params.id } });
+      await tx.expenseDistribution.deleteMany({ where: { productId: req.params.id } });
       await tx.expense.updateMany({ where: { productId: req.params.id }, data: { productId: null } });
       await tx.product.delete({ where: { id: req.params.id } });
     });

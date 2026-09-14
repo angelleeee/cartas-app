@@ -5,10 +5,20 @@ import { asyncHandler } from "../middleware/errorHandler";
 export const statsRouter = Router();
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
-const monthKey = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+// Las fechas se guardan a medianoche UTC del día elegido, así que el mes se
+// calcula en UTC: con getMonth() local, una compra del día 1 se iría al mes
+// anterior en Argentina (UTC-3).
+const monthKey = (d: Date) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
 
-// Categorías de gasto que cuentan como "envíos".
-const ENVIO_CATEGORIES = new Set(["ENVIO_CHINA_ARGENTINA", "ENVIO_DENTRO_CHINA", "COURIER"]);
+// Categorías de gasto que cuentan como "envíos" (incluye las heredadas).
+const ENVIO_CATEGORIES = new Set([
+  "CARDHOBBY",
+  "ENVIO_MARITIMO",
+  "ENVIO_DEPOSITO_COURIER",
+  "ENVIO_CHINA_ARGENTINA",
+  "ENVIO_DENTRO_CHINA",
+  "COURIER",
+]);
 
 /**
  * GET /stats?month=YYYY-MM&sport=NBA&months=12
@@ -17,7 +27,7 @@ const ENVIO_CATEGORIES = new Set(["ENVIO_CHINA_ARGENTINA", "ENVIO_DENTRO_CHINA",
  *  - series: totales por mes (últimos N meses) para el gráfico
  *  - mes: detalle del mes seleccionado (compras, ventas, gastos, ganancia)
  *  - porCategoria: desglose por deporte del mes seleccionado
- *  - gastosPorCategoria: desglose de gastos por tipo del mes seleccionado
+ *  - gastosPorCategoria: desglose de gastos por categoría del mes seleccionado
  *
  * Filtro por deporte:
  *  - compras/ventas/ganancia se filtran por product.sport
@@ -59,7 +69,11 @@ statsRouter.get(
           currency: true,
           category: true,
           date: true,
+          productId: true,
           product: { select: { sport: true } },
+          // Parte del gasto ya repartida sobre cartas: entra en el costo real
+          // de cada carta, así que NO se puede volver a restar en la ganancia.
+          distributions: { select: { assignedCostUsd: true } },
         },
       }),
     ]);
@@ -79,8 +93,24 @@ statsRouter.get(
       monthList.push(monthKey(new Date(now.getFullYear(), now.getMonth() - i, 1)));
     }
 
-    type Bucket = { comprasUsd: number; comprasCny: number; ventasUsd: number; gananciaUsd: number; gastosUsd: number };
-    const empty = (): Bucket => ({ comprasUsd: 0, comprasCny: 0, ventasUsd: 0, gananciaUsd: 0, gastosUsd: 0 });
+    type Bucket = {
+      comprasUsd: number;
+      comprasCny: number;
+      ventasUsd: number;
+      gananciaUsd: number;
+      gastosUsd: number;
+      // Gastos que ya están dentro del costo real de las cartas (envío
+      // repartido o gasto atado a una carta).
+      gastosImputadosUsd: number;
+    };
+    const empty = (): Bucket => ({
+      comprasUsd: 0,
+      comprasCny: 0,
+      ventasUsd: 0,
+      gananciaUsd: 0,
+      gastosUsd: 0,
+      gastosImputadosUsd: 0,
+    });
     const buckets: Record<string, Bucket> = {};
     monthList.forEach((m) => (buckets[m] = empty()));
     const ensure = (m: string) => (buckets[m] ??= empty());
@@ -98,11 +128,26 @@ statsRouter.get(
       b.ventasUsd += si.quantity * Number(si.unitPriceUsd);
       b.gananciaUsd += Number(si.profitUsd);
     }
+    // Cuánto de un gasto ya está dentro del costo real de las cartas: lo que se
+    // repartió entre ellas, o todo el gasto si está atado a una carta.
+    const imputadoUsd = (e: (typeof expenses)[number]) => {
+      const repartido = e.distributions.reduce((acc, d) => acc + Number(d.assignedCostUsd), 0);
+      return e.productId ? Number(e.amountUsd) : Math.min(repartido, Number(e.amountUsd));
+    };
+
     for (const e of expenses) {
       // Si hay filtro de deporte, solo cuentan gastos atados a un producto de ese deporte.
       if (sport && !sportMatch(e.product?.sport)) continue;
-      ensure(monthKey(e.date)).gastosUsd += Number(e.amountUsd);
+      const b = ensure(monthKey(e.date));
+      b.gastosUsd += Number(e.amountUsd);
+      b.gastosImputadosUsd += imputadoUsd(e);
     }
+
+    // La ganancia de una venta ya tiene restado el costo real de la carta
+    // (compra + envío repartido). Por eso a la ganancia neta solo se le restan
+    // los gastos que NO están dentro de ese costo: si no, el envío se restaría
+    // dos veces.
+    const gastosNoImputados = (b: Bucket) => Math.max(b.gastosUsd - b.gastosImputadosUsd, 0);
 
     const series = monthList.map((m) => {
       const b = buckets[m];
@@ -113,7 +158,7 @@ statsRouter.get(
         ventasUsd: r2(b.ventasUsd),
         gananciaUsd: r2(b.gananciaUsd),
         gastosUsd: r2(b.gastosUsd),
-        gananciaNetaUsd: r2(b.gananciaUsd - b.gastosUsd),
+        gananciaNetaUsd: r2(b.gananciaUsd - gastosNoImputados(b)),
       };
     });
 
@@ -124,8 +169,9 @@ statsRouter.get(
       comprasCny: r2(selB.comprasCny),
       ventasUsd: r2(selB.ventasUsd),
       gastosUsd: r2(selB.gastosUsd),
+      gastosImputadosUsd: r2(selB.gastosImputadosUsd),
       gananciaUsd: r2(selB.gananciaUsd),
-      gananciaNetaUsd: r2(selB.gananciaUsd - selB.gastosUsd),
+      gananciaNetaUsd: r2(selB.gananciaUsd - gastosNoImputados(selB)),
     };
 
     // ---- Desglose por deporte del mes seleccionado (ignora el filtro de sport
@@ -157,7 +203,7 @@ statsRouter.get(
       }))
       .sort((a, b) => b.comprasUsd - a.comprasUsd);
 
-    // ---- Desglose de gastos por tipo del mes seleccionado ----
+    // ---- Desglose de gastos por categoría del mes seleccionado ----
     const expMap: Record<string, { usd: number; cny: number }> = {};
     let enviosUsd = 0;
     for (const e of expenses) {
@@ -172,28 +218,13 @@ statsRouter.get(
       .map(([category, v]) => ({ category, usd: r2(v.usd), cny: r2(v.cny) }))
       .sort((a, b) => b.usd - a.usd);
 
-    // ---- Por cobrar: ventas PENDIENTES de pago (running total, todas las
-    // fechas). Agrupado por moneda del monto acordado para no mezclar. ----
-    const cobrarMap: Record<string, { total: number; count: number }> = {};
-    for (const si of saleItems) {
-      if (si.sale.status !== "PENDIENTE") continue;
-      const cur = si.sale.currency;
-      const row = (cobrarMap[cur] ??= { total: 0, count: 0 });
-      row.total += si.quantity * Number(si.unitPriceOriginal);
-      row.count += 1;
-    }
-    const porCobrar = {
-      byCurrency: Object.entries(cobrarMap).map(([currency, v]) => ({ currency, total: r2(v.total), count: v.count })),
-      count: Object.values(cobrarMap).reduce((a, v) => a + v.count, 0),
-    };
-
+    // "Por cobrar" vive en Ventas -> A concretar, no se duplica acá.
     res.json({
       filtro: { month: selMonth, sport },
       series,
       mes: { ...mes, enviosUsd: r2(enviosUsd) },
       porCategoria,
       gastosPorCategoria,
-      porCobrar,
     });
   })
 );

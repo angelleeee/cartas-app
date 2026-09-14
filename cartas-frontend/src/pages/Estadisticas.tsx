@@ -5,22 +5,6 @@ import { TopBar } from "../components/TopBar";
 
 const usd = (n: number) => `US$ ${n.toLocaleString("es-AR", { maximumFractionDigits: 2 })}`;
 const cny = (n: number) => `¥ ${n.toLocaleString("es-AR", { maximumFractionDigits: 2 })}`;
-const CURRENCY_SYMBOL: Record<string, string> = { USD: "US$", ARS: "$", CNY: "¥" };
-const money = (currency: string, n: number) =>
-  `${CURRENCY_SYMBOL[currency] ?? currency} ${n.toLocaleString("es-AR", { maximumFractionDigits: 2 })}`;
-
-const EXPENSE_LABELS: Record<string, string> = {
-  ENVIO_CHINA_ARGENTINA: "Envío China→Argentina",
-  ENVIO_DENTRO_CHINA: "Envío dentro de China",
-  COURIER: "Courier",
-  ADUANA: "Aduana",
-  IMPUESTOS: "Impuestos",
-  EMBALAJE: "Embalaje",
-  COMISIONES: "Comisiones",
-  PLATAFORMA: "Plataforma",
-  OTROS: "Otros",
-  USO_PERSONAL: "Uso personal",
-};
 
 const monthLabel = (m: string) => {
   const [y, mm] = m.split("-");
@@ -88,33 +72,25 @@ export function Estadisticas() {
 
       {data && (
         <>
-          {/* ---------- Por cobrar (running total, ventas pendientes) ---------- */}
-          <div className="bg-gold-soft/40 border border-gold-soft rounded-lg px-5 py-4 mb-6 flex flex-wrap items-center gap-x-6 gap-y-1">
-            <div>
-              <p className="text-sm text-gold-dark">Por cobrar (ventas pendientes de pago)</p>
-              <p className="text-2xl font-semibold text-gold-dark mt-1">
-                {data.porCobrar.count === 0
-                  ? "—"
-                  : data.porCobrar.byCurrency.map((c) => money(c.currency, c.total)).join("  ·  ")}
-              </p>
-            </div>
-            <span className="text-sm text-ink-muted">
-              {data.porCobrar.count === 0
-                ? "No tenés cartas vendidas esperando pago."
-                : `${data.porCobrar.count} carta(s) vendida(s) esperando pago`}
-            </span>
-          </div>
-
           {/* ---------- Tarjetas del mes ---------- */}
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4 mb-6">
             <Metric label="Compras" value={usd(data.mes.comprasUsd)} sub={cny(data.mes.comprasCny)} />
             <Metric label="Ventas" value={usd(data.mes.ventasUsd)} tone="positive" />
-            <Metric label="Gastos" value={usd(data.mes.gastosUsd)} sub={`Envíos: ${usd(data.mes.enviosUsd)}`} tone="negative" />
+            <Metric
+              label="Gastos"
+              value={usd(data.mes.gastosUsd)}
+              sub={
+                data.mes.gastosImputadosUsd > 0
+                  ? `Envíos: ${usd(data.mes.enviosUsd)} · ${usd(data.mes.gastosImputadosUsd)} ya en el costo de las cartas`
+                  : `Envíos: ${usd(data.mes.enviosUsd)}`
+              }
+              tone="negative"
+            />
             <Metric label="Ganancia de ventas" value={usd(data.mes.gananciaUsd)} sub="Venta − costo real" tone={data.mes.gananciaUsd >= 0 ? "positive" : "negative"} />
             <Metric
               label="Ganancia neta"
               value={usd(data.mes.gananciaNetaUsd)}
-              sub="Ganancia − gastos"
+              sub="Ganancia − gastos no imputados"
               tone={data.mes.gananciaNetaUsd >= 0 ? "positive" : "negative"}
             />
           </div>
@@ -158,7 +134,7 @@ export function Estadisticas() {
           </div>
 
           {/* ---------- Desgloses ---------- */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div>
             {/* Por categoría */}
             <div className="bg-surface border border-border rounded-lg overflow-hidden">
               <div className="px-4 py-3 border-b border-border font-medium text-sm">
@@ -192,38 +168,6 @@ export function Estadisticas() {
                       <td className={`px-4 py-2 text-right ${c.gananciaUsd >= 0 ? "text-positive" : "text-negative"}`}>
                         {usd(c.gananciaUsd)}
                       </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Gastos por tipo */}
-            <div className="bg-surface border border-border rounded-lg overflow-hidden">
-              <div className="px-4 py-3 border-b border-border font-medium text-sm">
-                Gastos por tipo · {monthLabel(month)}
-              </div>
-              <table className="w-full text-sm">
-                <thead className="bg-paper text-left text-ink-muted">
-                  <tr>
-                    <th className="px-4 py-2 font-medium">Tipo</th>
-                    <th className="px-4 py-2 font-medium text-right">CNY</th>
-                    <th className="px-4 py-2 font-medium text-right">USD</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.gastosPorCategoria.length === 0 && (
-                    <tr>
-                      <td colSpan={3} className="px-4 py-5 text-center text-ink-muted">
-                        Sin gastos este mes.
-                      </td>
-                    </tr>
-                  )}
-                  {data.gastosPorCategoria.map((g) => (
-                    <tr key={g.category} className="border-t border-border">
-                      <td className="px-4 py-2">{EXPENSE_LABELS[g.category] ?? g.category}</td>
-                      <td className="px-4 py-2 text-right">{g.cny ? cny(g.cny) : "—"}</td>
-                      <td className="px-4 py-2 text-right">{usd(g.usd)}</td>
                     </tr>
                   ))}
                 </tbody>

@@ -20,10 +20,6 @@ export type PurchaseItemStatus =
   | "NO_LLEGADO"
   | "DISPONIBLE"
   | "VENDIDO";
-export type ShipmentType = "DEPOSITO" | "DEPOSITO_COURIER" | "INTERNACIONAL";
-export type ShipmentMode = "MARITIMO" | "AEREO" | "OTRO";
-export type ShipmentStatus = "PENDIENTE" | "EN_TRANSITO" | "RECIBIDO";
-export type DistributionMethod = "POR_VALOR" | "POR_PESO" | "POR_CANTIDAD" | "MANUAL";
 export type SaleChannel = "INSTAGRAM" | "WHATSAPP" | "MERCADO_LIBRE" | "PRESENCIAL" | "OTRO";
 
 // Categorías fijas de cartas (se guardan en Product.sport). Se usan tanto
@@ -31,12 +27,28 @@ export type SaleChannel = "INSTAGRAM" | "WHATSAPP" | "MERCADO_LIBRE" | "PRESENCI
 export const CARD_CATEGORIES = ["Fútbol", "Básquet", "Pokémon", "Tenis", "Fórmula 1", "Otros"] as const;
 export type CardCategory = (typeof CARD_CATEGORIES)[number];
 
+// Venta asociada a una carta del inventario (reserva pendiente o ya cobrada).
+export interface ProductSaleItem {
+  id: string;
+  unitPriceOriginal: number;
+  unitPriceUsd: number;
+  sale: {
+    id: string;
+    status: string;
+    buyerName?: string | null;
+    buyerContact?: string | null;
+    currency: Currency;
+    paidDate?: string | null;
+  };
+}
+
 export interface Product {
   id: string;
   type: ProductType;
   name: string;
   quantity: number;
   status: ProductStatus;
+  saleItems?: ProductSaleItem[];
   player?: string | null;
   set?: string | null;
   insertName?: string | null;
@@ -45,6 +57,7 @@ export interface Product {
   sport?: string | null;
   accessoryType?: string | null;
   category?: string | null;
+  description?: string | null;
   photoUrl?: string | null;
   createdAt: string;
 }
@@ -68,6 +81,12 @@ export interface Customer {
   id: string;
   name: string;
   contact?: string | null;
+  blocked: boolean;
+  resumen?: {
+    ventasConcretadas: number;
+    ventasPendientes: number;
+    totalCompradoUsd: number;
+  };
 }
 
 export interface Order {
@@ -79,24 +98,6 @@ export interface Order {
   cantidadProductos?: number;
   vendedores?: string[];
   shipmentId?: string | null;
-}
-
-export interface Shipment {
-  id: string;
-  name: string;
-  type: ShipmentType;
-  mode: ShipmentMode;
-  status: ShipmentStatus;
-  shippingCost: number;
-  otherCosts: number;
-  currency: Currency;
-  exchangeRate?: number | null;
-  sellerId?: string | null;
-  seller?: { id: string; name: string } | null;
-  distributionMethod: DistributionMethod;
-  autoDistribute: boolean;
-  trackingNumber?: string | null;
-  createdAt: string;
 }
 
 export interface StatsMonthPoint {
@@ -118,6 +119,8 @@ export interface StatsResponse {
     comprasCny: number;
     ventasUsd: number;
     gastosUsd: number;
+    // Parte de los gastos que ya está dentro del costo real de las cartas.
+    gastosImputadosUsd: number;
     enviosUsd: number;
     gananciaUsd: number;
     gananciaNetaUsd: number;
@@ -131,10 +134,6 @@ export interface StatsResponse {
     unidadesVendidas: number;
   }[];
   gastosPorCategoria: { category: string; usd: number; cny: number }[];
-  porCobrar: {
-    byCurrency: { currency: Currency; total: number; count: number }[];
-    count: number;
-  };
 }
 
 export interface DashboardSummary {

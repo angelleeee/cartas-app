@@ -133,14 +133,19 @@ export async function distributeShipmentCost(
  * distribuyeron manualmente (ver distributeShipmentCost con force:true).
  */
 export async function calcularCostoReal(productId: string) {
-  const [purchaseItems, distributions, expenses] = await Promise.all([
+  const [purchaseItems, distributions, expenseDistributions, expenses] = await Promise.all([
     prisma.purchaseItem.findMany({ where: { productId } }),
     prisma.shipmentDistribution.findMany({ where: { productId } }),
+    prisma.expenseDistribution.findMany({ where: { productId } }),
     prisma.expense.findMany({ where: { productId, isPersonal: false } }),
   ]);
 
   const compraUsd = purchaseItems.reduce((acc, i) => acc + i.quantity * Number(i.unitPriceUsd), 0);
-  const envioUsd = distributions.reduce((acc, d) => acc + Number(d.assignedCostUsd), 0);
+  // Envío = lo repartido desde Envíos (Shipment) + lo repartido desde un gasto
+  // de envío de Card Hobby. Son caminos distintos que no se solapan.
+  const envioUsd =
+    distributions.reduce((acc, d) => acc + Number(d.assignedCostUsd), 0) +
+    expenseDistributions.reduce((acc, d) => acc + Number(d.assignedCostUsd), 0);
   const gastosUsd = expenses.reduce((acc, e) => acc + Number(e.amountUsd), 0);
 
   const costoRealTotalUsd = round4(compraUsd + envioUsd + gastosUsd);

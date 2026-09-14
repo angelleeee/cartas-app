@@ -59,6 +59,14 @@ enum Currency {
 }
 
 enum ExpenseCategory {
+  // --- Los 4 tipos que se eligen hoy en Gastos ---
+  CARDHOBBY // envío de las compras hechas en Card Hobby (por vendedor, se distribuye entre las cartas)
+  ENVIO_MARITIMO // envío marítimo a Argentina
+  ENVIO_DEPOSITO_COURIER // del depósito al lugar del courier
+  PAGINA_AMARILLA
+  USO_PERSONAL // no es un tipo elegible: lo marca el check "uso personal"
+
+  // --- Valores heredados: se mantienen por los gastos ya cargados ---
   ENVIO_CHINA_ARGENTINA
   ENVIO_DENTRO_CHINA
   COURIER
@@ -68,7 +76,6 @@ enum ExpenseCategory {
   COMISIONES
   PLATAFORMA
   OTROS
-  USO_PERSONAL
 }
 
 enum SaleChannel {
@@ -108,6 +115,7 @@ model Seller {
   notes            String?
   purchases        Purchase[]
   shipments        Shipment[]
+  expenses         Expense[]
   createdAt        DateTime   @default(now())
 }
 
@@ -116,6 +124,9 @@ model Customer {
   name      String
   contact   String?
   notes     String?
+  // Cliente bloqueado: no cumplió con una reserva. Al bloquearlo se dan de
+  // baja todas sus ventas pendientes (las ya cobradas quedan en su historial).
+  blocked   Boolean  @default(false)
   sales     Sale[]
   createdAt DateTime @default(now())
 }
@@ -162,6 +173,7 @@ model Product {
   purchaseItems PurchaseItem[]
   saleItems     SaleItem[]
   distributions ShipmentDistribution[]
+  expenseDistributions ExpenseDistribution[]
   history       ProductHistory[]
   expenses      Expense[]
 
@@ -261,6 +273,9 @@ model Expense {
   category      ExpenseCategory
   description   String?
   amount        Decimal         @db.Decimal(14, 4)
+  // Gastos adicionales del envío, cada uno con su descripción (solo para
+  // ENVIO_MARITIMO y ENVIO_DEPOSITO_COURIER). Van incluidos en amountUsd.
+  extras        ExpenseExtra[]
   currency      Currency
   exchangeRate  Decimal?        @db.Decimal(14, 6)
   amountUsd     Decimal         @db.Decimal(14, 4)
@@ -272,9 +287,44 @@ model Expense {
   shipmentId    String?
   product       Product?        @relation(fields: [productId], references: [id])
   productId     String?
+  // Vendedor de Card Hobby al que corresponde el gasto (categoría CARDHOBBY).
+  seller        Seller?         @relation(fields: [sellerId], references: [id])
+  sellerId      String?
+  // Reparto del gasto entre las cartas que cubre (envío de Card Hobby).
+  distributions ExpenseDistribution[]
   receiptUrl    String?
   notes         String?
   createdAt     DateTime        @default(now())
+}
+
+// Un gasto adicional de un envío: descripción + monto, en la misma moneda que
+// el gasto padre. Un envío puede tener varios (aduana, courier local, etc.).
+model ExpenseExtra {
+  id          String   @id @default(cuid())
+  expense     Expense  @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  expenseId   String
+  description String?
+  amount      Decimal  @db.Decimal(14, 4)
+  createdAt   DateTime @default(now())
+
+  @@index([expenseId])
+}
+
+// Reparto de un gasto de envío entre las cartas que llegaron en ese envío.
+// Es el equivalente de ShipmentDistribution pero partiendo del gasto, que es
+// como se carga en la práctica: un envío de Card Hobby de un vendedor y las
+// cartas que se le compraron en esos días. El gasto sigue siendo UNA fila en
+// el libro; esto solo dice qué parte le toca a cada carta para el costo real.
+model ExpenseDistribution {
+  id              String   @id @default(cuid())
+  expense         Expense  @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  expenseId       String
+  product         Product  @relation(fields: [productId], references: [id])
+  productId       String
+  assignedCostUsd Decimal  @db.Decimal(14, 4)
+  createdAt       DateTime @default(now())
+
+  @@unique([expenseId, productId])
 }
 
 model Sale {

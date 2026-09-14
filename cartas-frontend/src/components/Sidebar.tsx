@@ -5,7 +5,6 @@ const NAV = [
   { to: "/estadisticas", label: "Estadísticas" },
   { to: "/inventario", label: "Inventario" },
   { to: "/compras", label: "Compras" },
-  { to: "/envios", label: "Envíos" },
   { to: "/ventas", label: "Ventas" },
   { to: "/gastos", label: "Gastos" },
   { to: "/vendedores", label: "Vendedores" },

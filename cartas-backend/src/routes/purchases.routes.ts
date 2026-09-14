@@ -1,9 +1,10 @@
 import { Router } from "express";
 import { prisma } from "../lib/prisma";
 import { asyncHandler } from "../middleware/errorHandler";
-import { toUsd } from "../services/currency.service";
+import { toUsd, round4 } from "../services/currency.service";
 import { PurchaseItemStatus, Prisma } from "@prisma/client";
 import { registerCardChecklist } from "../services/checklist.service";
+import { removeIfOrphan, syncProductFromPurchase } from "../services/inventory-sync.service";
 
 export const purchasesRouter = Router();
 
@@ -11,20 +12,41 @@ purchasesRouter.get(
   "/",
   asyncHandler(async (req, res) => {
     const { sellerId, orderId } = req.query as Record<string, string>;
-    res.json(
-      await prisma.purchase.findMany({
-        where: { ...(sellerId ? { sellerId } : {}), ...(orderId ? { orderId } : {}) },
-        include: {
-          items: {
-            include: {
-              product: { include: { saleItems: { include: { sale: true }, orderBy: { id: "desc" } } } },
+    const purchases = await prisma.purchase.findMany({
+      where: { ...(sellerId ? { sellerId } : {}), ...(orderId ? { orderId } : {}) },
+      include: {
+        items: {
+          include: {
+            product: {
+              include: {
+                saleItems: { include: { sale: true }, orderBy: { id: "desc" } },
+                // Envío repartido sobre esta carta: desde un gasto de Card
+                // Hobby (Gastos -> Recalcular) o desde un envío viejo.
+                expenseDistributions: { select: { assignedCostUsd: true } },
+                distributions: { select: { assignedCostUsd: true } },
+              },
             },
           },
-          seller: true,
-          order: true,
         },
-        orderBy: { date: "desc" },
-      })
+        seller: true,
+        order: true,
+      },
+      orderBy: { date: "desc" },
+    });
+
+    // Cada ítem viaja con `envioUsd`: lo que le toca de envío, para poder
+    // mostrar el costo de la carta ya con el envío incluido.
+    res.json(
+      purchases.map((p) => ({
+        ...p,
+        items: p.items.map(({ product, ...item }) => {
+          const { expenseDistributions, distributions, ...rest } = product;
+          const envioUsd = round4(
+            [...expenseDistributions, ...distributions].reduce((acc, d) => acc + Number(d.assignedCostUsd), 0)
+          );
+          return { ...item, envioUsd, product: rest };
+        }),
+      }))
     );
   })
 );
@@ -73,7 +95,11 @@ purchasesRouter.post(
         const itemStatus = item.status ?? purchaseStatus ?? PurchaseItemStatus.COMPRADO;
         const productId = item.productId
           ? item.productId
-          : (await tx.product.create({ data: item.product ?? { type: "GENERAL", name: "Producto sin nombre" } })).id;
+          : (
+              await tx.product.create({
+                data: { ...(item.product ?? { type: "GENERAL", name: "Producto sin nombre" }), quantity: item.quantity },
+              })
+            ).id;
 
         const unitPriceUsd = toUsd(item.unitPriceOriginal, exchangeRate, currency);
         const totalPriceOriginal = item.unitPriceOriginal * item.quantity;
@@ -97,6 +123,9 @@ purchasesRouter.post(
             detail: `${item.quantity} x USD ${unitPriceUsd.toFixed(2)} (vendedor ${sellerId})`,
           },
         });
+
+        // El inventario arranca con el mismo estado que la compra.
+        await syncProductFromPurchase(tx, productId);
 
         // Autocompletar el checklist de referencia con los datos de la carta
         // (colección -> insert/paralela), para alimentar los selectores.
@@ -137,20 +166,25 @@ purchasesRouter.put(
   "/items/:itemId/status",
   asyncHandler(async (req, res) => {
     const { status } = req.body as { status: PurchaseItemStatus };
-    const item = await prisma.purchaseItem.update({
-      where: { id: req.params.itemId },
-      data: { status },
-    });
-    await prisma.productHistory.create({
-      data: { productId: item.productId, event: status, detail: "Estado actualizado manualmente" },
+    const item = await prisma.$transaction(async (tx) => {
+      const updated = await tx.purchaseItem.update({
+        where: { id: req.params.itemId },
+        data: { status },
+      });
+      await tx.productHistory.create({
+        data: { productId: updated.productId, event: status, detail: "Estado actualizado manualmente" },
+      });
+      await syncProductFromPurchase(tx, updated.productId);
+      return updated;
     });
     res.json(item);
   })
 );
 
-// DELETE /purchases/:id -> elimina la compra y sus ítems. Los productos
-// creados por la compra quedan en el inventario (no se borran, porque pueden
-// estar en un envío o haberse vendido). Queda registrado en el historial.
+// DELETE /purchases/:id -> elimina la compra y sus ítems. Las cartas de esa
+// compra también salen del inventario, salvo las que ya tienen una venta o
+// están en otra compra: esas se conservan (se perdería info financiera) y
+// queda registrado en su historial.
 purchasesRouter.delete(
   "/:id",
   asyncHandler(async (req, res) => {
@@ -163,6 +197,10 @@ purchasesRouter.delete(
       }
       await tx.purchaseItem.deleteMany({ where: { purchaseId: req.params.id } });
       await tx.purchase.delete({ where: { id: req.params.id } });
+
+      for (const productId of new Set(items.map((i) => i.productId))) {
+        if (!(await removeIfOrphan(tx, productId))) await syncProductFromPurchase(tx, productId);
+      }
     });
     res.status(204).send();
   })
@@ -177,6 +215,7 @@ async function tx_updateStatus(purchaseId: string, status: PurchaseItemStatus) {
       await tx.productHistory.create({
         data: { productId: item.productId, event: status, detail: null },
       });
+      await syncProductFromPurchase(tx, item.productId);
     }
     return tx.purchase.findUniqueOrThrow({ where: { id: purchaseId }, include: { items: true } });
   });

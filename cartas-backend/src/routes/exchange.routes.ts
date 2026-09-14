@@ -18,9 +18,12 @@ export const exchangeRouter = Router();
  * guarda su propia tasa al momento, por eso cambiar la actual no recalcula
  * compras viejas.
  */
-const DEFAULT_CNY_PER_USD = 6.7;
+// Default solo para CNY, que se mueve poco. ARS no tiene default: se mueve
+// demasiado como para inventar un número, hay que cargar la tasa a mano
+// (si no hay ninguna cargada se devuelve unitsPerUsd = null).
+const DEFAULT_UNITS_PER_USD: Partial<Record<Currency, number>> = { CNY: 6.7 };
 
-// GET /exchange-rate?from=CNY -> última tasa cargada (o el default si no hay ninguna)
+// GET /exchange-rate?from=CNY -> última tasa cargada (o el default si hay uno)
 exchangeRouter.get(
   "/",
   asyncHandler(async (req, res) => {
@@ -30,12 +33,12 @@ exchangeRouter.get(
       orderBy: { date: "desc" },
     });
 
-    const unitsPerUsd = latest ? Number(latest.rate) : DEFAULT_CNY_PER_USD;
+    const unitsPerUsd = latest ? Number(latest.rate) : DEFAULT_UNITS_PER_USD[from] ?? null;
     res.json({
       fromCurrency: from,
       toCurrency: "USD",
       unitsPerUsd,
-      usdPerUnit: unitsPerUsd > 0 ? 1 / unitsPerUsd : 0,
+      usdPerUnit: unitsPerUsd && unitsPerUsd > 0 ? 1 / unitsPerUsd : null,
       date: latest?.date ?? null,
       isDefault: !latest,
     });

@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import { CARD_CATEGORIES } from "../api/types";
-import type { Product, ProductStatus, ProductType } from "../api/types";
+import type { Currency, Customer, Product, ProductSaleItem, ProductStatus, ProductType } from "../api/types";
 import { TopBar } from "../components/TopBar";
 import { Modal } from "../components/Modal";
 import { ComboBox } from "../components/ComboBox";
+import { SellModal } from "../components/SellModal";
+import { PayModal } from "../components/PayModal";
 
 const STATUS_LABEL: Record<ProductStatus, string> = {
   EN_TRANSITO_DEPOSITO: "En tránsito al depósito",
@@ -23,6 +25,11 @@ interface Facets {
   parallel: string[];
 }
 
+const CURRENCY_SYMBOL: Record<Currency, string> = { CNY: "¥", USD: "US$", ARS: "$" };
+
+// La venta activa de una carta: la reserva pendiente, o la venta cobrada.
+const ventaDe = (p: Product) => p.saleItems?.[0];
+
 export function Inventario() {
   const [products, setProducts] = useState<Product[]>([]);
   const [search, setSearch] = useState("");
@@ -37,6 +44,12 @@ export function Inventario() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<Product | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [syncMsg, setSyncMsg] = useState<string | null>(null);
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [sellFor, setSellFor] = useState<{ productId: string; card: string } | null>(null);
+  const [payFor, setPayFor] = useState<{ saleId: string; buyer: string; card: string } | null>(null);
+  const [flash, setFlash] = useState<string | null>(null);
 
   function load() {
     const params = new URLSearchParams();
@@ -59,7 +72,29 @@ export function Inventario() {
 
   useEffect(() => {
     api.get<Facets>("/products/facets").catch(() => undefined).then((f) => f && setFacets(f));
+    loadCustomers();
   }, []);
+
+  function loadCustomers() {
+    api.get<Customer[]>("/customers").then(setCustomers).catch(() => undefined);
+  }
+
+  const avisar = (msg: string) => {
+    setFlash(msg);
+    setTimeout(() => setFlash(null), 3000);
+  };
+
+  async function cancelarVenta(saleId: string) {
+    setError(null);
+    if (!confirm("¿Cancelar esta venta? La carta vuelve a estar disponible.")) return;
+    try {
+      await api.del(`/sales/${saleId}`);
+      load();
+      avisar("Venta cancelada");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo cancelar la venta.");
+    }
+  }
 
   useEffect(() => {
     const t = setTimeout(load, 250); // debounce de la búsqueda
@@ -90,6 +125,27 @@ export function Inventario() {
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudo guardar el producto.");
+    }
+  }
+
+  // Alinea estado y cantidad de las cartas con lo cargado en Compras (para
+  // datos viejos; lo nuevo ya se sincroniza solo).
+  async function sincronizar() {
+    setSyncing(true);
+    setError(null);
+    setSyncMsg(null);
+    try {
+      const r = await api.post<{ revisados: number; actualizados: number; eliminados: number }>("/products/sync", {});
+      const partes = [
+        r.actualizados > 0 && `se actualizaron ${r.actualizados} de ${r.revisados} cartas`,
+        r.eliminados > 0 && `se quitaron ${r.eliminados} cartas cuya compra ya no existe`,
+      ].filter(Boolean);
+      setSyncMsg(partes.length ? `Listo: ${partes.join(" y ")}.` : "Todo al día: el inventario ya coincidía con Compras.");
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo sincronizar con Compras.");
+    } finally {
+      setSyncing(false);
     }
   }
 
@@ -188,7 +244,18 @@ export function Inventario() {
             Limpiar filtros de carta
           </button>
         )}
+        <button
+          onClick={sincronizar}
+          disabled={syncing}
+          className="ml-auto text-xs text-gold-dark border border-gold-soft rounded-md px-3 py-2 hover:bg-gold-soft/40 disabled:opacity-50"
+          title="Recalcula estado y cantidad de cada carta según Compras"
+        >
+          {syncing ? "Sincronizando..." : "Sincronizar con Compras"}
+        </button>
       </div>
+
+      {syncMsg && <p className="mb-4 text-sm text-positive">✓ {syncMsg}</p>}
+      {flash && <p className="mb-4 text-sm text-positive">✓ {flash}</p>}
 
       {error && (
         <div className="mb-4 text-sm text-red-700 bg-red-50 border border-red-200 rounded-md px-3 py-2">
@@ -196,7 +263,7 @@ export function Inventario() {
         </div>
       )}
 
-      <div className="bg-surface border border-border rounded-lg overflow-hidden">
+      <div className="bg-surface border border-border rounded-lg overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-paper border-b border-border text-left text-ink-muted">
             <tr>
@@ -204,43 +271,61 @@ export function Inventario() {
               <th className="px-4 py-2.5 font-medium">Jugador / detalle</th>
               <th className="px-4 py-2.5 font-medium">Cantidad</th>
               <th className="px-4 py-2.5 font-medium">Estado</th>
+              <th className="px-4 py-2.5 font-medium">Venta</th>
               <th className="px-4 py-2.5 font-medium text-right">Acciones</th>
             </tr>
           </thead>
           <tbody>
-            {products.map((p) => (
-              <tr key={p.id} className="border-b border-border last:border-0 hover:bg-paper/60">
-                <td className="px-4 py-2.5">{p.name}</td>
-                <td className="px-4 py-2.5 text-ink-muted">
-                  {[p.player, p.set, p.insertName, p.parallel].filter(Boolean).join(" · ") || "—"}
-                </td>
-                <td className="px-4 py-2.5">{p.quantity}</td>
-                <td className="px-4 py-2.5">
-                  <span className="text-xs bg-gold-soft text-gold-dark px-2 py-1 rounded">
-                    {STATUS_LABEL[p.status]}
-                  </span>
-                </td>
-                <td className="px-4 py-2.5 text-right">
-                  <button
-                    onClick={() => setEditing(p)}
-                    className="text-ink-muted hover:text-ink mr-3"
-                    title="Editar"
-                  >
-                    ✎
-                  </button>
-                  <button
-                    onClick={() => eliminar(p)}
-                    className="text-ink-muted hover:text-red-600"
-                    title="Eliminar"
-                  >
-                    ✕
-                  </button>
-                </td>
-              </tr>
-            ))}
+            {products.map((p) => {
+              const venta = ventaDe(p);
+              const cardName = p.player || p.name;
+              return (
+                <tr key={p.id} className="border-b border-border last:border-0 hover:bg-paper/60">
+                  <td className="px-4 py-2.5">{p.name}</td>
+                  <td className="px-4 py-2.5 text-ink-muted">
+                    {p.type === "ACCESORIO"
+                      ? p.description || "Accesorio"
+                      : [p.player, p.set, p.insertName, p.parallel].filter(Boolean).join(" · ") || "—"}
+                  </td>
+                  <td className="px-4 py-2.5">{p.quantity}</td>
+                  <td className="px-4 py-2.5">
+                    <span className="text-xs bg-gold-soft text-gold-dark px-2 py-1 rounded">
+                      {STATUS_LABEL[p.status]}
+                    </span>
+                  </td>
+                  <td className="px-4 py-2.5">
+                    <SaleCell
+                      venta={venta}
+                      onSell={() => setSellFor({ productId: p.id, card: cardName })}
+                      onPay={() =>
+                        venta &&
+                        setPayFor({ saleId: venta.sale.id, buyer: venta.sale.buyerName ?? "", card: cardName })
+                      }
+                      onCancel={() => venta && cancelarVenta(venta.sale.id)}
+                    />
+                  </td>
+                  <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                    <button
+                      onClick={() => setEditing(p)}
+                      className="text-ink-muted hover:text-ink mr-3"
+                      title="Editar"
+                    >
+                      ✎
+                    </button>
+                    <button
+                      onClick={() => eliminar(p)}
+                      className="text-ink-muted hover:text-red-600"
+                      title="Eliminar"
+                    >
+                      ✕
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
             {!loading && products.length === 0 && (
               <tr>
-                <td colSpan={5} className="px-4 py-8 text-center text-ink-muted">
+                <td colSpan={6} className="px-4 py-8 text-center text-ink-muted">
                   No hay productos que coincidan con la búsqueda.
                 </td>
               </tr>
@@ -299,6 +384,98 @@ export function Inventario() {
           </form>
         </Modal>
       )}
+
+      {sellFor && (
+        <SellModal
+          card={sellFor.card}
+          productId={sellFor.productId}
+          customers={customers}
+          onClose={() => setSellFor(null)}
+          onDone={() => {
+            setSellFor(null);
+            load();
+            loadCustomers();
+            avisar("Venta anotada (pendiente de pago)");
+          }}
+        />
+      )}
+
+      {payFor && (
+        <PayModal
+          card={payFor.card}
+          buyer={payFor.buyer}
+          saleId={payFor.saleId}
+          onClose={() => setPayFor(null)}
+          onDone={() => {
+            setPayFor(null);
+            load();
+            avisar("Pago registrado: la venta quedó concretada");
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * Estado de venta de una carta: se puede vender, está reservada esperando el
+ * pago, o ya se cobró.
+ */
+function SaleCell({
+  venta,
+  onSell,
+  onPay,
+  onCancel,
+}: {
+  venta: ProductSaleItem | undefined;
+  onSell: () => void;
+  onPay: () => void;
+  onCancel: () => void;
+}) {
+  if (!venta) {
+    return (
+      <button
+        onClick={onSell}
+        className="text-xs border border-border rounded-md px-2.5 py-1 hover:bg-paper text-ink-muted hover:text-ink"
+      >
+        Vender
+      </button>
+    );
+  }
+  const { sale } = venta;
+  if (sale.status === "PENDIENTE") {
+    return (
+      <div className="flex flex-col gap-1">
+        <span className="text-xs text-gold-dark">
+          ⏳ {sale.buyerName} · {CURRENCY_SYMBOL[sale.currency]} {Number(venta.unitPriceOriginal).toFixed(0)}
+        </span>
+        <div className="flex items-center gap-1.5">
+          <button
+            onClick={onPay}
+            className="text-xs border border-positive/40 text-positive rounded-md px-2 py-0.5 hover:bg-positive-soft"
+          >
+            Marcar pagado
+          </button>
+          <button
+            onClick={onCancel}
+            className="text-xs text-ink-muted hover:text-negative"
+            title="Cancelar venta (el comprador se arrepintió)"
+          >
+            Cancelar
+          </button>
+        </div>
+      </div>
+    );
+  }
+  // PAGADO / CONFIRMADA
+  return (
+    <div className="flex items-center gap-1.5">
+      <span className="text-xs text-positive">
+        ✓ {sale.buyerName ?? "Vendida"} · US$ {Number(venta.unitPriceUsd).toFixed(2)}
+      </span>
+      <button onClick={onCancel} className="text-xs text-ink-muted hover:text-negative" title="Anular venta">
+        ✕
+      </button>
     </div>
   );
 }
