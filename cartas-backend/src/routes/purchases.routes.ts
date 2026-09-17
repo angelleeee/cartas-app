@@ -5,7 +5,7 @@ import { toUsd, round4 } from "../services/currency.service";
 import { PurchaseItemStatus, Prisma } from "@prisma/client";
 import { registerCardChecklist } from "../services/checklist.service";
 import { removeIfOrphan, syncProductFromPurchase } from "../services/inventory-sync.service";
-import { actualizarEnviosDeCompra, repartirLote } from "../services/lots.service";
+import { actualizarEnviosDeCompra, repartirGasto, repartirLote, seleccionDeGasto } from "../services/lots.service";
 
 export const purchasesRouter = Router();
 
@@ -31,6 +31,8 @@ purchasesRouter.get(
         },
         seller: true,
         order: true,
+        // Envío de Card Hobby que cubre al lote sin detalle entero.
+        lotShipping: { select: { expense: { select: { date: true, amount: true, currency: true } } } },
       },
       orderBy: { date: "desc" },
     });
@@ -176,20 +178,26 @@ function validarCarta(c: Partial<CardInput>, pre = "") {
   if (!c.sport?.trim()) throw httpError(400, `${pre}elegí la categoría.`);
 }
 
-const cantidadEsperada = (v: unknown) => (Number(v) > 0 ? Math.floor(Number(v)) : null);
+// Cantidad de cartas compradas en el lote: obligatoria, el precio se divide por ella.
+function cantidadLote(v: unknown) {
+  const n = Math.floor(Number(v));
+  if (!(n >= 1)) throw httpError(400, "Cargá la cantidad de cartas del lote.");
+  return n;
+}
 
 /**
  * POST /purchases/lots -> lote sin detalle: se sabe cuánto se pagó pero
  * todavía no qué cartas trae. El envío del vendedor no va acá: se carga en
  * Gastos (Card Hobby) y se reparte con Recalcular junto a sus demás cartas.
- * body: { sellerId, date, currency, exchangeRate, status?, name?, totalPrice, expectedQty? }
+ * body: { sellerId, date, currency, exchangeRate, status?, name?, totalPrice, quantity }
  */
 purchasesRouter.post(
   "/lots",
   asyncHandler(async (req, res) => {
-    const { sellerId, date, currency, exchangeRate, status, name, totalPrice, expectedQty } = req.body;
+    const { sellerId, date, currency, exchangeRate, status, name, totalPrice, quantity } = req.body;
     if (!sellerId) throw httpError(400, "Elegí un vendedor.");
     if (!(Number(totalPrice) > 0)) throw httpError(400, "Cargá el precio del lote.");
+    const lotQuantity = cantidadLote(quantity);
 
     const lote = await prisma.purchase.create({
         data: {
@@ -201,7 +209,7 @@ purchasesRouter.post(
           isLot: true,
           lotName: name?.trim() || null,
           lotTotalOriginal: Number(totalPrice),
-        lotExpectedQty: cantidadEsperada(expectedQty),
+        lotQuantity,
       },
     });
     res.status(201).json(lote);
@@ -209,19 +217,24 @@ purchasesRouter.post(
 );
 
 /**
- * PUT /purchases/lots/:id -> corrige los datos del lote (precio, cantidad
- * esperada, nombre, vendedor, fecha, tasa) y vuelve a repartir el precio y el
- * envío que lo cubre (si cambian las cartas esperadas, cambia el divisor).
+ * PUT /purchases/lots/:id -> corrige los datos del lote (precio, cantidad,
+ * nombre, vendedor, fecha, tasa) y vuelve a repartir el precio y el envío que
+ * lo cubre (si cambia la cantidad, cambia el divisor).
  */
 purchasesRouter.put(
   "/lots/:id",
   asyncHandler(async (req, res) => {
-    const { sellerId, date, currency, exchangeRate, name, totalPrice, expectedQty } = req.body;
+    const { sellerId, date, currency, exchangeRate, name, totalPrice, quantity } = req.body;
     if (!(Number(totalPrice) > 0)) throw httpError(400, "Cargá el precio del lote.");
+    const lotQuantity = cantidadLote(quantity);
 
     const lote = await prisma.$transaction(async (tx) => {
       const actual = await tx.purchase.findUniqueOrThrow({ where: { id: req.params.id } });
       if (!actual.isLot) throw httpError(400, "Esta compra no es un lote.");
+      const cargadas = await tx.purchaseItem.count({ where: { purchaseId: actual.id } });
+      if (lotQuantity < cargadas) {
+        throw httpError(400, `El lote ya tiene ${cargadas} cartas cargadas: la cantidad no puede ser menor.`);
+      }
       const purchase = await tx.purchase.update({
         where: { id: actual.id },
         data: {
@@ -231,7 +244,7 @@ purchasesRouter.put(
           ...(exchangeRate ? { exchangeRate } : {}),
           lotName: name?.trim() || null,
           lotTotalOriginal: Number(totalPrice),
-          lotExpectedQty: cantidadEsperada(expectedQty),
+          lotQuantity,
         },
       });
       await repartirLote(tx, purchase.id);
@@ -245,7 +258,8 @@ purchasesRouter.put(
 /**
  * POST /purchases/lots/:id/cards  body: { cards: CardInput[] }
  * Agrega las cartas que llegaron en el lote, les asigna su parte del precio
- * y, si el lote ya estaba en un envío repartido, también su parte del envío.
+ * y, si el lote ya está en un envío, también su parte del envío.
+ * No se pueden cargar más cartas que la cantidad comprada.
  */
 purchasesRouter.post(
   "/lots/:id/cards",
@@ -257,8 +271,16 @@ purchasesRouter.post(
     const lote = await prisma.$transaction(async (tx) => {
       const purchase = await tx.purchase.findUniqueOrThrow({ where: { id: req.params.id } });
       if (!purchase.isLot) throw httpError(400, "Esta compra no es un lote.");
+      const cargadas = await tx.purchaseItem.count({ where: { purchaseId: purchase.id } });
+      if (purchase.lotQuantity != null && cargadas + cards.length > purchase.lotQuantity) {
+        const lugar = purchase.lotQuantity - cargadas;
+        throw httpError(
+          400,
+          `El lote es de ${purchase.lotQuantity} cartas y ya tiene ${cargadas}: ` +
+            (lugar > 0 ? `solo podés cargar ${lugar} más.` : "no se pueden cargar más.")
+        );
+      }
 
-      const nuevas: string[] = [];
       for (const c of cards) {
         const product = await tx.product.create({ data: { type: "CARTA", quantity: 1, ...cardProductData(c) } });
         await tx.purchaseItem.create({
@@ -281,11 +303,10 @@ purchasesRouter.post(
         });
         await syncProductFromPurchase(tx, product.id);
         await registerCardChecklist(tx, c);
-        nuevas.push(product.id);
       }
 
       await repartirLote(tx, purchase.id);
-      await actualizarEnviosDeCompra(tx, purchase.id, { agregar: nuevas });
+      await actualizarEnviosDeCompra(tx, purchase.id);
       return tx.purchase.findUniqueOrThrow({ where: { id: purchase.id }, include: { items: true } });
     });
     res.status(201).json(lote);
@@ -413,12 +434,22 @@ purchasesRouter.put(
 // DELETE /purchases/:id -> elimina la compra y sus ítems. Las cartas de esa
 // compra también salen del inventario, salvo las que ya tienen una venta o
 // están en otra compra: esas se conservan (se perdería info financiera) y
-// queda registrado en su historial. El envío de un lote se borra con él.
+// queda registrado en su historial. Los envíos que la cubrían se vuelven a
+// repartir entre las cartas que les quedan.
 purchasesRouter.delete(
   "/:id",
   asyncHandler(async (req, res) => {
     await prisma.$transaction(async (tx) => {
       const items = await tx.purchaseItem.findMany({ where: { purchaseId: req.params.id } });
+      const [lote, dists] = await Promise.all([
+        tx.expenseLot.findUnique({ where: { purchaseId: req.params.id } }),
+        tx.expenseDistribution.findMany({
+          where: { productId: { in: items.map((i) => i.productId) }, expense: { category: "CARDHOBBY" } },
+          select: { expenseId: true },
+          distinct: ["expenseId"],
+        }),
+      ]);
+      const gastos = new Set([...dists.map((d) => d.expenseId), ...(lote ? [lote.expenseId] : [])]);
       for (const item of items) {
         await tx.productHistory.create({
           data: { productId: item.productId, event: "COMPRA_ANULADA", detail: null },
@@ -429,6 +460,9 @@ purchasesRouter.delete(
 
       for (const productId of new Set(items.map((i) => i.productId))) {
         if (!(await removeIfOrphan(tx, productId))) await syncProductFromPurchase(tx, productId);
+      }
+      for (const expenseId of gastos) {
+        await repartirGasto(tx, expenseId, await seleccionDeGasto(tx, expenseId));
       }
     });
     res.status(204).send();

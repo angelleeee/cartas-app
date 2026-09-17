@@ -2,8 +2,8 @@ import { Router } from "express";
 import { prisma } from "../lib/prisma";
 import { asyncHandler, httpError } from "../middleware/errorHandler";
 import { toUsd, round4 } from "../services/currency.service";
-import { ExpenseCategory } from "@prisma/client";
-import { cartasPorCargar, repartirGasto } from "../services/lots.service";
+import { ExpenseCategory, Prisma } from "@prisma/client";
+import { divisorLote, repartirGasto } from "../services/lots.service";
 
 export const expensesRouter = Router();
 
@@ -32,6 +32,11 @@ expensesRouter.get(
           seller: { select: { id: true, name: true } },
           distributions: { select: { productId: true, assignedCostUsd: true } },
           extras: { select: { id: true, description: true, amount: true }, orderBy: { createdAt: "asc" } },
+          lots: {
+            select: {
+              purchase: { select: { lotName: true, lotQuantity: true, _count: { select: { items: true } } } },
+            },
+          },
         },
         orderBy: { date: "desc" },
       })
@@ -92,9 +97,11 @@ const finDelDia = (d: Date) =>
 
 /**
  * GET /expenses/:id/distribution-candidates?days=3
- * Cartas compradas al MISMO vendedor del gasto, dentro de los últimos `days`
- * días contados hasta la fecha del gasto. Alimenta la modal de "Recalcular":
- * se eligen las cartas que entraron en ese envío y se reparte el costo.
+ * Cartas y lotes comprados al MISMO vendedor del gasto, desde la fecha del
+ * gasto hasta `days` días después. Alimenta la modal de "Recalcular": se
+ * eligen las cartas que entraron en ese envío y se reparte el costo.
+ * Lo que ya está en el reparto aparece siempre, aunque quede fuera del rango,
+ * para no perderlo al volver a guardar.
  */
 expensesRouter.get(
   "/:id/distribution-candidates",
@@ -108,12 +115,22 @@ expensesRouter.get(
     }
 
     const days = RANGOS_DIAS.includes(Number(req.query.days)) ? Number(req.query.days) : 3;
-    const hasta = finDelDia(expense.date);
-    const desde = inicioDelDia(new Date(expense.date.getTime() - days * 24 * 60 * 60 * 1000));
+    const desde = inicioDelDia(expense.date);
+    const hasta = finDelDia(new Date(expense.date.getTime() + days * 24 * 60 * 60 * 1000));
 
     const purchases = await prisma.purchase.findMany({
-      where: { sellerId: expense.sellerId, date: { gte: desde, lte: hasta } },
+      where: {
+        sellerId: expense.sellerId,
+        OR: [
+          { date: { gte: desde, lte: hasta } },
+          // Ya incluidas en este envío (cartas sueltas o lotes enteros).
+          { items: { some: { productId: { in: expense.distributions.map((d) => d.productId) } } } },
+          { lotShipping: { expenseId: expense.id } },
+        ],
+      },
       include: {
+        // Envío de OTRO gasto que ya cubre al lote: no se puede volver a incluir.
+        lotShipping: { select: { expense: { select: { id: true, date: true, amount: true, currency: true } } } },
         items: {
           include: {
             product: {
@@ -132,44 +149,56 @@ expensesRouter.get(
       orderBy: { date: "asc" },
     });
 
-    const yaIncluidas = new Set(expense.distributions.map((d) => d.productId));
-    const cards = purchases.flatMap((p) =>
-      p.items.map((item) => {
-        const otro = item.product.expenseDistributions[0]?.expense ?? null;
-        return {
-        productId: item.productId,
-        name: item.product.name,
-        player: item.product.player,
-        sport: item.product.sport,
-        set: item.product.set,
-        insertName: item.product.insertName,
-        parallel: item.product.parallel,
-        quantity: item.quantity,
-        purchaseDate: p.date,
-        purchaseId: p.id,
-        lote: p.isLot ? p.lotName || "Lote sin nombre" : null,
-        unitPriceUsd: Number(item.unitPriceUsd),
-        otroEnvio: otro
-          ? { id: otro.id, date: otro.date, amount: Number(otro.amount), currency: otro.currency }
-          : null,
-        // Si nunca se repartió, vienen todas marcadas (menos las que ya tienen
-        // otro envío); si ya se repartió, se respeta el grupo anterior.
-        incluida: !otro && (yaIncluidas.size === 0 || yaIncluidas.has(item.productId)),
-        };
-      })
-    );
+    const [lotesDelGasto, cartasDelGasto] = [
+      new Set((await prisma.expenseLot.findMany({ where: { expenseId: expense.id } })).map((l) => l.purchaseId)),
+      new Set(expense.distributions.map((d) => d.productId)),
+    ];
+    // Si nunca se repartió, vienen todas marcadas (menos las que ya tienen
+    // otro envío); si ya se repartió, se respeta el grupo anterior.
+    const sinReparto = lotesDelGasto.size === 0 && cartasDelGasto.size === 0;
+    const envio = (e: { id: string; date: Date; amount: Prisma.Decimal; currency: string } | undefined) =>
+      e && e.id !== expense.id ? { id: e.id, date: e.date, amount: Number(e.amount), currency: e.currency } : null;
 
-    // Lotes sin detalle con cartas por cargar: esas cartas también cuentan al
-    // dividir el envío.
-    const lotes = await Promise.all(
-      purchases
-        .filter((p) => p.isLot)
-        .map(async (p) => ({
+    // Cartas sueltas (las de un lote se eligen con el lote entero).
+    const cards = purchases
+      .filter((p) => !p.isLot)
+      .flatMap((p) =>
+        p.items.map((item) => {
+          const otroEnvio = envio(item.product.expenseDistributions[0]?.expense);
+          return {
+            productId: item.productId,
+            name: item.product.name,
+            player: item.product.player,
+            sport: item.product.sport,
+            set: item.product.set,
+            insertName: item.product.insertName,
+            parallel: item.product.parallel,
+            quantity: item.quantity,
+            purchaseDate: p.date,
+            unitPriceUsd: Number(item.unitPriceUsd),
+            otroEnvio,
+            incluida: !otroEnvio && (sinReparto || cartasDelGasto.has(item.productId)),
+          };
+        })
+      );
+
+    // Lotes sin detalle: cuentan enteros por su cantidad comprada, tengan o no
+    // cartas cargadas.
+    const lotes = purchases
+      .filter((p) => p.isLot)
+      .map((p) => {
+        const otroEnvio = envio(p.lotShipping?.expense);
+        const cargadas = p.items.reduce((a, i) => a + i.quantity, 0);
+        return {
           purchaseId: p.id,
           name: p.lotName || "Lote sin nombre",
-          faltan: await cartasPorCargar(prisma, [p.id]),
-        }))
-    );
+          purchaseDate: p.date,
+          cantidad: divisorLote(cargadas, p.lotQuantity),
+          cargadas,
+          otroEnvio,
+          incluido: !otroEnvio && (sinReparto || lotesDelGasto.has(p.id)),
+        };
+      });
 
     res.json({
       expense: {
@@ -189,22 +218,22 @@ expensesRouter.get(
 );
 
 /**
- * POST /expenses/:id/distribute  body: { productIds: string[] }
- * Reparte el envío entre las cartas elegidas: envío / cantidad total de
- * cartas (contando las que faltan cargar de un lote). Reemplaza el reparto
- * anterior. Con productIds vacío queda sin repartir.
+ * POST /expenses/:id/distribute  body: { productIds: string[], lotIds: string[] }
+ * Reparte el envío entre las cartas sueltas y los lotes elegidos: envío /
+ * cantidad total de cartas (un lote cuenta por su cantidad comprada). Reemplaza
+ * el reparto anterior. Sin nada elegido queda sin repartir.
  */
 expensesRouter.post(
   "/:id/distribute",
   asyncHandler(async (req, res) => {
-    const { productIds } = req.body as { productIds: string[] };
+    const { productIds, lotIds } = req.body as { productIds: string[]; lotIds?: string[] };
     const expense = await prisma.expense.findUniqueOrThrow({ where: { id: req.params.id } });
     if (expense.category !== ExpenseCategory.CARDHOBBY) {
       throw httpError(400, "Solo los envíos de Card Hobby se reparten entre las cartas.");
     }
     if (!Array.isArray(productIds)) throw httpError(400, "Faltan las cartas a incluir.");
 
-    const r = await prisma.$transaction((tx) => repartirGasto(tx, expense.id, productIds));
+    const r = await prisma.$transaction((tx) => repartirGasto(tx, expense.id, { productIds, lotIds: lotIds ?? [] }));
     res.json(r);
   })
 );

@@ -5,16 +5,16 @@ import { httpError } from "../middleware/errorHandler";
 type Tx = Prisma.TransactionClient;
 
 /**
- * Entre cuántas cartas se reparte un lote sin detalle: las esperadas, si se
- * sabe cuántas trae (y no se cargaron más); si no, las ya cargadas.
+ * Entre cuántas cartas se divide un lote sin detalle: la cantidad comprada,
+ * lleguen o no todas. Solo si un lote viejo no la tiene, las cargadas.
  */
-export const divisorLote = (cargadas: number, esperadas: number | null) => Math.max(cargadas, esperadas ?? 0);
+export const divisorLote = (cargadas: number, cantidad: number | null) => cantidad ?? cargadas;
 
 /**
- * Reparte el precio del lote entre sus cartas: precio / cartas esperadas.
- * Mientras falten cartas por cargar, su parte queda sin asignar. Con el lote
- * completo se redondea a centavos y la última carta absorbe la diferencia,
- * para que la suma coincida con lo pagado.
+ * Reparte el precio del lote entre sus cartas: precio / cantidad comprada.
+ * La parte de las cartas que todavía no se cargaron queda sin asignar. Con el
+ * lote completo se redondea a centavos y la última carta absorbe la
+ * diferencia, para que la suma coincida con lo pagado.
  */
 export async function repartirLote(tx: Tx, purchaseId: string) {
   const purchase = await tx.purchase.findUniqueOrThrow({
@@ -25,7 +25,7 @@ export async function repartirLote(tx: Tx, purchaseId: string) {
 
   const cargadas = purchase.items.reduce((acc, i) => acc + i.quantity, 0);
   if (cargadas === 0) return;
-  const divisor = divisorLote(cargadas, purchase.lotExpectedQty);
+  const divisor = divisorLote(cargadas, purchase.lotQuantity);
   const total = Number(purchase.lotTotalOriginal ?? 0);
   const rate = Number(purchase.exchangeRate);
   const unit = Math.floor((total / divisor) * 100) / 100;
@@ -46,100 +46,144 @@ export async function repartirLote(tx: Tx, purchaseId: string) {
   }
 }
 
-/**
- * Reparte un envío de Card Hobby entre las cartas elegidas:
- * envío / cantidad total de cartas. Si alguna es de un lote sin detalle con
- * cartas por cargar, esas cartas que faltan también cuentan en el total (su
- * parte se asigna cuando se cargan). Reemplaza el reparto anterior.
- *
- * Una carta solo puede llevar el envío de UN gasto: si ya tiene el de otro,
- * se rechaza para no sumar el envío dos veces.
- */
-export async function repartirGasto(tx: Tx, expenseId: string, productIds: string[]) {
-  const expense = await tx.expense.findUniqueOrThrow({ where: { id: expenseId } });
-  const ids = [...new Set(productIds)];
+/** Qué cubre hoy un envío: cartas sueltas elegidas + lotes enteros. */
+export async function seleccionDeGasto(tx: Tx, expenseId: string) {
+  const [lotes, dists] = await Promise.all([
+    tx.expenseLot.findMany({ where: { expenseId }, select: { purchaseId: true } }),
+    tx.expenseDistribution.findMany({
+      where: { expenseId },
+      select: { productId: true, product: { select: { purchaseItems: { select: { purchase: { select: { isLot: true } } } } } } },
+    }),
+  ]);
+  return {
+    lotIds: lotes.map((l) => l.purchaseId),
+    // Las cartas de un lote entran por el lote, no una por una; las que se
+    // quedaron sin compra (se borró) salen del reparto.
+    productIds: dists
+      .filter((d) => d.product.purchaseItems.length > 0 && !d.product.purchaseItems.some((i) => i.purchase.isLot))
+      .map((d) => d.productId),
+  };
+}
 
-  const ocupadas = await tx.expenseDistribution.findMany({
-    where: { productId: { in: ids }, expenseId: { not: expenseId }, expense: { category: ExpenseCategory.CARDHOBBY } },
-    select: { product: { select: { name: true } } },
-  });
-  if (ocupadas.length > 0) {
-    throw httpError(
-      409,
-      `Estas cartas ya tienen el envío de otro gasto: ${ocupadas.map((o) => o.product.name).join(", ")}. ` +
-        "Sacalas de ese reparto primero para no sumar el envío dos veces."
-    );
-  }
+/**
+ * Reparte un envío de Card Hobby: envío / cantidad total de cartas.
+ * - Cartas sueltas: cuentan por su cantidad comprada.
+ * - Lotes sin detalle: cuentan enteros por su cantidad comprada, aunque
+ *   todavía no tengan cartas cargadas; cada carta que se carga recibe su parte.
+ * Reemplaza el reparto anterior.
+ *
+ * Una carta (o un lote) solo puede llevar el envío de UN gasto: si ya tiene el
+ * de otro, se rechaza para no sumar el envío dos veces.
+ */
+export async function repartirGasto(tx: Tx, expenseId: string, sel: { productIds: string[]; lotIds: string[] }) {
+  const expense = await tx.expense.findUniqueOrThrow({ where: { id: expenseId } });
+  const lotIds = [...new Set(sel.lotIds)];
 
   const items = await tx.purchaseItem.findMany({
-    where: { productId: { in: ids } },
-    select: { productId: true, quantity: true, purchaseId: true },
+    where: { productId: { in: [...new Set(sel.productIds)] } },
+    select: { productId: true, quantity: true, purchaseId: true, purchase: { select: { isLot: true } } },
   });
-  const pesoPorProducto = new Map<string, number>();
-  for (const item of items) {
-    pesoPorProducto.set(item.productId, (pesoPorProducto.get(item.productId) ?? 0) + item.quantity);
-  }
-  if (ids.some((id) => !pesoPorProducto.has(id))) {
+  // Si llega una carta de un lote, se toma el lote entero.
+  for (const i of items) if (i.purchase.isLot && !lotIds.includes(i.purchaseId)) lotIds.push(i.purchaseId);
+  const sueltas = items.filter((i) => !i.purchase.isLot);
+  if (sel.productIds.some((id) => !items.some((i) => i.productId === id))) {
     throw httpError(400, "Alguna de las cartas elegidas no tiene una compra asociada.");
   }
 
-  const faltantes = await cartasPorCargar(tx, [...new Set(items.map((i) => i.purchaseId))]);
-  const pesoTotal = [...pesoPorProducto.values()].reduce((a, w) => a + w, 0) + faltantes;
+  const lotes = await tx.purchase.findMany({
+    where: { id: { in: lotIds }, isLot: true },
+    select: {
+      id: true,
+      lotName: true,
+      lotQuantity: true,
+      lotShipping: { select: { expenseId: true } },
+      items: { select: { productId: true, quantity: true } },
+    },
+  });
+
+  // ---- Envíos contados dos veces ----
+  const lotesOcupados = lotes.filter((l) => l.lotShipping && l.lotShipping.expenseId !== expenseId);
+  const cartasOcupadas = await tx.expenseDistribution.findMany({
+    where: {
+      productId: { in: sueltas.map((i) => i.productId) },
+      expenseId: { not: expenseId },
+      expense: { category: ExpenseCategory.CARDHOBBY },
+    },
+    select: { product: { select: { name: true } } },
+  });
+  const ocupados = [
+    ...lotesOcupados.map((l) => `lote «${l.lotName || "sin nombre"}»`),
+    ...cartasOcupadas.map((o) => o.product.name),
+  ];
+  if (ocupados.length > 0) {
+    throw httpError(
+      409,
+      `Ya tienen el envío de otro gasto: ${ocupados.join(", ")}. Sacalos de ese reparto primero para no sumar el envío dos veces.`
+    );
+  }
+
+  // ---- Pesos: cantidad comprada ----
+  const peso = new Map<string, number>();
+  for (const i of sueltas) peso.set(i.productId, (peso.get(i.productId) ?? 0) + i.quantity);
+  let pesoTotal = [...peso.values()].reduce((a, w) => a + w, 0);
+  for (const l of lotes) {
+    const cargadas = l.items.reduce((a, i) => a + i.quantity, 0);
+    pesoTotal += divisorLote(cargadas, l.lotQuantity);
+    for (const i of l.items) peso.set(i.productId, (peso.get(i.productId) ?? 0) + i.quantity);
+  }
   const totalUsd = Number(expense.amountUsd);
 
   await tx.expenseDistribution.deleteMany({ where: { expenseId } });
-  if (ids.length > 0 && pesoTotal > 0) {
+  await tx.expenseLot.deleteMany({ where: { expenseId } });
+  if (lotes.length > 0) {
+    await tx.expenseLot.createMany({ data: lotes.map((l) => ({ expenseId, purchaseId: l.id })) });
+  }
+  if (peso.size > 0 && pesoTotal > 0) {
     await tx.expenseDistribution.createMany({
-      data: ids.map((productId) => ({
+      data: [...peso].map(([productId, w]) => ({
         expenseId,
         productId,
-        assignedCostUsd: round4((pesoPorProducto.get(productId)! / pesoTotal) * totalUsd),
+        assignedCostUsd: round4((w / pesoTotal) * totalUsd),
       })),
     });
   }
-  return { cartas: ids.length, pesoTotal, faltantes, totalUsd, porCarta: pesoTotal > 0 ? round4(totalUsd / pesoTotal) : 0 };
-}
-
-/** Cartas que faltan cargar en los lotes sin detalle de estas compras. */
-export async function cartasPorCargar(tx: Tx, purchaseIds: string[]) {
-  const lotes = await tx.purchase.findMany({
-    where: { id: { in: purchaseIds }, isLot: true, lotExpectedQty: { not: null } },
-    select: { lotExpectedQty: true, items: { select: { quantity: true } } },
-  });
-  return lotes.reduce((acc, l) => {
-    const cargadas = l.items.reduce((a, i) => a + i.quantity, 0);
-    return acc + Math.max((l.lotExpectedQty ?? 0) - cargadas, 0);
-  }, 0);
+  return {
+    cartas: sueltas.length,
+    lotes: lotes.length,
+    pesoTotal,
+    totalUsd,
+    porCarta: pesoTotal > 0 ? round4(totalUsd / pesoTotal) : 0,
+  };
 }
 
 /**
- * Cuando cambian las cartas de una compra (se agregan a un lote, se quita una
- * carta, cambia la cantidad esperada), rehace el reparto de los envíos que
- * cubren esa compra: las cartas nuevas de un lote entran al envío que ya
- * cubría al lote, y la que se quitó sale.
+ * Cuando cambian las cartas de una compra (se cargan en un lote, se quita una
+ * carta, cambia la cantidad del lote), rehace el reparto de los envíos que la
+ * cubren. `quitar` es la carta que se sacó (ya sin su compra).
  */
-export async function actualizarEnviosDeCompra(
-  tx: Tx,
-  purchaseId: string,
-  cambios: { agregar?: string[]; quitar?: string } = {}
-) {
-  const items = await tx.purchaseItem.findMany({ where: { purchaseId }, select: { productId: true } });
-  const productos = items.map((i) => i.productId).filter((id) => !cambios.agregar?.includes(id));
-  if (cambios.quitar) productos.push(cambios.quitar);
+export async function actualizarEnviosDeCompra(tx: Tx, purchaseId: string, cambios: { quitar?: string } = {}) {
+  const [lote, dists] = await Promise.all([
+    tx.expenseLot.findUnique({ where: { purchaseId }, select: { expenseId: true } }),
+    tx.expenseDistribution.findMany({
+      where: {
+        expense: { category: ExpenseCategory.CARDHOBBY },
+        OR: [
+          { product: { purchaseItems: { some: { purchaseId } } } },
+          ...(cambios.quitar ? [{ productId: cambios.quitar }] : []),
+        ],
+      },
+      select: { expenseId: true },
+      distinct: ["expenseId"],
+    }),
+  ]);
+  const gastos = new Set(dists.map((d) => d.expenseId));
+  if (lote) gastos.add(lote.expenseId);
 
-  const gastos = await tx.expenseDistribution.findMany({
-    where: { productId: { in: productos }, expense: { category: ExpenseCategory.CARDHOBBY } },
-    select: { expenseId: true },
-    distinct: ["expenseId"],
-  });
-  // Las cartas nuevas entran a un solo envío (el primero que cubría la compra).
-  let agregar = cambios.agregar ?? [];
-  for (const { expenseId } of gastos) {
-    const actuales = await tx.expenseDistribution.findMany({ where: { expenseId }, select: { productId: true } });
-    const ids = new Set(actuales.map((d) => d.productId));
-    agregar.forEach((id) => ids.add(id));
-    agregar = [];
-    if (cambios.quitar) ids.delete(cambios.quitar);
-    await repartirGasto(tx, expenseId, [...ids]);
+  for (const expenseId of gastos) {
+    const sel = await seleccionDeGasto(tx, expenseId);
+    await repartirGasto(tx, expenseId, {
+      lotIds: sel.lotIds,
+      productIds: sel.productIds.filter((id) => id !== cambios.quitar),
+    });
   }
 }

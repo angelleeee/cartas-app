@@ -166,11 +166,11 @@ statsRouter.get(
       b.gastosImputadosUsd += imputadoUsd(e);
     }
 
-    // La ganancia de una venta ya tiene restado el costo real de la carta
-    // (compra + envío repartido). Por eso a la ganancia neta solo se le restan
-    // los gastos que NO están dentro de ese costo: si no, el envío se restaría
-    // dos veces.
-    const gastosNoImputados = (b: Bucket) => Math.max(b.gastosUsd - b.gastosImputadosUsd, 0);
+    // Gasto total del mes = compras (cartas y lotes) + todos los gastos
+    // (envíos y otros). Cada envío se cuenta una vez, por su monto: lo que se
+    // repartió entre las cartas no se vuelve a sumar.
+    // Ganancia neta = ventas del mes − gasto total del mes.
+    const gastoTotal = (b: Bucket) => b.comprasUsd + b.gastosUsd;
 
     const series = monthList.map((m) => {
       const b = buckets[m];
@@ -181,7 +181,8 @@ statsRouter.get(
         ventasUsd: r2(b.ventasUsd),
         gananciaUsd: r2(b.gananciaUsd),
         gastosUsd: r2(b.gastosUsd),
-        gananciaNetaUsd: r2(b.gananciaUsd - gastosNoImputados(b)),
+        gastoTotalUsd: r2(gastoTotal(b)),
+        gananciaNetaUsd: r2(b.ventasUsd - gastoTotal(b)),
       };
     });
 
@@ -194,7 +195,8 @@ statsRouter.get(
       gastosUsd: r2(selB.gastosUsd),
       gastosImputadosUsd: r2(selB.gastosImputadosUsd),
       gananciaUsd: r2(selB.gananciaUsd),
-      gananciaNetaUsd: r2(selB.gananciaUsd - gastosNoImputados(selB)),
+      gastoTotalUsd: r2(gastoTotal(selB)),
+      gananciaNetaUsd: r2(selB.ventasUsd - gastoTotal(selB)),
     };
 
     // ---- Desglose por deporte del mes seleccionado (ignora el filtro de sport

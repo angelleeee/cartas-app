@@ -33,7 +33,7 @@ export function Estadisticas() {
 
   const chartMax = useMemo(() => {
     if (!data) return 1;
-    const vals = data.series.flatMap((s) => [s.ventasUsd, s.gastosUsd, Math.abs(s.gananciaNetaUsd)]);
+    const vals = data.series.flatMap((s) => [s.ventasUsd, s.gastoTotalUsd, Math.abs(s.gananciaNetaUsd)]);
     return Math.max(1, ...vals);
   }, [data]);
 
@@ -90,7 +90,7 @@ export function Estadisticas() {
             <Metric
               label="Ganancia neta"
               value={usd(data.mes.gananciaNetaUsd)}
-              sub="Ganancia − gastos no imputados"
+              sub={`Ventas − gasto total (${usd(data.mes.gastoTotalUsd)} = compras + gastos)`}
               tone={data.mes.gananciaNetaUsd >= 0 ? "positive" : "negative"}
             />
           </div>
@@ -101,7 +101,7 @@ export function Estadisticas() {
               <h3 className="font-medium">Por mes {sport ? `· ${sport}` : ""}</h3>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-muted">
                 <Legend color="var(--color-positive)" label="Ventas" />
-                <Legend color="var(--color-gold)" label="Gastos" />
+                <Legend color="var(--color-gold)" label="Gasto total" />
                 <Legend color="var(--color-ink)" label="Ganancia neta" />
               </div>
             </div>
@@ -113,11 +113,11 @@ export function Estadisticas() {
                     key={s.month}
                     onClick={() => setMonth(s.month)}
                     className={`flex-1 min-w-[42px] flex flex-col items-center justify-end h-full group ${isSel ? "" : "opacity-90"}`}
-                    title={`${monthLabel(s.month)}\nVentas: ${usd(s.ventasUsd)}\nGastos: ${usd(s.gastosUsd)}\nGanancia neta: ${usd(s.gananciaNetaUsd)}`}
+                    title={`${monthLabel(s.month)}\nVentas: ${usd(s.ventasUsd)}\nGasto total: ${usd(s.gastoTotalUsd)}\nGanancia neta: ${usd(s.gananciaNetaUsd)}`}
                   >
                     <div className="flex items-end justify-center gap-0.5 h-full w-full">
                       <Bar heightPct={(s.ventasUsd / chartMax) * 100} color="var(--color-positive)" />
-                      <Bar heightPct={(s.gastosUsd / chartMax) * 100} color="var(--color-gold)" />
+                      <Bar heightPct={(s.gastoTotalUsd / chartMax) * 100} color="var(--color-gold)" />
                       <Bar
                         heightPct={(Math.abs(s.gananciaNetaUsd) / chartMax) * 100}
                         color={s.gananciaNetaUsd >= 0 ? "var(--color-ink)" : "var(--color-negative)"}

@@ -107,7 +107,8 @@ export interface StatsMonthPoint {
   ventasUsd: number;
   gananciaUsd: number;
   gastosUsd: number;
-  gananciaNetaUsd: number;
+  gastoTotalUsd: number; // compras + gastos del mes
+  gananciaNetaUsd: number; // ventas − gasto total
 }
 
 export interface StatsResponse {
@@ -123,7 +124,8 @@ export interface StatsResponse {
     gastosImputadosUsd: number;
     enviosUsd: number;
     gananciaUsd: number;
-    gananciaNetaUsd: number;
+    gastoTotalUsd: number; // compras + gastos del mes
+  gananciaNetaUsd: number; // ventas − gasto total
   };
   porCategoria: {
     sport: string;

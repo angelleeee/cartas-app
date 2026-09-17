@@ -198,14 +198,15 @@ model Purchase {
 
   // --- Lote sin detalle ---
   // Se compra un lote sin saber qué cartas trae: se carga el precio total y
-  // las cartas se agregan cuando llegan. El precio se reparte solo entre las
-  // cartas esperadas (o las cargadas, si no se sabe cuántas trae). El envío
+  // la cantidad comprada, y las cartas se agregan cuando llegan. El precio se
+  // divide siempre por la cantidad comprada (lleguen o no todas). El envío
   // del vendedor NO va acá: es el mismo gasto de Card Hobby que cubre las
   // demás cartas de ese vendedor y se reparte desde Gastos -> Recalcular.
   isLot            Boolean  @default(false)
   lotName          String?
   lotTotalOriginal Decimal? @db.Decimal(14, 4) // precio del lote, en la moneda de la compra
-  lotExpectedQty   Int? // cuántas cartas se esperan (opcional)
+  lotQuantity      Int? // cantidad de cartas compradas en el lote
+  lotShipping      ExpenseLot? // envío de Card Hobby que cubre al lote
 
   createdAt    DateTime           @default(now())
 }
@@ -304,6 +305,9 @@ model Expense {
   sellerId      String?
   // Reparto del gasto entre las cartas que cubre (envío de Card Hobby).
   distributions ExpenseDistribution[]
+  // Lotes sin detalle que cubre este envío (cuentan por su cantidad aunque
+  // todavía no tengan cartas cargadas).
+  lots          ExpenseLot[]
   receiptUrl    String?
   notes         String?
   createdAt     DateTime        @default(now())
@@ -337,6 +341,20 @@ model ExpenseDistribution {
   createdAt       DateTime @default(now())
 
   @@unique([expenseId, productId])
+}
+
+// Un envío de Card Hobby que cubre un lote sin detalle entero. El lote cuenta
+// en el reparto por su cantidad comprada; cada carta que se carga recibe su
+// parte (queda en ExpenseDistribution). Un lote solo puede estar en un envío.
+model ExpenseLot {
+  id         String   @id @default(cuid())
+  expense    Expense  @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  expenseId  String
+  purchase   Purchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  purchaseId String   @unique
+  createdAt  DateTime @default(now())
+
+  @@index([expenseId])
 }
 
 model Sale {
