@@ -195,6 +195,18 @@ model Purchase {
   exchangeRate Decimal            @db.Decimal(14, 6) // a USD
   status       PurchaseItemStatus @default(COMPRADO)
   items        PurchaseItem[]
+
+  // --- Lote sin detalle ---
+  // Se compra un lote sin saber qué cartas trae: se carga el precio total y
+  // las cartas se agregan cuando llegan. El precio se reparte solo entre las
+  // cartas esperadas (o las cargadas, si no se sabe cuántas trae). El envío
+  // del vendedor NO va acá: es el mismo gasto de Card Hobby que cubre las
+  // demás cartas de ese vendedor y se reparte desde Gastos -> Recalcular.
+  isLot            Boolean  @default(false)
+  lotName          String?
+  lotTotalOriginal Decimal? @db.Decimal(14, 4) // precio del lote, en la moneda de la compra
+  lotExpectedQty   Int? // cuántas cartas se esperan (opcional)
+
   createdAt    DateTime           @default(now())
 }
 

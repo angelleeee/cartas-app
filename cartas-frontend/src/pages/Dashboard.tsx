@@ -28,14 +28,26 @@ export function Dashboard() {
       )}
 
       {data && (
-        <div className="grid grid-cols-1 min-[420px]:grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
-          <StatCard label="Valor del inventario" value={fmt(data.valorInventarioUsd)} />
+        <div className="grid grid-cols-1 min-[420px]:grid-cols-2 lg:grid-cols-3 gap-3 md:gap-4">
           <StatCard label="Productos en inventario" value={String(data.productosEnInventario)} />
-          <StatCard label="Compras del mes" value={fmt(data.comprasDelMesUsd)} />
-          <StatCard label="Ventas del mes" value={fmt(data.ventasDelMesUsd)} />
-          <StatCard label="Ganancia del mes" value={fmt(data.gananciaDelMesUsd)} tone="positive" />
-          <StatCard label="Gastos del mes" value={fmt(data.gastosDelMesUsd)} tone="negative" />
-          <StatCard label="Productos en tránsito" value={String(data.productosEnTransito)} />
+          <StatCard
+            label="Compras del mes"
+            value={fmt(data.comprasDelMesUsd)}
+            hint={`Cartas ${fmt(data.comprasCartasUsd)} + envíos ${fmt(data.comprasEnviosUsd)}`}
+          />
+          <StatCard label="Ventas del mes" value={fmt(data.ventasDelMesUsd)} hint="Cobradas en el mes" />
+          <StatCard
+            label="Ganancia del mes"
+            value={fmt(data.gananciaDelMesUsd)}
+            tone={data.gananciaDelMesUsd >= 0 ? "positive" : "negative"}
+            hint="Ventas − costo de las cartas (con envío)"
+          />
+          <StatCard
+            label="Gastos del mes"
+            value={fmt(data.gastosDelMesUsd)}
+            tone="negative"
+            hint="Sin envíos (ya están en compras)"
+          />
         </div>
       )}
     </div>

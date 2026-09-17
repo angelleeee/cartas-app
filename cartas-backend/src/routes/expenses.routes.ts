@@ -3,6 +3,7 @@ import { prisma } from "../lib/prisma";
 import { asyncHandler, httpError } from "../middleware/errorHandler";
 import { toUsd, round4 } from "../services/currency.service";
 import { ExpenseCategory } from "@prisma/client";
+import { cartasPorCargar, repartirGasto } from "../services/lots.service";
 
 export const expensesRouter = Router();
 
@@ -112,13 +113,30 @@ expensesRouter.get(
 
     const purchases = await prisma.purchase.findMany({
       where: { sellerId: expense.sellerId, date: { gte: desde, lte: hasta } },
-      include: { items: { include: { product: true } } },
+      include: {
+        items: {
+          include: {
+            product: {
+              include: {
+                // Envío de OTRO gasto ya repartido sobre la carta: no se puede
+                // volver a incluir (se sumaría el envío dos veces).
+                expenseDistributions: {
+                  where: { expenseId: { not: expense.id }, expense: { category: ExpenseCategory.CARDHOBBY } },
+                  select: { expense: { select: { id: true, date: true, amount: true, currency: true } } },
+                },
+              },
+            },
+          },
+        },
+      },
       orderBy: { date: "asc" },
     });
 
     const yaIncluidas = new Set(expense.distributions.map((d) => d.productId));
     const cards = purchases.flatMap((p) =>
-      p.items.map((item) => ({
+      p.items.map((item) => {
+        const otro = item.product.expenseDistributions[0]?.expense ?? null;
+        return {
         productId: item.productId,
         name: item.product.name,
         player: item.product.player,
@@ -128,11 +146,29 @@ expensesRouter.get(
         parallel: item.product.parallel,
         quantity: item.quantity,
         purchaseDate: p.date,
+        purchaseId: p.id,
+        lote: p.isLot ? p.lotName || "Lote sin nombre" : null,
         unitPriceUsd: Number(item.unitPriceUsd),
-        // Si nunca se repartió, vienen todas marcadas; si ya se repartió, se
-        // respeta el grupo anterior para poder re-armarlo.
-        incluida: yaIncluidas.size === 0 || yaIncluidas.has(item.productId),
-      }))
+        otroEnvio: otro
+          ? { id: otro.id, date: otro.date, amount: Number(otro.amount), currency: otro.currency }
+          : null,
+        // Si nunca se repartió, vienen todas marcadas (menos las que ya tienen
+        // otro envío); si ya se repartió, se respeta el grupo anterior.
+        incluida: !otro && (yaIncluidas.size === 0 || yaIncluidas.has(item.productId)),
+        };
+      })
+    );
+
+    // Lotes sin detalle con cartas por cargar: esas cartas también cuentan al
+    // dividir el envío.
+    const lotes = await Promise.all(
+      purchases
+        .filter((p) => p.isLot)
+        .map(async (p) => ({
+          purchaseId: p.id,
+          name: p.lotName || "Lote sin nombre",
+          faltan: await cartasPorCargar(prisma, [p.id]),
+        }))
     );
 
     res.json({
@@ -147,14 +183,16 @@ expensesRouter.get(
       },
       rango: { days, desde, hasta, opciones: RANGOS_DIAS },
       cards,
+      lotes,
     });
   })
 );
 
 /**
  * POST /expenses/:id/distribute  body: { productIds: string[] }
- * Reparte el costo del gasto (en USD) entre las cartas elegidas, por cantidad.
- * Reemplaza el reparto anterior. Con productIds vacío queda sin repartir.
+ * Reparte el envío entre las cartas elegidas: envío / cantidad total de
+ * cartas (contando las que faltan cargar de un lote). Reemplaza el reparto
+ * anterior. Con productIds vacío queda sin repartir.
  */
 expensesRouter.post(
   "/:id/distribute",
@@ -166,43 +204,8 @@ expensesRouter.post(
     }
     if (!Array.isArray(productIds)) throw httpError(400, "Faltan las cartas a incluir.");
 
-    const ids = [...new Set(productIds)];
-    const items = await prisma.purchaseItem.findMany({
-      where: { productId: { in: ids } },
-      select: { productId: true, quantity: true },
-    });
-    // Peso = cantidad comprada de cada carta (mismo criterio que POR_CANTIDAD).
-    const pesoPorProducto = new Map<string, number>();
-    for (const item of items) {
-      pesoPorProducto.set(item.productId, (pesoPorProducto.get(item.productId) ?? 0) + item.quantity);
-    }
-    const faltante = ids.find((id) => !pesoPorProducto.has(id));
-    if (faltante) throw httpError(400, "Alguna de las cartas elegidas no tiene una compra asociada.");
-
-    const totalUsd = Number(expense.amountUsd);
-    const pesoTotal = [...pesoPorProducto.values()].reduce((a, w) => a + w, 0);
-
-    const rows = await prisma.$transaction(async (tx) => {
-      await tx.expenseDistribution.deleteMany({ where: { expenseId: expense.id } });
-      if (ids.length === 0 || pesoTotal === 0) return [];
-      return Promise.all(
-        ids.map((productId) =>
-          tx.expenseDistribution.create({
-            data: {
-              expenseId: expense.id,
-              productId,
-              assignedCostUsd: round4((pesoPorProducto.get(productId)! / pesoTotal) * totalUsd),
-            },
-          })
-        )
-      );
-    });
-
-    res.json({
-      cartas: rows.length,
-      totalUsd,
-      porCarta: rows.length > 0 ? round4(totalUsd / pesoTotal) : 0,
-    });
+    const r = await prisma.$transaction((tx) => repartirGasto(tx, expense.id, productIds));
+    res.json(r);
   })
 );
 

@@ -1,10 +1,11 @@
 import { Router } from "express";
 import { prisma } from "../lib/prisma";
-import { asyncHandler } from "../middleware/errorHandler";
+import { asyncHandler, httpError } from "../middleware/errorHandler";
 import { toUsd, round4 } from "../services/currency.service";
 import { PurchaseItemStatus, Prisma } from "@prisma/client";
 import { registerCardChecklist } from "../services/checklist.service";
 import { removeIfOrphan, syncProductFromPurchase } from "../services/inventory-sync.service";
+import { actualizarEnviosDeCompra, repartirLote } from "../services/lots.service";
 
 export const purchasesRouter = Router();
 
@@ -151,6 +152,234 @@ purchasesRouter.post(
   })
 );
 
+interface CardInput {
+  player: string;
+  set: string;
+  insertName?: string;
+  parallel?: string;
+  sport: string;
+}
+
+const cardProductData = (c: CardInput) => ({
+  name: c.player.trim(),
+  player: c.player.trim(),
+  sport: c.sport?.trim() || null,
+  set: c.set?.trim() || null,
+  // Sin insert = carta base.
+  insertName: c.insertName?.trim() || "Base",
+  parallel: c.parallel?.trim() || null,
+});
+
+function validarCarta(c: Partial<CardInput>, pre = "") {
+  if (!c.player?.trim()) throw httpError(400, `${pre}cargá el nombre del jugador.`);
+  if (!c.set?.trim()) throw httpError(400, `${pre}cargá la colección.`);
+  if (!c.sport?.trim()) throw httpError(400, `${pre}elegí la categoría.`);
+}
+
+const cantidadEsperada = (v: unknown) => (Number(v) > 0 ? Math.floor(Number(v)) : null);
+
+/**
+ * POST /purchases/lots -> lote sin detalle: se sabe cuánto se pagó pero
+ * todavía no qué cartas trae. El envío del vendedor no va acá: se carga en
+ * Gastos (Card Hobby) y se reparte con Recalcular junto a sus demás cartas.
+ * body: { sellerId, date, currency, exchangeRate, status?, name?, totalPrice, expectedQty? }
+ */
+purchasesRouter.post(
+  "/lots",
+  asyncHandler(async (req, res) => {
+    const { sellerId, date, currency, exchangeRate, status, name, totalPrice, expectedQty } = req.body;
+    if (!sellerId) throw httpError(400, "Elegí un vendedor.");
+    if (!(Number(totalPrice) > 0)) throw httpError(400, "Cargá el precio del lote.");
+
+    const lote = await prisma.purchase.create({
+        data: {
+          sellerId,
+          date: new Date(date),
+          currency,
+          exchangeRate,
+          status: status ?? PurchaseItemStatus.COMPRADO,
+          isLot: true,
+          lotName: name?.trim() || null,
+          lotTotalOriginal: Number(totalPrice),
+        lotExpectedQty: cantidadEsperada(expectedQty),
+      },
+    });
+    res.status(201).json(lote);
+  })
+);
+
+/**
+ * PUT /purchases/lots/:id -> corrige los datos del lote (precio, cantidad
+ * esperada, nombre, vendedor, fecha, tasa) y vuelve a repartir el precio y el
+ * envío que lo cubre (si cambian las cartas esperadas, cambia el divisor).
+ */
+purchasesRouter.put(
+  "/lots/:id",
+  asyncHandler(async (req, res) => {
+    const { sellerId, date, currency, exchangeRate, name, totalPrice, expectedQty } = req.body;
+    if (!(Number(totalPrice) > 0)) throw httpError(400, "Cargá el precio del lote.");
+
+    const lote = await prisma.$transaction(async (tx) => {
+      const actual = await tx.purchase.findUniqueOrThrow({ where: { id: req.params.id } });
+      if (!actual.isLot) throw httpError(400, "Esta compra no es un lote.");
+      const purchase = await tx.purchase.update({
+        where: { id: actual.id },
+        data: {
+          ...(sellerId ? { sellerId } : {}),
+          ...(date ? { date: new Date(date) } : {}),
+          ...(currency ? { currency } : {}),
+          ...(exchangeRate ? { exchangeRate } : {}),
+          lotName: name?.trim() || null,
+          lotTotalOriginal: Number(totalPrice),
+          lotExpectedQty: cantidadEsperada(expectedQty),
+        },
+      });
+      await repartirLote(tx, purchase.id);
+      await actualizarEnviosDeCompra(tx, purchase.id);
+      return purchase;
+    });
+    res.json(lote);
+  })
+);
+
+/**
+ * POST /purchases/lots/:id/cards  body: { cards: CardInput[] }
+ * Agrega las cartas que llegaron en el lote, les asigna su parte del precio
+ * y, si el lote ya estaba en un envío repartido, también su parte del envío.
+ */
+purchasesRouter.post(
+  "/lots/:id/cards",
+  asyncHandler(async (req, res) => {
+    const { cards } = req.body as { cards: CardInput[] };
+    if (!Array.isArray(cards) || cards.length === 0) throw httpError(400, "Cargá al menos una carta.");
+    cards.forEach((c, i) => validarCarta(c, cards.length > 1 ? `Carta ${i + 1}: ` : ""));
+
+    const lote = await prisma.$transaction(async (tx) => {
+      const purchase = await tx.purchase.findUniqueOrThrow({ where: { id: req.params.id } });
+      if (!purchase.isLot) throw httpError(400, "Esta compra no es un lote.");
+
+      const nuevas: string[] = [];
+      for (const c of cards) {
+        const product = await tx.product.create({ data: { type: "CARTA", quantity: 1, ...cardProductData(c) } });
+        await tx.purchaseItem.create({
+          data: {
+            purchaseId: purchase.id,
+            productId: product.id,
+            quantity: 1,
+            unitPriceOriginal: 0,
+            totalPriceOriginal: 0,
+            unitPriceUsd: 0,
+            status: purchase.status,
+          },
+        });
+        await tx.productHistory.create({
+          data: {
+            productId: product.id,
+            event: "COMPRADO",
+            detail: `Lote${purchase.lotName ? ` «${purchase.lotName}»` : ""} (vendedor ${purchase.sellerId})`,
+          },
+        });
+        await syncProductFromPurchase(tx, product.id);
+        await registerCardChecklist(tx, c);
+        nuevas.push(product.id);
+      }
+
+      await repartirLote(tx, purchase.id);
+      await actualizarEnviosDeCompra(tx, purchase.id, { agregar: nuevas });
+      return tx.purchase.findUniqueOrThrow({ where: { id: purchase.id }, include: { items: true } });
+    });
+    res.status(201).json(lote);
+  })
+);
+
+/**
+ * PUT /purchases/items/:itemId -> edita una carta (o accesorio) desde Compras.
+ * body carta: { player, set, insertName, parallel, sport, unitPriceOriginal? }
+ * body accesorio: { name, description, unitPriceOriginal? }
+ * En los lotes el precio no se edita por carta: sale del reparto del lote.
+ */
+purchasesRouter.put(
+  "/items/:itemId",
+  asyncHandler(async (req, res) => {
+    const body = req.body as Partial<CardInput> & { name?: string; description?: string; unitPriceOriginal?: number };
+
+    const item = await prisma.$transaction(async (tx) => {
+      const actual = await tx.purchaseItem.findUniqueOrThrow({
+        where: { id: req.params.itemId },
+        include: { product: true, purchase: true },
+      });
+
+      if (actual.product.type === "CARTA") {
+        validarCarta(body);
+        const card = body as CardInput;
+        await tx.product.update({ where: { id: actual.productId }, data: cardProductData(card) });
+        await registerCardChecklist(tx, card);
+      } else {
+        if (!body.name?.trim()) throw httpError(400, "Cargá el nombre del producto.");
+        await tx.product.update({
+          where: { id: actual.productId },
+          data: { name: body.name.trim(), description: body.description?.trim() || null },
+        });
+      }
+
+      if (body.unitPriceOriginal !== undefined && !actual.purchase.isLot) {
+        const precio = Number(body.unitPriceOriginal);
+        if (!(precio >= 0)) throw httpError(400, "El precio no es válido.");
+        await tx.purchaseItem.update({
+          where: { id: actual.id },
+          data: {
+            unitPriceOriginal: precio,
+            totalPriceOriginal: round4(precio * actual.quantity),
+            unitPriceUsd: toUsd(precio, Number(actual.purchase.exchangeRate), actual.purchase.currency),
+          },
+        });
+      }
+
+      await tx.productHistory.create({
+        data: { productId: actual.productId, event: "EDITADO", detail: "Datos editados desde Compras" },
+      });
+      return tx.purchaseItem.findUniqueOrThrow({ where: { id: actual.id }, include: { product: true } });
+    });
+    res.json(item);
+  })
+);
+
+/**
+ * DELETE /purchases/items/:itemId -> quita una carta de su compra (y del
+ * inventario). Si era de un lote, se vuelve a repartir entre las que quedan;
+ * su parte del envío se reparte entre las demás cartas de ese envío.
+ * No se puede si la carta ya tiene una venta.
+ */
+purchasesRouter.delete(
+  "/items/:itemId",
+  asyncHandler(async (req, res) => {
+    await prisma.$transaction(async (tx) => {
+      const item = await tx.purchaseItem.findUniqueOrThrow({
+        where: { id: req.params.itemId },
+        include: { purchase: { select: { isLot: true } } },
+      });
+      if ((await tx.saleItem.count({ where: { productId: item.productId } })) > 0) {
+        throw httpError(409, "No se puede quitar: la carta ya tiene una venta. Cancelá la venta primero.");
+      }
+      await tx.purchaseItem.delete({ where: { id: item.id } });
+      await tx.productHistory.create({
+        data: { productId: item.productId, event: "COMPRA_ANULADA", detail: "Quitada de la compra" },
+      });
+
+      await actualizarEnviosDeCompra(tx, item.purchaseId, { quitar: item.productId });
+      if (item.purchase.isLot) {
+        await repartirLote(tx, item.purchaseId);
+      } else if ((await tx.purchaseItem.count({ where: { purchaseId: item.purchaseId } })) === 0) {
+        // Una compra común sin cartas no tiene sentido; un lote sí (se vuelven a cargar).
+        await tx.purchase.delete({ where: { id: item.purchaseId } });
+      }
+
+      if (!(await removeIfOrphan(tx, item.productId))) await syncProductFromPurchase(tx, item.productId);
+    });
+    res.status(204).send();
+  })
+);
+
 purchasesRouter.put(
   "/:id/status",
   asyncHandler(async (req, res) => {
@@ -184,7 +413,7 @@ purchasesRouter.put(
 // DELETE /purchases/:id -> elimina la compra y sus ítems. Las cartas de esa
 // compra también salen del inventario, salvo las que ya tienen una venta o
 // están en otra compra: esas se conservan (se perdería info financiera) y
-// queda registrado en su historial.
+// queda registrado en su historial. El envío de un lote se borra con él.
 purchasesRouter.delete(
   "/:id",
   asyncHandler(async (req, res) => {

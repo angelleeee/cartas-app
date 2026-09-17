@@ -3,7 +3,6 @@ import { api } from "../api/client";
 import { CARD_CATEGORIES } from "../api/types";
 import type { Currency, Customer, Product, ProductSaleItem, ProductStatus, ProductType } from "../api/types";
 import { TopBar } from "../components/TopBar";
-import { Modal } from "../components/Modal";
 import { ComboBox } from "../components/ComboBox";
 import { SellModal } from "../components/SellModal";
 import { PayModal } from "../components/PayModal";
@@ -43,7 +42,6 @@ export function Inventario() {
   const [facets, setFacets] = useState<Facets>({ player: [], set: [], insertName: [], parallel: [] });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [editing, setEditing] = useState<Product | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -111,23 +109,6 @@ export function Inventario() {
   };
   const hayFiltrosDeCarta = player || sport || set || insertName || parallel;
 
-  async function guardarEdicion(e: React.FormEvent) {
-    e.preventDefault();
-    if (!editing) return;
-    setError(null);
-    try {
-      await api.put(`/products/${editing.id}`, {
-        name: editing.name,
-        quantity: editing.quantity,
-        status: editing.status,
-      });
-      setEditing(null);
-      load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "No se pudo guardar el producto.");
-    }
-  }
-
   // Alinea estado y cantidad de las cartas con lo cargado en Compras (para
   // datos viejos; lo nuevo ya se sincroniza solo).
   async function sincronizar() {
@@ -149,20 +130,9 @@ export function Inventario() {
     }
   }
 
-  async function eliminar(p: Product) {
-    setError(null);
-    if (!confirm(`¿Eliminar "${p.name}"? Esta acción no se puede deshacer.`)) return;
-    try {
-      await api.del(`/products/${p.id}`);
-      load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "No se pudo eliminar el producto.");
-    }
-  }
-
   return (
     <div>
-      <TopBar title="Inventario" subtitle={`${products.length} productos`} />
+      <TopBar title="Inventario" subtitle={`${products.length} productos · las cartas se editan desde Compras`} />
 
       <div className="flex flex-col sm:flex-row gap-3 mb-4">
         <input
@@ -272,7 +242,6 @@ export function Inventario() {
               <th className="px-4 py-2.5 font-medium">Cantidad</th>
               <th className="px-4 py-2.5 font-medium">Estado</th>
               <th className="px-4 py-2.5 font-medium">Venta</th>
-              <th className="px-4 py-2.5 font-medium text-right">Acciones</th>
             </tr>
           </thead>
           <tbody>
@@ -304,28 +273,12 @@ export function Inventario() {
                       onCancel={() => venta && cancelarVenta(venta.sale.id)}
                     />
                   </td>
-                  <td className="px-4 py-2.5 text-right whitespace-nowrap">
-                    <button
-                      onClick={() => setEditing(p)}
-                      className="text-ink-muted hover:text-ink mr-3"
-                      title="Editar"
-                    >
-                      ✎
-                    </button>
-                    <button
-                      onClick={() => eliminar(p)}
-                      className="text-ink-muted hover:text-red-600"
-                      title="Eliminar"
-                    >
-                      ✕
-                    </button>
-                  </td>
                 </tr>
               );
             })}
             {!loading && products.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-4 py-8 text-center text-ink-muted">
+                <td colSpan={5} className="px-4 py-8 text-center text-ink-muted">
                   No hay productos que coincidan con la búsqueda.
                 </td>
               </tr>
@@ -333,57 +286,6 @@ export function Inventario() {
           </tbody>
         </table>
       </div>
-
-      {editing && (
-        <Modal title="Editar producto" onClose={() => setEditing(null)}>
-          <form onSubmit={guardarEdicion} className="space-y-3">
-            <label className="block text-sm">
-              <span className="text-ink-muted">Nombre</span>
-              <input
-                value={editing.name}
-                onChange={(e) => setEditing({ ...editing, name: e.target.value })}
-                className="mt-1 w-full border border-border rounded-md px-3 py-2 text-sm bg-surface"
-              />
-            </label>
-            <label className="block text-sm">
-              <span className="text-ink-muted">Cantidad</span>
-              <input
-                type="number"
-                min={0}
-                value={editing.quantity}
-                onChange={(e) => setEditing({ ...editing, quantity: Number(e.target.value) })}
-                className="mt-1 w-full border border-border rounded-md px-3 py-2 text-sm bg-surface"
-              />
-            </label>
-            <label className="block text-sm">
-              <span className="text-ink-muted">Estado</span>
-              <select
-                value={editing.status}
-                onChange={(e) => setEditing({ ...editing, status: e.target.value as ProductStatus })}
-                className="mt-1 w-full border border-border rounded-md px-3 py-2 text-sm bg-surface"
-              >
-                {Object.entries(STATUS_LABEL).map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setEditing(null)}
-                className="border border-border rounded-md px-4 py-2 text-sm hover:bg-paper"
-              >
-                Cancelar
-              </button>
-              <button className="bg-ink text-white rounded-md px-4 py-2 text-sm font-medium hover:bg-ink-soft">
-                Guardar
-              </button>
-            </div>
-          </form>
-        </Modal>
-      )}
 
       {sellFor && (
         <SellModal

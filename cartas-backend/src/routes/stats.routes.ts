@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { prisma } from "../lib/prisma";
 import { asyncHandler } from "../middleware/errorHandler";
+import { toUsd } from "../services/currency.service";
 
 export const statsRouter = Router();
 
@@ -11,7 +12,7 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 const monthKey = (d: Date) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
 
 // Categorías de gasto que cuentan como "envíos" (incluye las heredadas).
-const ENVIO_CATEGORIES = new Set([
+export const ENVIO_CATEGORIES = new Set<string>([
   "CARDHOBBY",
   "ENVIO_MARITIMO",
   "ENVIO_DEPOSITO_COURIER",
@@ -41,7 +42,7 @@ statsRouter.get(
     const monthsBack = Math.min(Math.max(Number(req.query.months) || 12, 1), 36);
     const selMonth = (req.query.month as string) || monthKey(new Date());
 
-    const [purchaseItems, saleItems, expenses] = await Promise.all([
+    const [purchaseItems, saleItems, expenses, lotes] = await Promise.all([
       prisma.purchaseItem.findMany({
         select: {
           quantity: true,
@@ -74,6 +75,16 @@ statsRouter.get(
           // Parte del gasto ya repartida sobre cartas: entra en el costo real
           // de cada carta, así que NO se puede volver a restar en la ganancia.
           distributions: { select: { assignedCostUsd: true } },
+        },
+      }),
+      prisma.purchase.findMany({
+        where: { isLot: true },
+        select: {
+          date: true,
+          currency: true,
+          exchangeRate: true,
+          lotTotalOriginal: true,
+          items: { select: { quantity: true, unitPriceOriginal: true } },
         },
       }),
     ]);
@@ -121,6 +132,18 @@ statsRouter.get(
       const b = ensure(m);
       b.comprasUsd += pi.quantity * Number(pi.unitPriceUsd);
       if (pi.purchase.currency === "CNY") b.comprasCny += pi.quantity * Number(pi.unitPriceOriginal);
+    }
+    // Lotes sin detalle con cartas por cargar: la parte del precio que todavía
+    // no está en ninguna carta también es compra (no tiene categoría todavía).
+    if (!sport) {
+      for (const l of lotes) {
+        const asignado = l.items.reduce((acc, i) => acc + i.quantity * Number(i.unitPriceOriginal), 0);
+        const resto = Math.max(Number(l.lotTotalOriginal ?? 0) - asignado, 0);
+        if (resto <= 0) continue;
+        const b = ensure(monthKey(l.date));
+        b.comprasUsd += toUsd(resto, Number(l.exchangeRate), l.currency);
+        if (l.currency === "CNY") b.comprasCny += resto;
+      }
     }
     for (const si of saleItems) {
       if (!salePaid(si) || !sportMatch(si.product?.sport)) continue;

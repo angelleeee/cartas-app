@@ -418,7 +418,12 @@ interface Candidato {
   parallel: string | null;
   quantity: number;
   purchaseDate: string;
+  purchaseId: string;
+  // Nombre del lote sin detalle al que pertenece, si es de uno.
+  lote: string | null;
   unitPriceUsd: number;
+  // Ya tiene el envío de otro gasto: no se puede incluir (se sumaría dos veces).
+  otroEnvio: { id: string; date: string; amount: number; currency: Currency } | null;
   incluida: boolean;
 }
 
@@ -433,6 +438,8 @@ interface CandidatosResponse {
   };
   rango: { days: number; desde: string; hasta: string; opciones: number[] };
   cards: Candidato[];
+  // Lotes sin detalle del rango, con cuántas cartas les faltan cargar.
+  lotes: { purchaseId: string; name: string; faltan: number }[];
 }
 
 const RANGO_LABEL: Record<number, string> = {
@@ -476,7 +483,10 @@ function RecalcularModal({
         // nuevas que vengan marcadas desde el backend.
         setElegidas((prev) => {
           const next = new Set(prev);
-          for (const c of r.cards) if (c.incluida) next.add(c.productId);
+          for (const c of r.cards) {
+            if (c.incluida) next.add(c.productId);
+            if (c.otroEnvio) next.delete(c.productId);
+          }
           return next;
         });
       })
@@ -498,7 +508,14 @@ function RecalcularModal({
     () => (data ? data.cards.filter((c) => elegidas.has(c.productId)) : []),
     [data, elegidas]
   );
-  const unidades = seleccionadas.reduce((a, c) => a + c.quantity, 0);
+  // Envío / cantidad total de cartas. Si entra una carta de un lote que
+  // todavía tiene cartas por cargar, esas también cuentan.
+  const lotesFaltantes = useMemo(() => {
+    const ids = new Set(seleccionadas.map((c) => c.purchaseId));
+    return (data?.lotes ?? []).filter((l) => ids.has(l.purchaseId) && l.faltan > 0);
+  }, [data, seleccionadas]);
+  const faltan = lotesFaltantes.reduce((a, l) => a + l.faltan, 0);
+  const unidades = seleccionadas.reduce((a, c) => a + c.quantity, 0) + faltan;
   const totalUsd = data ? Number(data.expense.amountUsd) : 0;
   const porCarta = unidades > 0 ? totalUsd / unidades : 0;
 
@@ -568,17 +585,29 @@ function RecalcularModal({
             <table className="w-full text-sm">
               <tbody>
                 {data.cards.map((c) => (
-                  <tr key={c.productId} className="border-b border-border last:border-0">
+                  <tr
+                    key={c.productId}
+                    className={`border-b border-border last:border-0 ${c.otroEnvio ? "opacity-60" : ""}`}
+                  >
                     <td className="px-3 py-2 w-8">
                       <input
                         type="checkbox"
                         checked={elegidas.has(c.productId)}
+                        disabled={!!c.otroEnvio}
                         onChange={() => toggle(c.productId)}
                       />
                     </td>
                     <td className="px-1 py-2">
                       <div>{c.player || c.name}</div>
                       <div className="text-xs text-ink-muted">{detalle(c)}</div>
+                      {c.lote && <div className="text-[11px] text-gold-dark">Lote «{c.lote}»</div>}
+                      {c.otroEnvio && (
+                        <div className="text-[11px] text-negative">
+                          Ya tiene el envío del{" "}
+                          {new Date(c.otroEnvio.date).toLocaleDateString("es-AR", { timeZone: "UTC" })} (
+                          {c.otroEnvio.currency} {Number(c.otroEnvio.amount).toFixed(2)}): no se suma dos veces
+                        </div>
+                      )}
                     </td>
                     <td className="px-3 py-2 text-xs text-ink-muted whitespace-nowrap">
                       {new Date(c.purchaseDate).toLocaleDateString("es-AR", { timeZone: "UTC" })}
@@ -595,6 +624,12 @@ function RecalcularModal({
           <span className="text-sm">
             US$ {totalUsd.toFixed(2)} entre <b>{unidades}</b> carta(s) ={" "}
             <b>US$ {porCarta.toFixed(2)}</b> cada una
+            {faltan > 0 && (
+              <span className="block text-xs text-ink-muted">
+                Incluye {faltan} carta(s) por cargar de{" "}
+                {lotesFaltantes.map((l) => `«${l.name}»`).join(", ")}: reciben su parte al cargarlas.
+              </span>
+            )}
           </span>
           <div className="flex gap-2">
             <button onClick={onClose} className="text-sm px-4 py-2 rounded-md border border-border hover:bg-paper">

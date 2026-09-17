@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { NavLink, useLocation } from "react-router-dom";
+import { useState } from "react";
+import { NavLink } from "react-router-dom";
 
 const NAV = [
   { to: "/", label: "Dashboard", end: true },
@@ -14,10 +14,6 @@ const NAV = [
 
 export function Sidebar() {
   const [open, setOpen] = useState(false);
-  const location = useLocation();
-
-  // Cierra el menú móvil al navegar
-  useEffect(() => setOpen(false), [location.pathname]);
 
   return (
     <>
@@ -53,6 +49,8 @@ export function Sidebar() {
               key={item.to}
               to={item.to}
               end={item.end}
+              // Cierra el menú móvil al navegar
+              onClick={() => setOpen(false)}
               className={({ isActive }) =>
                 `block px-3 py-2.5 md:py-2 rounded-md text-sm transition-colors ${
                   isActive ? "bg-white/10 text-gold font-medium" : "text-white/70 hover:bg-white/5 hover:text-white"

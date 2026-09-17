@@ -137,11 +137,13 @@ export interface StatsResponse {
 }
 
 export interface DashboardSummary {
-  valorInventarioUsd: number;
   productosEnInventario: number;
+  // Cartas + envíos del mes (cada envío una sola vez).
   comprasDelMesUsd: number;
+  comprasCartasUsd: number;
+  comprasEnviosUsd: number;
   ventasDelMesUsd: number;
   gananciaDelMesUsd: number;
+  // Gastos que no son envíos (los envíos ya están en compras).
   gastosDelMesUsd: number;
-  productosEnTransito: number;
 }
