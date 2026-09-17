@@ -45,7 +45,7 @@ export function PayModal({
         <p className="text-xs text-ink-muted">
           {buyer ? <>Pago de <b>{buyer}</b>. </> : null}Cargá el <b>monto recibido en USD</b>. Recién ahora cuenta como ingreso y se calcula la ganancia.
         </p>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <input className={cls} type="number" step="0.01" placeholder="Monto recibido (US$)" value={amountUsd} onChange={(e) => setAmountUsd(e.target.value)} />
           <input className={cls} type="date" value={paidDate} onChange={(e) => setPaidDate(e.target.value)} />
         </div>

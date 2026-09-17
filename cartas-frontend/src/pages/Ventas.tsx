@@ -148,7 +148,7 @@ export function Ventas() {
     <div>
       <TopBar title="Ventas" subtitle="Cartas a cobrar y ventas ya concretadas" />
 
-      <div className="flex items-center gap-2 mb-4">
+      <div className="flex flex-wrap items-center gap-2 mb-4">
         <Tab active={vista === "PENDIENTES"} onClick={() => setVista("PENDIENTES")}>
           A concretar · {pendientes.length}
         </Tab>

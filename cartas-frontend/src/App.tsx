@@ -12,9 +12,9 @@ import { Clientes } from "./pages/Clientes";
 export default function App() {
   return (
     <BrowserRouter>
-      <div className="flex min-h-screen">
+      <div className="md:flex min-h-screen">
         <Sidebar />
-        <main className="flex-1 p-8 max-w-6xl">
+        <main className="flex-1 min-w-0 p-4 md:p-8 max-w-6xl">
           <Routes>
             <Route path="/" element={<Dashboard />} />
             <Route path="/estadisticas" element={<Estadisticas />} />

@@ -54,7 +54,7 @@ export function Estadisticas() {
       <div className="flex flex-wrap items-center gap-3 mb-5">
         <label className="text-sm text-ink-muted">Mes</label>
         <input type="month" value={month} onChange={(e) => setMonth(e.target.value)} className={inputCls} />
-        <label className="text-sm text-ink-muted ml-2">Categoría</label>
+        <label className="text-sm text-ink-muted sm:ml-2">Categoría</label>
         <select value={sport} onChange={(e) => setSport(e.target.value)} className={inputCls}>
           <option value="">Todas</option>
           {sportOptions.map((s) => (
@@ -73,7 +73,7 @@ export function Estadisticas() {
       {data && (
         <>
           {/* ---------- Tarjetas del mes ---------- */}
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4 mb-6">
+          <div className="grid grid-cols-1 min-[420px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 md:gap-4 mb-6">
             <Metric label="Compras" value={usd(data.mes.comprasUsd)} sub={cny(data.mes.comprasCny)} />
             <Metric label="Ventas" value={usd(data.mes.ventasUsd)} tone="positive" />
             <Metric
@@ -96,10 +96,10 @@ export function Estadisticas() {
           </div>
 
           {/* ---------- Gráfico mensual ---------- */}
-          <div className="bg-surface border border-border rounded-lg p-5 mb-6">
-            <div className="flex items-center justify-between mb-4">
+          <div className="bg-surface border border-border rounded-lg p-4 md:p-5 mb-6">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
               <h3 className="font-medium">Por mes {sport ? `· ${sport}` : ""}</h3>
-              <div className="flex items-center gap-4 text-xs text-ink-muted">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-muted">
                 <Legend color="var(--color-positive)" label="Ventas" />
                 <Legend color="var(--color-gold)" label="Gastos" />
                 <Legend color="var(--color-ink)" label="Ganancia neta" />
@@ -136,7 +136,7 @@ export function Estadisticas() {
           {/* ---------- Desgloses ---------- */}
           <div>
             {/* Por categoría */}
-            <div className="bg-surface border border-border rounded-lg overflow-hidden">
+            <div className="bg-surface border border-border rounded-lg overflow-x-auto">
               <div className="px-4 py-3 border-b border-border font-medium text-sm">
                 Por categoría · {monthLabel(month)}
               </div>

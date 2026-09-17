@@ -28,7 +28,7 @@ export function Dashboard() {
       )}
 
       {data && (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 min-[420px]:grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
           <StatCard label="Valor del inventario" value={fmt(data.valorInventarioUsd)} />
           <StatCard label="Productos en inventario" value={String(data.productosEnInventario)} />
           <StatCard label="Compras del mes" value={fmt(data.comprasDelMesUsd)} />

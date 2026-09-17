@@ -164,7 +164,7 @@ export function Inventario() {
     <div>
       <TopBar title="Inventario" subtitle={`${products.length} productos`} />
 
-      <div className="flex gap-3 mb-4">
+      <div className="flex flex-col sm:flex-row gap-3 mb-4">
         <input
           value={search}
           onChange={(e) => setSearch(e.target.value)}
@@ -195,13 +195,13 @@ export function Inventario() {
         </select>
       </div>
 
-      <div className="flex flex-wrap gap-3 mb-4">
+      <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-3 mb-4">
         <ComboBox
           value={player}
           onChange={setPlayer}
           options={facets.player}
           placeholder="Jugador"
-          className="border border-border rounded-md px-3 py-2 text-sm bg-surface w-44 focus:outline-none focus:ring-2 focus:ring-gold/40"
+          className="border border-border rounded-md px-3 py-2 text-sm bg-surface w-full sm:w-44 focus:outline-none focus:ring-2 focus:ring-gold/40"
         />
         <select
           value={sport}
@@ -220,21 +220,21 @@ export function Inventario() {
           onChange={setSet}
           options={facets.set}
           placeholder="Colección"
-          className="border border-border rounded-md px-3 py-2 text-sm bg-surface w-44 focus:outline-none focus:ring-2 focus:ring-gold/40"
+          className="border border-border rounded-md px-3 py-2 text-sm bg-surface w-full sm:w-44 focus:outline-none focus:ring-2 focus:ring-gold/40"
         />
         <ComboBox
           value={insertName}
           onChange={setInsertName}
           options={facets.insertName}
           placeholder="Insert"
-          className="border border-border rounded-md px-3 py-2 text-sm bg-surface w-40 focus:outline-none focus:ring-2 focus:ring-gold/40"
+          className="border border-border rounded-md px-3 py-2 text-sm bg-surface w-full sm:w-40 focus:outline-none focus:ring-2 focus:ring-gold/40"
         />
         <ComboBox
           value={parallel}
           onChange={setParallel}
           options={facets.parallel}
           placeholder="Paralela"
-          className="border border-border rounded-md px-3 py-2 text-sm bg-surface w-40 focus:outline-none focus:ring-2 focus:ring-gold/40"
+          className="border border-border rounded-md px-3 py-2 text-sm bg-surface w-full sm:w-40 focus:outline-none focus:ring-2 focus:ring-gold/40"
         />
         {hayFiltrosDeCarta && (
           <button
@@ -247,7 +247,7 @@ export function Inventario() {
         <button
           onClick={sincronizar}
           disabled={syncing}
-          className="ml-auto text-xs text-gold-dark border border-gold-soft rounded-md px-3 py-2 hover:bg-gold-soft/40 disabled:opacity-50"
+          className="col-span-2 sm:ml-auto text-xs text-gold-dark border border-gold-soft rounded-md px-3 py-2 hover:bg-gold-soft/40 disabled:opacity-50"
           title="Recalcula estado y cantidad de cada carta según Compras"
         >
           {syncing ? "Sincronizando..." : "Sincronizar con Compras"}

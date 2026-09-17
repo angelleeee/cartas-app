@@ -489,7 +489,7 @@ export function Compras() {
           {cards.map((card, i) => {
             const ms = findSet(card.set);
             return (
-              <div key={card.uid} className="flex items-center gap-2" onFocus={() => setActiveIdx(i)}>
+              <div key={card.uid} className="flex items-start md:items-center gap-2" onFocus={() => setActiveIdx(i)}>
                 {cards.length > 1 && (
                   <span className="text-xs text-ink-muted w-5 shrink-0 text-right">{i + 1}.</span>
                 )}
@@ -583,7 +583,7 @@ export function Compras() {
             <option value="USD">USD</option>
             <option value="ARS">ARS</option>
           </select>
-          <div className="flex items-center gap-1">
+          <div className="col-span-2 md:col-span-1 flex items-center gap-1">
             <span className="text-xs text-ink-muted whitespace-nowrap">1 USD =</span>
             <input
               type="number"
@@ -617,7 +617,7 @@ export function Compras() {
           </div>
         </div>
 
-        <div className="flex items-center gap-3 pt-1">
+        <div className="flex flex-wrap items-center gap-3 pt-1">
           <button
             type="submit"
             disabled={saving}
@@ -648,7 +648,7 @@ export function Compras() {
             </Chip>
           ))}
         </div>
-        <div className="ml-auto flex items-center gap-4 text-sm text-ink-muted">
+        <div className="w-full sm:w-auto sm:ml-auto flex items-center gap-4 text-sm text-ink-muted">
           <span>
             Mes (c/envío): <b className="text-ink">¥ {totalMesCny.toFixed(2)}</b> ·{" "}
             <b className="text-ink">US$ {totalMesUsd.toFixed(2)}</b>
@@ -836,12 +836,12 @@ function ImportChecklistModal({
           checklist de esa colección para que aparezcan como sugerencias al cargar cartas.
         </p>
         <input className={cls} placeholder="Colección (ej: 2023 Panini Prizm)" value={set} onChange={(e) => setSet(e.target.value)} />
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
           <input className={cls} placeholder="Deporte" value={sport} onChange={(e) => setSport(e.target.value)} />
           <input className={cls} placeholder="Año" value={year} onChange={(e) => setYear(e.target.value)} />
           <input className={cls} placeholder="Marca" value={brand} onChange={(e) => setBrand(e.target.value)} />
         </div>
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <div>
             <label className="text-xs text-ink-muted">Inserts</label>
             <textarea className={`${cls} h-32 resize-none`} placeholder={"Base\nDowntown\nColor Blast"} value={insertsText} onChange={(e) => setInsertsText(e.target.value)} />

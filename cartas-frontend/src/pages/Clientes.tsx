@@ -130,23 +130,23 @@ export function Clientes() {
         subtitle={`${customers.length} clientes${bloqueados > 0 ? ` · ${bloqueados} bloqueado(s)` : ""}`}
       />
 
-      <form onSubmit={crear} className="flex gap-3 mb-2">
+      <form onSubmit={crear} className="flex flex-col sm:flex-row sm:flex-wrap gap-3 mb-2">
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="Nombre"
-          className="border border-border rounded-md px-3 py-2 text-sm bg-surface w-64"
+          className="border border-border rounded-md px-3 py-2 text-sm bg-surface w-full sm:w-64"
         />
         <input
           value={contact}
           onChange={(e) => setContact(e.target.value)}
           placeholder="Contacto (opcional)"
-          className="border border-border rounded-md px-3 py-2 text-sm bg-surface w-64"
+          className="border border-border rounded-md px-3 py-2 text-sm bg-surface w-full sm:w-64"
         />
         <button className="bg-ink text-white rounded-md px-4 py-2 text-sm font-medium hover:bg-ink-soft">
           Agregar cliente
         </button>
-        {flash && <span className="text-positive text-sm self-center">✓ {flash}</span>}
+        {flash && <span className="text-positive text-sm sm:self-center">✓ {flash}</span>}
       </form>
 
       {error && (
@@ -298,7 +298,7 @@ function HistorialModal({ detalle, onClose }: { detalle: CustomerDetail; onClose
           <p className="text-sm text-ink-muted">Este cliente todavía no tiene compras cobradas.</p>
         ) : (
           <>
-            <div className="border border-border rounded-md overflow-hidden">
+            <div className="border border-border rounded-md overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="bg-paper text-left text-ink-muted">
                   <tr>

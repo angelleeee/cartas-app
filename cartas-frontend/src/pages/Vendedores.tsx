@@ -57,18 +57,18 @@ export function Vendedores() {
     <div>
       <TopBar title="Vendedores" subtitle={`${sellers.length} vendedores`} />
 
-      <form onSubmit={crear} className="flex flex-wrap gap-3 mb-2">
+      <form onSubmit={crear} className="flex flex-col sm:flex-row sm:flex-wrap gap-3 mb-2">
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="Nombre / usuario del vendedor"
-          className="border border-border rounded-md px-3 py-2 text-sm bg-surface w-72"
+          className="border border-border rounded-md px-3 py-2 text-sm bg-surface w-full sm:w-72"
         />
         <input
           value={platform}
           onChange={(e) => setPlatform(e.target.value)}
           placeholder="Plataforma"
-          className="border border-border rounded-md px-3 py-2 text-sm bg-surface w-48"
+          className="border border-border rounded-md px-3 py-2 text-sm bg-surface w-full sm:w-48"
         />
         <button className="bg-ink text-white rounded-md px-4 py-2 text-sm font-medium hover:bg-ink-soft">
           Agregar vendedor
@@ -81,7 +81,7 @@ export function Vendedores() {
         </div>
       )}
 
-      <div className="grid grid-cols-3 gap-4 mt-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mt-4">
         {sellers.map((s) => (
           <div key={s.id} className="bg-surface border border-border rounded-lg p-4 relative">
             <div className="absolute top-3 right-3 flex gap-2">

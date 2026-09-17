@@ -13,7 +13,7 @@ export function Modal({ title, onClose, children }: ModalProps) {
       onClick={onClose}
     >
       <div
-        className="bg-surface border border-border rounded-lg p-5 w-full max-w-md shadow-xl"
+        className="bg-surface border border-border rounded-lg p-4 sm:p-5 w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between mb-4">

@@ -205,7 +205,7 @@ export function Gastos() {
             <option value="USD">USD</option>
             <option value="ARS">ARS</option>
           </select>
-          <div className="flex items-center gap-1">
+          <div className="col-span-2 md:col-span-1 flex items-center gap-1">
             <span className="text-xs text-ink-muted whitespace-nowrap">1 USD =</span>
             <input
               type="number"
@@ -229,13 +229,13 @@ export function Gastos() {
 
         {mostrarAdicionales && (
           <div className="border-t border-border pt-3 space-y-2">
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <span className="text-sm font-medium">Gastos adicionales</span>
               <span className="text-xs text-ink-muted">
                 Cada uno con su descripción; se suman al monto del envío.
               </span>
               {totalAdicionales > 0 && (
-                <span className="text-xs text-ink-muted ml-auto">
+                <span className="text-xs text-ink-muted sm:ml-auto">
                   Subtotal: {CURRENCY_SYMBOL[form.currency]} {totalAdicionales.toFixed(2)}
                 </span>
               )}
@@ -247,7 +247,7 @@ export function Gastos() {
                   placeholder="Descripción (ej: aduana)"
                   value={x.description}
                   onChange={(e) => patchExtra(x.uid, { description: e.target.value })}
-                  className={`${inputCls} md:col-span-3`}
+                  className={`${inputCls} col-span-2 md:col-span-3`}
                 />
                 <input
                   type="number"
@@ -278,7 +278,7 @@ export function Gastos() {
           </div>
         )}
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <button className="bg-ink text-white rounded-md px-5 py-2 text-sm font-medium hover:bg-ink-soft">
             Registrar gasto
           </button>
@@ -591,7 +591,7 @@ function RecalcularModal({
           </div>
         )}
 
-        <div className="flex items-center justify-between pt-1">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
           <span className="text-sm">
             US$ {totalUsd.toFixed(2)} entre <b>{unidades}</b> carta(s) ={" "}
             <b>US$ {porCarta.toFixed(2)}</b> cada una
