@@ -465,6 +465,7 @@ interface LoteCandidato {
   purchaseDate: string;
   cantidad: number;
   cargadas: number;
+  noLlegaron: number;
   otroEnvio: { id: string; date: string; amount: number; currency: Currency } | null;
   incluido: boolean;
 }
@@ -665,6 +666,7 @@ function RecalcularModal({
                       </div>
                       <div className="text-xs text-ink-muted">
                         Lote sin detalle · {l.cargadas} de {l.cantidad} cargadas
+                        {l.noLlegaron > 0 && ` · ${l.noLlegaron} no llegaron`}
                       </div>
                       {l.otroEnvio && (
                         <div className="text-[11px] text-negative">

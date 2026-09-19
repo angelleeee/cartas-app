@@ -26,6 +26,8 @@ interface PurchaseRow {
   lotName: string | null;
   lotTotalOriginal: number | null;
   lotQuantity: number | null;
+  // Cartas del lote que no llegaron: ocupan su lugar pero no van al inventario.
+  lotMissingQty: number;
   // Envío de Card Hobby que cubre al lote (Gastos -> Recalcular).
   lotShipping: { expense: { date: string; amount: number; currency: Currency } } | null;
   items: {
@@ -133,6 +135,7 @@ interface CardDraft extends CardValues {
 // compartidas por el formulario y las ventanas de lote y de edición.
 interface ChecklistOpts {
   setOptionsFor: (sport: string) => string[];
+  playerOptionsFor: (sport: string) => string[];
   findSet: (name: string) => CardSetRef | undefined;
   allInserts: string[];
   allParallels: string[];
@@ -151,6 +154,63 @@ const newCard = (base?: Partial<CardValues>): CardDraft => ({
 
 const MAX_CARTAS_LOTE = 50;
 
+// ---- Borrador del formulario ----
+// El formulario vive en el estado de React: cambiar de pestaña desmonta la
+// página y se pierde todo lo cargado. Un lote de 50 cartas es demasiado
+// trabajo para perderlo por un clic, así que el borrador se guarda en el
+// navegador y se restaura al volver (también sobrevive a recargar con F5).
+const DRAFT_KEY = "cartas:compras:borrador";
+
+interface Draft {
+  form: ReturnType<typeof emptyForm>;
+  cards: CardDraft[];
+  qtyText: string;
+  activeIdx: number;
+}
+
+// Solo se guarda si hay algo que costaría volver a escribir. El vendedor, la
+// fecha o la tasa por sí solos no son un borrador: si se guardaran, al volver
+// unos días después la fecha quedaría vieja sin que se note.
+const valeLaPena = (d: Draft) =>
+  Boolean(
+    d.form.price.trim() ||
+      d.form.accName.trim() ||
+      d.form.accDescription.trim() ||
+      d.form.lotName.trim() ||
+      d.cards.some((c) => c.player.trim() || c.insertName.trim() || c.parallel.trim())
+  );
+
+function leerBorrador(): Draft | null {
+  try {
+    const raw = localStorage.getItem(DRAFT_KEY);
+    if (!raw) return null;
+    const d = JSON.parse(raw) as Partial<Draft>;
+    if (!Array.isArray(d.cards) || d.cards.length === 0) return null;
+    // newCard() reasigna el uid: los del borrador vienen de otra sesión y
+    // chocarían con los de las cartas nuevas (se usan como key de React).
+    const cards = d.cards.map((c) => newCard(c));
+    // Se mezcla sobre el formulario vacío para que un borrador viejo (de
+    // antes de agregar un campo) no deje campos en undefined.
+    return {
+      form: { ...emptyForm(""), ...d.form },
+      cards,
+      qtyText: typeof d.qtyText === "string" ? d.qtyText : String(cards.length),
+      activeIdx: Math.min(Math.max(Number(d.activeIdx) || 0, 0), cards.length - 1),
+    };
+  } catch {
+    // localStorage bloqueado (modo privado) o JSON corrupto: se arranca limpio.
+    return null;
+  }
+}
+
+function borrarBorrador() {
+  try {
+    localStorage.removeItem(DRAFT_KEY);
+  } catch {
+    // Sin localStorage no hay nada que borrar.
+  }
+}
+
 // ---- Lotes sin detalle ----
 // Precio del lote, en la moneda de la compra. El envío del vendedor no va
 // acá: se carga en Gastos y se reparte con Recalcular.
@@ -160,22 +220,25 @@ const totalLote = (p: PurchaseRow) => Number(p.lotTotalOriginal ?? 0);
 const divisorLote = (p: PurchaseRow, extra = 0) => p.lotQuantity ?? p.items.length + extra;
 // Cuántas cartas más se pueden cargar en el lote.
 const lugarEnLote = (p: PurchaseRow) =>
-  p.lotQuantity != null ? Math.max(p.lotQuantity - p.items.length, 0) : MAX_CARTAS_LOTE;
+  p.lotQuantity != null ? Math.max(p.lotQuantity - p.items.length - (p.lotMissingQty ?? 0), 0) : MAX_CARTAS_LOTE;
 const aUsd = (p: PurchaseRow, monto: number) => (p.currency === "USD" ? monto : monto * (Number(p.exchangeRate) || 1));
 // Pendiente = todavía no se cargaron todas sus cartas.
 const lotePendiente = (p: PurchaseRow) =>
-  p.items.length === 0 || (p.lotQuantity != null && p.items.length < p.lotQuantity);
+  p.lotQuantity != null ? lugarEnLote(p) > 0 : p.items.length === 0;
 const fechaCorta = (d: string) => new Date(d).toLocaleDateString("es-AR", { timeZone: "UTC" });
 
 export function Compras() {
   const [purchases, setPurchases] = useState<PurchaseRow[]>([]);
   const [sellers, setSellers] = useState<Seller[]>([]);
   const [sets, setSets] = useState<CardSetRef[]>([]);
-  const [form, setForm] = useState(emptyForm(""));
-  const [cards, setCards] = useState<CardDraft[]>(() => [newCard()]);
-  const [qtyText, setQtyText] = useState("1");
+  // Lo que haya quedado a medio cargar en la visita anterior.
+  const [borradorInicial] = useState(leerBorrador);
+  const [form, setForm] = useState(() => borradorInicial?.form ?? emptyForm(""));
+  const [cards, setCards] = useState<CardDraft[]>(() => borradorInicial?.cards ?? [newCard()]);
+  const [qtyText, setQtyText] = useState(() => borradorInicial?.qtyText ?? "1");
   // Carta del lote en la que se está trabajando (para el hint del checklist).
-  const [activeIdx, setActiveIdx] = useState(0);
+  const [activeIdx, setActiveIdx] = useState(() => borradorInicial?.activeIdx ?? 0);
+  const [avisoBorrador, setAvisoBorrador] = useState(borradorInicial != null);
   const [saving, setSaving] = useState(false);
   const [savingRate, setSavingRate] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -210,10 +273,33 @@ export function Compras() {
       .get<RateInfo>("/exchange-rate?from=CNY")
       .then((r) => {
         const units = String(r.unitsPerUsd);
-        setForm((f) => ({ ...f, unitsPerUsd: units }));
+        // Si el borrador traía una tasa escrita a mano, no se pisa.
+        setForm((f) => (f.unitsPerUsd ? f : { ...f, unitsPerUsd: units }));
       })
       .catch(() => undefined);
   }, []);
+
+  // Guardar el borrador en cada cambio, para que cambiar de pestaña o
+  // recargar no borre lo que se estaba cargando.
+  useEffect(() => {
+    const draft: Draft = { form, cards, qtyText, activeIdx };
+    try {
+      if (valeLaPena(draft)) localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+      else localStorage.removeItem(DRAFT_KEY);
+    } catch {
+      // Sin espacio o en modo privado no se puede guardar, pero la carga sigue.
+    }
+  }, [form, cards, qtyText, activeIdx]);
+
+  // Volver al formulario vacío, descartando el borrador restaurado.
+  function descartarBorrador() {
+    borrarBorrador();
+    setForm((f) => ({ ...emptyForm(f.unitsPerUsd) }));
+    setCards([newCard()]);
+    setQtyText("1");
+    setActiveIdx(0);
+    setAvisoBorrador(false);
+  }
 
   const patch = (p: Partial<ReturnType<typeof emptyForm>>) => setForm((f) => ({ ...f, ...p }));
   const esAccesorio = form.tipo === "ACCESORIO";
@@ -275,7 +361,38 @@ export function Compras() {
   // global para no dejar el selector vacío.
   const allInserts = useMemo(() => [...new Set(sets.flatMap((s) => s.inserts))].sort(), [sets]);
   const allParallels = useMemo(() => [...new Set(sets.flatMap((s) => s.parallels))].sort(), [sets]);
-  const checklist: ChecklistOpts = { setOptionsFor, findSet, allInserts, allParallels };
+
+  // Jugador: se sugieren los que ya se cargaron alguna vez, para no volver a
+  // tipear (y de paso escribirlos siempre igual). Salen de las compras que ya
+  // están en pantalla, así que la lista se actualiza sola al guardar una carta.
+  const playersBySport = useMemo(() => {
+    const todos = new Set<string>();
+    const porDeporte = new Map<string, Set<string>>();
+    for (const p of purchases) {
+      for (const it of p.items) {
+        const name = it.product.player?.trim();
+        if (!name) continue; // accesorios y lotes sin detalle
+        todos.add(name);
+        const sp = (it.product.sport ?? "").trim().toLowerCase();
+        if (!sp) continue;
+        if (!porDeporte.has(sp)) porDeporte.set(sp, new Set());
+        porDeporte.get(sp)!.add(name);
+      }
+    }
+    const ordenar = (set: Set<string>) => [...set].sort((a, b) => a.localeCompare(b, "es"));
+    return { todos: ordenar(todos), porDeporte: new Map([...porDeporte].map(([k, v]) => [k, ordenar(v)])) };
+  }, [purchases]);
+
+  // Con una categoría elegida se muestran solo sus jugadores; si esa categoría
+  // todavía no tiene ninguno (o la carta está mal etiquetada), se cae a la
+  // lista completa para no esconder un nombre que sí existe.
+  const playerOptionsFor = (sport: string) => {
+    const sp = sport.trim().toLowerCase();
+    const delDeporte = sp ? playersBySport.porDeporte.get(sp) : undefined;
+    return delDeporte?.length ? delDeporte : playersBySport.todos;
+  };
+
+  const checklist: ChecklistOpts = { setOptionsFor, playerOptionsFor, findSet, allInserts, allParallels };
 
   const activeCard = cards[activeIdx] ?? cards[0];
   const matchedSet = findSet(activeCard.set);
@@ -579,6 +696,29 @@ export function Compras() {
   return (
     <div>
       <TopBar title="Compras" subtitle="Cargá cada carta ganada; se agrupan por mes" />
+
+      {/* Se avisa que el formulario no está vacío porque viene de antes, para
+          que no parezca que quedó algo cargado por error. */}
+      {avisoBorrador && valeLaPena({ form, cards, qtyText, activeIdx }) && (
+        <div className="flex flex-wrap items-center gap-3 bg-gold-soft/40 border border-gold-soft rounded-lg px-3 py-2 mb-3 text-sm">
+          <span className="flex-1">Se restauró lo que estabas cargando.</span>
+          <button
+            type="button"
+            onClick={descartarBorrador}
+            className="text-xs border border-gold-soft rounded-md px-2 py-1 hover:bg-gold-soft"
+          >
+            Descartar y empezar de cero
+          </button>
+          <button
+            type="button"
+            onClick={() => setAvisoBorrador(false)}
+            className="text-ink-muted hover:text-ink"
+            title="Ocultar este aviso"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* ---------- Formulario de carga rápida ---------- */}
       <form onSubmit={submit} className="bg-surface border border-border rounded-lg p-4 mb-6 space-y-3">
@@ -996,11 +1136,11 @@ export function Compras() {
           lote={cargarLote}
           opts={checklist}
           onClose={() => setCargarLote(null)}
-          onDone={(n) => {
+          onDone={(msg) => {
             setCargarLote(null);
             loadPurchases();
             loadSets();
-            avisar(`${n} carta(s) agregadas al lote; se repartió el costo`);
+            avisar(msg);
           }}
         />
       )}
@@ -1062,7 +1202,7 @@ function CardFields({
   const ms = opts.findSet(card.set);
   return (
     <>
-      <input placeholder="Nombre jugador" value={card.player} onChange={(e) => onChange({ player: e.target.value })} className={cls} />
+      <ComboBox value={card.player} onChange={(v) => onChange({ player: v })} options={opts.playerOptionsFor(card.sport)} placeholder="Nombre jugador" className={cls} />
       <ComboBox value={card.set} onChange={(v) => onChange({ set: v })} options={opts.setOptionsFor(card.sport)} placeholder="Colección" className={cls} />
       <ComboBox value={card.insertName} onChange={(v) => onChange({ insertName: v })} options={ms ? ms.inserts : opts.allInserts} placeholder="Insert (vacío = Base)" className={cls} />
       <ComboBox value={card.parallel} onChange={(v) => onChange({ parallel: v })} options={ms ? ms.parallels : opts.allParallels} placeholder="Paralela (opcional)" className={cls} />
@@ -1131,6 +1271,9 @@ function LoteCard({
           <span className="block text-xs text-ink-muted">Cartas</span>
           {cargadas}
           {cantidad ? ` de ${cantidad}` : ""}
+          {lote.lotMissingQty > 0 && (
+            <span className="block text-xs text-negative">{lote.lotMissingQty} no llegaron</span>
+          )}
         </div>
         <div>
           <span className="block text-xs text-ink-muted">Por carta (sin envío)</span>
@@ -1156,7 +1299,7 @@ function LoteCard({
           onClick={onCargar}
           disabled={lugarEnLote(lote) === 0}
           className="bg-ink text-white rounded-md px-3 py-1.5 text-xs font-medium hover:bg-ink-soft disabled:opacity-40"
-          title={lugarEnLote(lote) === 0 ? "El lote ya tiene todas sus cartas cargadas" : undefined}
+          title={lugarEnLote(lote) === 0 ? "El lote no tiene espacios: todas sus cartas están cargadas o no llegaron" : undefined}
         >
           + Cargar cartas
         </button>
@@ -1178,8 +1321,11 @@ function LoteCard({
 }
 
 /**
- * Cargar las cartas que llegaron en un lote. Al guardar, el precio y el envío
- * del lote se reparten entre todas sus cartas (las de antes y las nuevas).
+ * Cargar las cartas que llegaron en un lote. Muestra un espacio por cada carta
+ * que falta cargar (cantidad − cargadas − las que no llegaron). «Quitar celda»
+ * saca un espacio y lo anota como carta que no llegó: su parte del precio se
+ * pierde, porque el lote se sigue dividiendo por la cantidad comprada.
+ * Solo se guardan las filas con jugador; las vacías quedan para después.
  */
 function CargarLoteModal({
   lote,
@@ -1190,85 +1336,161 @@ function CargarLoteModal({
   lote: PurchaseRow;
   opts: ChecklistOpts;
   onClose: () => void;
-  onDone: (cantidad: number) => void;
+  onDone: (msg: string) => void;
 }) {
   const cargadas = lote.items.length;
-  // No se pueden cargar más cartas que la cantidad comprada.
-  const maxFilas = Math.min(lugarEnLote(lote), MAX_CARTAS_LOTE);
-  const [cards, setCards] = useState<CardDraft[]>(() => {
-    // Arranca con una fila, copiando la categoría/colección de la última carta
-    // ya cargada; se agregan más con «+ Otra carta».
-    const ultima = lote.items[lote.items.length - 1]?.product;
-    const base = ultima ? { sport: ultima.sport ?? "", set: ultima.set ?? "" } : undefined;
-    return [newCard(base)];
-  });
+  const lugares = lugarEnLote(lote);
+  // Las filas nuevas copian categoría/colección de la última carta cargada.
+  const ultima = lote.items[lote.items.length - 1]?.product;
+  const base = ultima ? { sport: ultima.sport ?? "", set: ultima.set ?? "" } : undefined;
+  const [cards, setCards] = useState<CardDraft[]>(() =>
+    Array.from({ length: lote.lotQuantity != null ? lugares : 1 }, () => newCard(base))
+  );
+  // Celdas quitadas en esta carga = cartas que no llegaron.
+  const [noLlegaron, setNoLlegaron] = useState(0);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   const patchCard = (i: number, p: Partial<CardValues>) =>
     setCards((cs) => cs.map((c, j) => (j === i ? { ...c, ...p } : c)));
+  const tieneJugador = (c: CardDraft) => c.player.trim() !== "";
+  const completas = cards.filter(tieneJugador);
   const total = totalLote(lote);
-  const divisor = divisorLote(lote, cards.length);
+  const divisor = divisorLote(lote, completas.length);
+
+  // Quita una celda: la vacía de más abajo (o la última, si están todas completas).
+  function quitarCelda() {
+    setCards((cs) => {
+      if (cs.length === 0) return cs;
+      let idx = -1;
+      for (let i = cs.length - 1; i >= 0; i--) {
+        if (!tieneJugador(cs[i])) {
+          idx = i;
+          break;
+        }
+      }
+      const quitar = idx === -1 ? cs.length - 1 : idx;
+      return cs.filter((_, j) => j !== quitar);
+    });
+    setNoLlegaron((n) => n + 1);
+  }
+  function quitarFila(i: number) {
+    setCards((cs) => cs.filter((_, j) => j !== i));
+    setNoLlegaron((n) => n + 1);
+  }
+  function deshacerCelda() {
+    setCards((cs) => [...cs, newCard(base)]);
+    setNoLlegaron((n) => Math.max(n - 1, 0));
+  }
 
   async function guardar() {
     setErr(null);
     setSaving(true);
     try {
       await api.post(`/purchases/lots/${lote.id}/cards`, {
-        cards: cards.map(({ uid: _uid, ...c }) => c),
+        cards: completas.map(({ uid: _uid, ...c }) => c),
+        noLlegaron,
       });
-      onDone(cards.length);
+      const partes = [
+        completas.length > 0 && `${completas.length} carta(s) agregadas`,
+        noLlegaron > 0 && `${noLlegaron} anotada(s) como que no llegaron`,
+      ].filter(Boolean);
+      onDone(`${partes.join(" y ")}.`);
     } catch (e: any) {
       setErr(e.message);
       setSaving(false);
     }
   }
 
+  const sinLugar = lote.lotQuantity != null && lugares === 0;
+
   return (
     <Modal title={`Cargar cartas · ${lote.lotName || "lote"}`} onClose={onClose} wide>
       <div className="space-y-3">
         <p className="text-xs text-ink-muted">
-          {lote.lotQuantity ? `Lote de ${lote.lotQuantity} cartas, ${cargadas} cargadas. ` : ""}
-          {CURRENCY_SYMBOL[lote.currency]} {total.toFixed(2)} / {divisor} carta(s) ={" "}
-          <b className="text-ink">US$ {(aUsd(lote, total) / divisor).toFixed(2)} cada una</b>
-          {lote.lotShipping ? ", más su parte del envío." : "."}
+          {lote.lotQuantity != null && (
+            <>
+              Lote de <b className="text-ink">{lote.lotQuantity}</b> cartas: {cargadas} cargadas
+              {lote.lotMissingQty > 0 && `, ${lote.lotMissingQty} no llegaron`} ·{" "}
+              <b className="text-ink">{lugares} espacios para cargar</b>.{" "}
+            </>
+          )}
+          {CURRENCY_SYMBOL[lote.currency]} {total.toFixed(2)} / {divisor} ={" "}
+          <b className="text-ink">US$ {(aUsd(lote, total) / Math.max(divisor, 1)).toFixed(2)} por carta</b>
+          {lote.lotShipping ? ", más su parte del envío" : ""}. Solo se guardan las filas con jugador; las vacías quedan
+          para la próxima.
         </p>
 
-        <div className="space-y-2 max-h-[55vh] overflow-y-auto pr-1">
-          {cards.map((card, i) => (
-            <div key={card.uid} className="flex items-start gap-2">
-              <span className="text-xs text-ink-muted w-5 shrink-0 text-right pt-2.5">{cargadas + i + 1}.</span>
-              <div className="grid grid-cols-2 md:grid-cols-5 gap-2 flex-1">
-                <CardFields card={card} onChange={(p) => patchCard(i, p)} opts={opts} cls={modalInputCls} />
-              </div>
-              {cards.length > 1 && (
-                <button
-                  type="button"
-                  onClick={() => setCards((cs) => cs.filter((_, j) => j !== i))}
-                  className="text-ink-muted hover:text-negative px-1 pt-2"
-                  title="Quitar esta fila"
-                >
-                  ✕
+        {lote.lotQuantity != null && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={quitarCelda}
+              disabled={cards.length === 0}
+              className="text-xs border border-negative/40 text-negative rounded-md px-2.5 py-1.5 hover:bg-negative-soft disabled:opacity-40"
+              title="Saca un espacio: esa carta no llegó"
+            >
+              − Quitar celda (no llegó)
+            </button>
+            {noLlegaron > 0 && (
+              <>
+                <span className="text-xs text-negative">No llegaron: {noLlegaron}</span>
+                <button type="button" onClick={deshacerCelda} className="text-xs text-ink-muted hover:text-ink underline">
+                  deshacer
                 </button>
-              )}
-            </div>
-          ))}
-        </div>
+              </>
+            )}
+            <span className="text-xs text-ink-muted ml-auto">
+              {completas.length} de {cards.length} completas
+            </span>
+          </div>
+        )}
 
-        {cards.length < maxFilas ? (
+        {sinLugar ? (
+          <p className="text-sm text-ink-muted">Este lote ya no tiene espacios: todas sus cartas están cargadas o no llegaron.</p>
+        ) : (
+          <div className="space-y-2 max-h-[55vh] overflow-y-auto pr-1">
+            {cards.map((card, i) => (
+              <div key={card.uid} className="flex items-start gap-2">
+                <span className="text-xs text-ink-muted w-7 shrink-0 text-right pt-2.5">{cargadas + i + 1}.</span>
+                <div className="grid grid-cols-2 md:grid-cols-5 gap-2 flex-1">
+                  <CardFields card={card} onChange={(p) => patchCard(i, p)} opts={opts} cls={modalInputCls} />
+                </div>
+                {lote.lotQuantity != null ? (
+                  <button
+                    type="button"
+                    onClick={() => quitarFila(i)}
+                    className="text-ink-muted hover:text-negative px-1 pt-2"
+                    title="Quitar esta celda: la carta no llegó"
+                  >
+                    ✕
+                  </button>
+                ) : (
+                  cards.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setCards((cs) => cs.filter((_, j) => j !== i))}
+                      className="text-ink-muted hover:text-negative px-1 pt-2"
+                      title="Quitar esta fila"
+                    >
+                      ✕
+                    </button>
+                  )
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Lote viejo sin cantidad: se agregan filas a mano. */}
+        {lote.lotQuantity == null && cards.length < MAX_CARTAS_LOTE && (
           <button
             type="button"
-            onClick={() => setCards((cs) => [...cs, newCard({ sport: cs[cs.length - 1]?.sport, set: cs[cs.length - 1]?.set })])}
+            onClick={() => setCards((cs) => [...cs, newCard(base)])}
             className="text-xs text-gold-dark hover:underline"
           >
             + Otra carta
           </button>
-        ) : (
-          <p className="text-xs text-ink-muted">
-            {lugarEnLote(lote) <= MAX_CARTAS_LOTE
-              ? "Con estas se completa la cantidad del lote."
-              : `Se cargan hasta ${MAX_CARTAS_LOTE} por vez.`}
-          </p>
         )}
 
         {err && <p className="text-negative text-sm">{err}</p>}
@@ -1278,10 +1500,17 @@ function CargarLoteModal({
           </button>
           <button
             onClick={guardar}
-            disabled={saving}
+            disabled={saving || (completas.length === 0 && noLlegaron === 0)}
             className="text-sm px-4 py-2 rounded-md bg-ink text-white font-medium hover:bg-ink-soft disabled:opacity-50"
           >
-            {saving ? "Guardando..." : `Agregar ${cards.length} carta(s)`}
+            {saving
+              ? "Guardando..."
+              : [
+                  completas.length > 0 && `Agregar ${completas.length} carta(s)`,
+                  noLlegaron > 0 && `anotar ${noLlegaron} que no llegaron`,
+                ]
+                  .filter(Boolean)
+                  .join(" y ") || "Guardar"}
           </button>
         </div>
       </div>
@@ -1304,6 +1533,7 @@ function EditarLoteModal({
   const [name, setName] = useState(lote.lotName ?? "");
   const [price, setPrice] = useState(String(Number(lote.lotTotalOriginal ?? 0)));
   const [quantity, setQuantity] = useState(lote.lotQuantity ? String(lote.lotQuantity) : String(lote.items.length || ""));
+  const [missing, setMissing] = useState(String(lote.lotMissingQty ?? 0));
   const [date, setDate] = useState(lote.date.slice(0, 10));
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -1318,6 +1548,7 @@ function EditarLoteModal({
         date,
         totalPrice: Number(price),
         quantity: Number(quantity),
+        missingQty: Number(missing) || 0,
       });
       onDone(lote.items.length > 0 ? "Lote actualizado: se volvió a repartir el costo" : "Lote actualizado");
     } catch (e: any) {
@@ -1342,7 +1573,11 @@ function EditarLoteModal({
             <span className="text-ink-muted">Cantidad de cartas</span>
             <input type="number" min={Math.max(lote.items.length, 1)} value={quantity} onChange={(e) => setQuantity(e.target.value)} className={`${modalInputCls} mt-1`} />
           </label>
-          <label className="block text-sm col-span-2">
+          <label className="block text-sm">
+            <span className="text-ink-muted">No llegaron</span>
+            <input type="number" min={0} value={missing} onChange={(e) => setMissing(e.target.value)} className={`${modalInputCls} mt-1`} />
+          </label>
+          <label className="block text-sm">
             <span className="text-ink-muted">Fecha</span>
             <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={`${modalInputCls} mt-1`} />
           </label>

@@ -224,16 +224,22 @@ purchasesRouter.post(
 purchasesRouter.put(
   "/lots/:id",
   asyncHandler(async (req, res) => {
-    const { sellerId, date, currency, exchangeRate, name, totalPrice, quantity } = req.body;
+    const { sellerId, date, currency, exchangeRate, name, totalPrice, quantity, missingQty } = req.body;
     if (!(Number(totalPrice) > 0)) throw httpError(400, "Cargá el precio del lote.");
     const lotQuantity = cantidadLote(quantity);
+    const noLlegaron = missingQty === undefined ? undefined : Math.floor(Number(missingQty));
+    if (noLlegaron !== undefined && !(noLlegaron >= 0)) throw httpError(400, "Las cartas que no llegaron no son válidas.");
 
     const lote = await prisma.$transaction(async (tx) => {
       const actual = await tx.purchase.findUniqueOrThrow({ where: { id: req.params.id } });
       if (!actual.isLot) throw httpError(400, "Esta compra no es un lote.");
       const cargadas = await tx.purchaseItem.count({ where: { purchaseId: actual.id } });
-      if (lotQuantity < cargadas) {
-        throw httpError(400, `El lote ya tiene ${cargadas} cartas cargadas: la cantidad no puede ser menor.`);
+      const faltantes = noLlegaron ?? actual.lotMissingQty;
+      if (lotQuantity < cargadas + faltantes) {
+        throw httpError(
+          400,
+          `El lote tiene ${cargadas} cartas cargadas y ${faltantes} que no llegaron: la cantidad no puede ser menor a ${cargadas + faltantes}.`
+        );
       }
       const purchase = await tx.purchase.update({
         where: { id: actual.id },
@@ -245,6 +251,7 @@ purchasesRouter.put(
           lotName: name?.trim() || null,
           lotTotalOriginal: Number(totalPrice),
           lotQuantity,
+          ...(noLlegaron !== undefined ? { lotMissingQty: noLlegaron } : {}),
         },
       });
       await repartirLote(tx, purchase.id);
@@ -256,29 +263,41 @@ purchasesRouter.put(
 );
 
 /**
- * POST /purchases/lots/:id/cards  body: { cards: CardInput[] }
+ * POST /purchases/lots/:id/cards  body: { cards: CardInput[], noLlegaron?: number }
  * Agrega las cartas que llegaron en el lote, les asigna su parte del precio
  * y, si el lote ya está en un envío, también su parte del envío.
- * No se pueden cargar más cartas que la cantidad comprada.
+ * `noLlegaron` suma cartas que no llegaron: ocupan su lugar en el lote (el
+ * precio se sigue dividiendo por la cantidad comprada) pero no van al
+ * inventario. Cargadas + no llegaron no puede pasar la cantidad comprada.
  */
 purchasesRouter.post(
   "/lots/:id/cards",
   asyncHandler(async (req, res) => {
-    const { cards } = req.body as { cards: CardInput[] };
-    if (!Array.isArray(cards) || cards.length === 0) throw httpError(400, "Cargá al menos una carta.");
+    const { cards = [], noLlegaron: noLlegaronRaw } = req.body as { cards?: CardInput[]; noLlegaron?: number };
+    const noLlegaron = Math.max(Math.floor(Number(noLlegaronRaw) || 0), 0);
+    if (!Array.isArray(cards)) throw httpError(400, "Faltan las cartas.");
+    if (cards.length === 0 && noLlegaron === 0) throw httpError(400, "Cargá al menos una carta.");
     cards.forEach((c, i) => validarCarta(c, cards.length > 1 ? `Carta ${i + 1}: ` : ""));
 
     const lote = await prisma.$transaction(async (tx) => {
       const purchase = await tx.purchase.findUniqueOrThrow({ where: { id: req.params.id } });
       if (!purchase.isLot) throw httpError(400, "Esta compra no es un lote.");
       const cargadas = await tx.purchaseItem.count({ where: { purchaseId: purchase.id } });
-      if (purchase.lotQuantity != null && cargadas + cards.length > purchase.lotQuantity) {
-        const lugar = purchase.lotQuantity - cargadas;
+      const ocupadas = cargadas + purchase.lotMissingQty;
+      if (purchase.lotQuantity != null && ocupadas + cards.length + noLlegaron > purchase.lotQuantity) {
+        const lugar = purchase.lotQuantity - ocupadas;
         throw httpError(
           400,
-          `El lote es de ${purchase.lotQuantity} cartas y ya tiene ${cargadas}: ` +
-            (lugar > 0 ? `solo podés cargar ${lugar} más.` : "no se pueden cargar más.")
+          `El lote es de ${purchase.lotQuantity} cartas y ya tiene ${cargadas} cargadas` +
+            (purchase.lotMissingQty > 0 ? ` y ${purchase.lotMissingQty} que no llegaron` : "") +
+            `: ${lugar === 1 ? "queda 1 lugar." : lugar > 0 ? `quedan ${lugar} lugares.` : "no quedan lugares."}`
         );
+      }
+      if (noLlegaron > 0) {
+        await tx.purchase.update({
+          where: { id: purchase.id },
+          data: { lotMissingQty: { increment: noLlegaron } },
+        });
       }
 
       for (const c of cards) {

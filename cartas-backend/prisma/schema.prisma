@@ -206,6 +206,7 @@ model Purchase {
   lotName          String?
   lotTotalOriginal Decimal? @db.Decimal(14, 4) // precio del lote, en la moneda de la compra
   lotQuantity      Int? // cantidad de cartas compradas en el lote
+  lotMissingQty    Int      @default(0) // cartas del lote que no llegaron (su parte del precio se pierde)
   lotShipping      ExpenseLot? // envío de Card Hobby que cubre al lote
 
   createdAt    DateTime           @default(now())

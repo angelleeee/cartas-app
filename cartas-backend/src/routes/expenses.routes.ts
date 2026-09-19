@@ -195,6 +195,7 @@ expensesRouter.get(
           purchaseDate: p.date,
           cantidad: divisorLote(cargadas, p.lotQuantity),
           cargadas,
+          noLlegaron: p.lotMissingQty,
           otroEnvio,
           incluido: !otroEnvio && (sinReparto || lotesDelGasto.has(p.id)),
         };
