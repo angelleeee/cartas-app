@@ -11,6 +11,8 @@ interface ExpenseRow {
   amount: number;
   extras: { id: string; description: string | null; amount: number }[];
   currency: Currency;
+  // USD que equivale 1 unidad de la moneda original (ver currency.service).
+  exchangeRate: number;
   amountUsd: number;
   date: string;
   isPersonal: boolean;
@@ -66,6 +68,7 @@ export function Gastos() {
   const [error, setError] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const [recalcular, setRecalcular] = useState<ExpenseRow | null>(null);
+  const [editar, setEditar] = useState<ExpenseRow | null>(null);
 
   function load() {
     api
@@ -357,6 +360,13 @@ export function Gastos() {
                       </button>
                     )}
                     <button
+                      onClick={() => setEditar(e)}
+                      className="text-ink-muted hover:text-ink px-1"
+                      title="Editar monto, descripción o fecha"
+                    >
+                      ✎
+                    </button>
+                    <button
                       onClick={() => eliminar(e)}
                       className="text-ink-muted hover:text-negative px-1"
                       title="Eliminar gasto"
@@ -371,6 +381,18 @@ export function Gastos() {
         </table>
       </div>
 
+      {editar && (
+        <EditarGastoModal
+          expense={editar}
+          onClose={() => setEditar(null)}
+          onDone={(msg) => {
+            setEditar(null);
+            load();
+            avisar(msg);
+          }}
+        />
+      )}
+
       {recalcular && (
         <RecalcularModal
           expenseId={recalcular.id}
@@ -383,6 +405,168 @@ export function Gastos() {
         />
       )}
     </div>
+  );
+}
+
+const modalInputCls =
+  "border border-border rounded-md px-3 py-2 text-sm w-full focus:outline-none focus:ring-2 focus:ring-gold/40";
+
+/**
+ * Corregir un gasto ya cargado. Se edita lo que suele salir mal al tipear
+ * (monto, descripción, fecha y los adicionales del envío); la moneda y la
+ * tasa quedan fijas, porque cambiarlas es rehacer el gasto.
+ */
+function EditarGastoModal({
+  expense,
+  onClose,
+  onDone,
+}: {
+  expense: ExpenseRow;
+  onClose: () => void;
+  onDone: (msg: string) => void;
+}) {
+  const [amount, setAmount] = useState(String(Number(expense.amount)));
+  const [description, setDescription] = useState(expense.description ?? "");
+  const [date, setDate] = useState(expense.date.slice(0, 10));
+  const [extras, setExtras] = useState<ExtraDraft[]>(() =>
+    expense.extras.map((x) => ({ uid: nextExtraUid++, description: x.description ?? "", amount: String(Number(x.amount)) }))
+  );
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const sym = CURRENCY_SYMBOL[expense.currency];
+  const conAdicionales = CON_GASTOS_ADICIONALES.includes(expense.category);
+  // Se avisa antes de guardar: cambiar el monto mueve el envío de cada carta.
+  const repartido = expense.category === "CARDHOBBY" && expense.distributions.length + (expense.lots?.length ?? 0) > 0;
+
+  const totalAdicionales = conAdicionales ? extras.reduce((a, e) => a + (Number(e.amount) || 0), 0) : 0;
+  const total = (Number(amount) || 0) + totalAdicionales;
+  const totalUsd = expense.currency === "USD" ? total : total * Number(expense.exchangeRate);
+
+  const patchExtra = (uid: number, p: Partial<Omit<ExtraDraft, "uid">>) =>
+    setExtras((xs) => xs.map((x) => (x.uid === uid ? { ...x, ...p } : x)));
+
+  async function guardar() {
+    setErr(null);
+    if (!(Number(amount) > 0)) return setErr("El monto tiene que ser mayor a 0.");
+    setSaving(true);
+    try {
+      await api.put(`/expenses/${expense.id}`, {
+        amount: Number(amount),
+        description,
+        date,
+        extras: conAdicionales
+          ? extras.filter((e) => Number(e.amount) > 0).map((e) => ({ description: e.description, amount: Number(e.amount) }))
+          : undefined,
+      });
+      onDone(repartido ? "Gasto actualizado y envío repartido de nuevo" : "Gasto actualizado");
+    } catch (e: any) {
+      setErr(e.message);
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Modal title="Editar gasto" onClose={onClose}>
+      <div className="space-y-3">
+        <p className="text-xs text-ink-muted">
+          {tipoLabel(expense.category)}
+          {expense.seller && ` · ${expense.seller.name}`}
+        </p>
+
+        <label className="block text-sm">
+          <span className="text-ink-muted">Monto ({sym})</span>
+          <input
+            type="number"
+            step="0.01"
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+            className={`${modalInputCls} mt-1`}
+          />
+        </label>
+
+        <label className="block text-sm">
+          <span className="text-ink-muted">Descripción</span>
+          <input
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="Descripción (opcional)"
+            className={`${modalInputCls} mt-1`}
+          />
+        </label>
+
+        <label className="block text-sm">
+          <span className="text-ink-muted">Fecha</span>
+          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={`${modalInputCls} mt-1`} />
+        </label>
+
+        {conAdicionales && (
+          <div className="space-y-2">
+            <span className="text-sm text-ink-muted">Gastos adicionales</span>
+            {extras.map((x) => (
+              <div key={x.uid} className="flex gap-2">
+                <input
+                  placeholder="Descripción"
+                  value={x.description}
+                  onChange={(e) => patchExtra(x.uid, { description: e.target.value })}
+                  className={`${modalInputCls} flex-1`}
+                />
+                <input
+                  type="number"
+                  step="0.01"
+                  placeholder={sym}
+                  value={x.amount}
+                  onChange={(e) => patchExtra(x.uid, { amount: e.target.value })}
+                  className={`${modalInputCls} w-28`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setExtras((xs) => xs.filter((y) => y.uid !== x.uid))}
+                  className="text-ink-muted hover:text-negative px-1"
+                  title="Quitar"
+                >
+                  ✕
+                </button>
+              </div>
+            ))}
+            <button
+              type="button"
+              onClick={() => setExtras((xs) => [...xs, newExtra()])}
+              className="text-xs text-gold-dark hover:underline"
+            >
+              + Agregar gasto adicional
+            </button>
+          </div>
+        )}
+
+        <p className="text-sm text-ink-muted">
+          Total: {sym} {total.toFixed(2)}
+          {expense.currency !== "USD" && ` · ≈ US$ ${totalUsd.toFixed(2)}`}
+        </p>
+
+        {repartido && (
+          <p className="text-xs text-gold-dark">
+            Este envío está repartido entre {expense.distributions.length} carta(s): al guardar se vuelve a repartir
+            con el monto nuevo, sobre las mismas cartas.
+          </p>
+        )}
+
+        {err && <p className="text-negative text-sm">{err}</p>}
+
+        <div className="flex justify-end gap-2 pt-1">
+          <button onClick={onClose} className="text-sm px-4 py-2 rounded-md border border-border hover:bg-paper">
+            Cancelar
+          </button>
+          <button
+            onClick={guardar}
+            disabled={saving}
+            className="text-sm px-4 py-2 rounded-md bg-ink text-white font-medium hover:bg-ink-soft disabled:opacity-50"
+          >
+            {saving ? "Guardando..." : "Guardar"}
+          </button>
+        </div>
+      </div>
+    </Modal>
   );
 }
 

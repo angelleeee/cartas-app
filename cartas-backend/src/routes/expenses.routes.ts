@@ -3,7 +3,7 @@ import { prisma } from "../lib/prisma";
 import { asyncHandler, httpError } from "../middleware/errorHandler";
 import { toUsd, round4 } from "../services/currency.service";
 import { ExpenseCategory, Prisma } from "@prisma/client";
-import { divisorLote, repartirGasto } from "../services/lots.service";
+import { divisorLote, repartirGasto, seleccionDeGasto } from "../services/lots.service";
 
 export const expensesRouter = Router();
 
@@ -236,6 +236,72 @@ expensesRouter.post(
 
     const r = await prisma.$transaction((tx) => repartirGasto(tx, expense.id, { productIds, lotIds: lotIds ?? [] }));
     res.json(r);
+  })
+);
+
+/**
+ * PUT /expenses/:id
+ * Corregir un gasto ya cargado: monto, descripcion, fecha y los gastos
+ * adicionales. La moneda y la tasa no se tocan (para eso conviene rehacerlo).
+ *
+ * Si es un envio de Card Hobby que ya estaba repartido, se rehace el reparto
+ * con la MISMA seleccion de cartas y lotes: el monto por carta sale de
+ * `amountUsd`, asi que sin esto quedarian con el envio viejo.
+ */
+expensesRouter.put(
+  "/:id",
+  asyncHandler(async (req, res) => {
+    const { amount, extras, description, date } = req.body as {
+      amount: number;
+      extras?: { description?: string; amount: number }[];
+      description?: string | null;
+      date?: string;
+    };
+
+    const actual = await prisma.expense.findUniqueOrThrow({ where: { id: req.params.id } });
+
+    const monto = Number(amount);
+    if (!Number.isFinite(monto) || monto <= 0) throw httpError(400, "El monto tiene que ser mayor a 0.");
+
+    const adicionales = CON_GASTOS_ADICIONALES.includes(actual.category)
+      ? (extras ?? [])
+          .map((e) => ({ description: e.description?.trim() || null, amount: Number(e.amount) || 0 }))
+          .filter((e) => e.amount > 0)
+      : [];
+
+    const totalOriginal = monto + adicionales.reduce((acc, e) => acc + e.amount, 0);
+    const amountUsd = round4(toUsd(totalOriginal, Number(actual.exchangeRate) || 1, actual.currency));
+
+    const expense = await prisma.$transaction(async (tx) => {
+      await tx.expense.update({
+        where: { id: actual.id },
+        data: {
+          amount: monto,
+          amountUsd,
+          description: description === undefined ? undefined : description || null,
+          ...(date ? { date: new Date(date) } : {}),
+        },
+      });
+
+      // Los adicionales se reemplazan enteros: son pocos y no tienen historia.
+      await tx.expenseExtra.deleteMany({ where: { expenseId: actual.id } });
+      if (adicionales.length > 0) {
+        await tx.expenseExtra.createMany({
+          data: adicionales.map((e) => ({ ...e, expenseId: actual.id })),
+        });
+      }
+
+      if (actual.category === ExpenseCategory.CARDHOBBY) {
+        const sel = await seleccionDeGasto(tx, actual.id);
+        if (sel.productIds.length > 0 || sel.lotIds.length > 0) {
+          await repartirGasto(tx, actual.id, sel);
+        }
+      }
+
+      return tx.expense.findUniqueOrThrow({ where: { id: actual.id }, include: { extras: true } });
+    });
+
+    res.json(expense);
   })
 );
 
