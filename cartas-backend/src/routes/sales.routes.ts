@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { prisma } from "../lib/prisma";
 import { asyncHandler, httpError } from "../middleware/errorHandler";
-import { cancelarVenta, crearVenta } from "../services/sales.service";
+import { cancelarVenta, crearVenta, repartirProporcional, resolverCliente } from "../services/sales.service";
 import { bloquearCliente } from "../services/customers.service";
 import { calcularCostoReal } from "../services/distribution.service";
 import { round2, round4 } from "../services/currency.service";
@@ -34,45 +34,14 @@ salesRouter.post(
     const sale = await prisma.$transaction(async (tx) => {
       const costo = await calcularCostoReal(productId);
 
-      // Resolver el cliente: usar el elegido, buscar uno con ese nombre, o
-      // crearlo al vuelo si no existe. Se guarda también el nombre/contacto
-      // en la venta (snapshot) para mostrarlo al lado de la carta.
-      // A un cliente bloqueado no se le puede reservar una carta nueva hasta
-      // desbloquearlo desde Clientes.
-      const rechazarSiBloqueado = (c: { name: string; blocked: boolean }) => {
-        if (c.blocked) {
-          throw httpError(
-            409,
-            `${c.name} está bloqueado. Desbloquealo desde Clientes si querés venderle de nuevo.`
-          );
-        }
-      };
-
-      let customerId = bodyCustomerId ?? null;
-      let name = buyerName?.trim() || null;
-      let contact = buyerContact?.trim() || null;
-      if (!customerId && name) {
-        const existing = await tx.customer.findFirst({ where: { name: { equals: name, mode: "insensitive" } } });
-        if (existing) {
-          rechazarSiBloqueado(existing);
-          customerId = existing.id;
-          name = existing.name;
-          if (!contact) contact = existing.contact ?? null;
-          else if (contact !== existing.contact) {
-            await tx.customer.update({ where: { id: existing.id }, data: { contact } });
-          }
-        } else {
-          const createdCustomer = await tx.customer.create({ data: { name, contact } });
-          customerId = createdCustomer.id;
-        }
-      } else if (customerId) {
-        const c = await tx.customer.findUnique({ where: { id: customerId } });
-        if (c) {
-          rechazarSiBloqueado(c);
-          name = c.name;
-          if (!contact) contact = c.contact ?? null;
-        }
-      }
+      // A quién se le vendió: el cliente elegido, uno que ya exista con ese
+      // nombre, o uno nuevo. El nombre/contacto queda también en la venta
+      // (snapshot) para mostrarlo al lado de la carta.
+      const { customerId, name, contact } = await resolverCliente(tx, {
+        customerId: bodyCustomerId,
+        buyerName,
+        buyerContact,
+      });
 
       const created = await tx.sale.create({
         data: {
@@ -120,19 +89,26 @@ salesRouter.put(
     const { amountUsd, paidDate } = req.body as { amountUsd: number; paidDate?: string };
 
     const sale = await prisma.$transaction(async (tx) => {
-      const items = await tx.saleItem.findMany({ where: { saleId: req.params.id } });
-      // Ventas rápidas son de 1 carta: el monto USD aplica a ese ítem.
-      for (const item of items) {
-        // El costo se congela ACÁ, al cobrar, no al reservar: entre la reserva
-        // y el pago puede haberse repartido el envío sobre la carta, y esa
-        // plata también es costo. Después de cobrada ya no se recalcula.
-        const costo = await calcularCostoReal(item.productId);
-        const costRealUsd = costo.costoRealUnitarioUsd;
-        const profitUsd = round4(amountUsd - costRealUsd);
-        const marginPct = amountUsd > 0 ? round2((profitUsd / amountUsd) * 100) : 0;
+      const items = await tx.saleItem.findMany({ where: { saleId: req.params.id }, orderBy: { id: "asc" } });
+      // El costo se congela ACÁ, al cobrar, no al reservar: entre la reserva y
+      // el pago puede haberse repartido el envío sobre la carta, y esa plata
+      // también es costo. Después de cobrada ya no se recalcula.
+      const costos = await Promise.all(items.map((i) => calcularCostoReal(i.productId)));
+      // Una venta de una carta se lleva todo el monto; la de un lote lo
+      // reparte entre sus cartas, en proporción a lo que costó cada una.
+      const partes = repartirProporcional(
+        costos.map((c) => c.costoRealUnitarioUsd),
+        amountUsd
+      );
+
+      for (const [idx, item] of items.entries()) {
+        const costRealUsd = costos[idx].costoRealUnitarioUsd;
+        const parteUsd = partes[idx];
+        const profitUsd = round4(parteUsd - costRealUsd);
+        const marginPct = parteUsd > 0 ? round2((profitUsd / parteUsd) * 100) : 0;
         await tx.saleItem.update({
           where: { id: item.id },
-          data: { unitPriceUsd: amountUsd, costRealUsdSnapshot: costRealUsd, profitUsd, marginPct },
+          data: { unitPriceUsd: parteUsd, costRealUsdSnapshot: costRealUsd, profitUsd, marginPct },
         });
         const product = await tx.product.findUniqueOrThrow({ where: { id: item.productId } });
         const remaining = product.quantity - item.quantity;
@@ -153,7 +129,11 @@ salesRouter.put(
           });
         }
         await tx.productHistory.create({
-          data: { productId: item.productId, event: "VENDIDO", detail: `Cobrada: US$ ${amountUsd} (ganancia US$ ${profitUsd})` },
+          data: {
+            productId: item.productId,
+            event: "VENDIDO",
+            detail: `Cobrada: US$ ${parteUsd}${items.length > 1 ? ` (parte de US$ ${amountUsd} por ${items.length} cartas)` : ""} (ganancia US$ ${profitUsd})`,
+          },
         });
       }
       return tx.sale.update({
@@ -164,6 +144,107 @@ salesRouter.put(
     });
 
     res.json(sale);
+  })
+);
+
+/**
+ * POST /sales/lot -> vender un lote entero en una sola venta: todas sus cartas
+ * disponibles se van juntas al mismo comprador por un precio total. El precio
+ * se reparte entre ellas en proporción a lo que costó cada una, así la
+ * ganancia por carta queda realista.
+ *
+ * Igual que la venta suelta, queda PENDIENTE de pago (todavía no es ingreso) y
+ * las cartas quedan RESERVADAS hasta cobrarla.
+ * body: { purchaseId, customerId?, buyerName?, buyerContact?, amountOriginal, currency, date? }
+ */
+salesRouter.post(
+  "/lot",
+  asyncHandler(async (req, res) => {
+    const { purchaseId, customerId: bodyCustomerId, buyerName, buyerContact, amountOriginal, currency, date } =
+      req.body as {
+        purchaseId: string;
+        customerId?: string;
+        buyerName?: string;
+        buyerContact?: string;
+        amountOriginal: number;
+        currency: Currency;
+        date?: string;
+      };
+
+    if (currency === "CNY") throw httpError(400, "Las ventas solo pueden ser en USD o ARS.");
+    if (!(Number(amountOriginal) > 0)) throw httpError(400, "Cargá el precio de venta del lote.");
+
+    const sale = await prisma.$transaction(async (tx) => {
+      const purchase = await tx.purchase.findUniqueOrThrow({
+        where: { id: purchaseId },
+        include: {
+          items: {
+            orderBy: { id: "asc" },
+            include: { product: { select: { id: true, quantity: true, name: true, player: true, saleItems: { select: { id: true } } } } },
+          },
+        },
+      });
+      if (!purchase.isLot) throw httpError(400, "Esta compra no es un lote.");
+
+      // Solo las cartas que siguen libres: las ya reservadas o vendidas sueltas
+      // no se pueden volver a vender con el lote.
+      const disponibles = purchase.items.filter((i) => i.product.saleItems.length === 0 && i.product.quantity > 0);
+      if (disponibles.length === 0) {
+        throw httpError(400, "Este lote no tiene cartas disponibles para vender.");
+      }
+
+      const { customerId, name, contact } = await resolverCliente(tx, {
+        customerId: bodyCustomerId,
+        buyerName,
+        buyerContact,
+      });
+
+      const costos = await Promise.all(disponibles.map((i) => calcularCostoReal(i.productId)));
+      const partes = repartirProporcional(
+        costos.map((c) => c.costoRealUnitarioUsd),
+        Number(amountOriginal)
+      );
+
+      const created = await tx.sale.create({
+        data: {
+          date: date ? new Date(date) : new Date(),
+          customerId,
+          buyerName: name,
+          buyerContact: contact,
+          currency,
+          channel: SaleChannel.WHATSAPP,
+          status: "PENDIENTE",
+          notes: `Lote${purchase.lotName ? ` «${purchase.lotName}»` : ""}: ${disponibles.length} carta(s)`,
+          items: {
+            create: disponibles.map((item, idx) => ({
+              productId: item.productId,
+              quantity: 1,
+              unitPriceOriginal: partes[idx],
+              unitPriceUsd: 0, // se completa al cobrar
+              costRealUsdSnapshot: costos[idx].costoRealUnitarioUsd,
+              profitUsd: 0,
+              marginPct: 0,
+            })),
+          },
+        },
+        include: { items: true },
+      });
+
+      for (const item of disponibles) {
+        await tx.product.update({ where: { id: item.productId }, data: { status: ProductStatus.RESERVADO } });
+        await tx.productHistory.create({
+          data: {
+            productId: item.productId,
+            event: "RESERVADO",
+            detail: `Vendida con el lote${purchase.lotName ? ` «${purchase.lotName}»` : ""} a ${name ?? "un comprador"} (pendiente de pago)`,
+          },
+        });
+      }
+
+      return { ...created, cartas: disponibles.length };
+    });
+
+    res.status(201).json(sale);
   })
 );
 

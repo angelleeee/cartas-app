@@ -1,4 +1,5 @@
 import { prisma } from "../lib/prisma";
+import { httpError } from "../middleware/errorHandler";
 import { Currency, Prisma, ProductStatus, PurchaseItemStatus, SaleChannel } from "@prisma/client";
 import { calcularCostoReal } from "./distribution.service";
 import { toUsd, round2, round4 } from "./currency.service";
@@ -135,4 +136,68 @@ export async function cancelarVenta(tx: Prisma.TransactionClient, saleId: string
     // Si su compra ya se había eliminado, la carta sale del inventario.
     if (!(await removeIfOrphan(tx, productId))) await syncProductFromPurchase(tx, productId);
   }
+}
+
+/**
+ * Reparte un monto entre varias cartas en proporción a lo que costó cada una:
+ * la que salió más cara se lleva más parte del precio de venta, así la
+ * ganancia de cada carta queda realista. Sin costos (o todos en 0) se divide
+ * por partes iguales. Redondea a centavos y la última absorbe la diferencia,
+ * para que la suma dé exactamente el total.
+ */
+export function repartirProporcional(pesos: number[], total: number): number[] {
+  if (pesos.length === 0) return [];
+  const suma = pesos.reduce((a, p) => a + (p > 0 ? p : 0), 0);
+  const partes = pesos.map((peso) => {
+    const parte = suma > 0 ? (total * (peso > 0 ? peso : 0)) / suma : total / pesos.length;
+    return Math.floor(parte * 100) / 100;
+  });
+  const repartido = partes.reduce((a, p) => a + p, 0);
+  partes[partes.length - 1] = round2(partes[partes.length - 1] + (total - repartido));
+  return partes;
+}
+
+/**
+ * Resuelve a quién se le vendió: el cliente elegido, uno que ya exista con
+ * ese nombre, o uno nuevo creado al vuelo. A un cliente bloqueado no se le
+ * puede reservar nada hasta desbloquearlo desde Clientes.
+ */
+export async function resolverCliente(
+  tx: Prisma.TransactionClient,
+  datos: { customerId?: string | null; buyerName?: string | null; buyerContact?: string | null }
+) {
+  const rechazarSiBloqueado = (c: { name: string; blocked: boolean }) => {
+    if (c.blocked) {
+      throw httpError(409, `${c.name} está bloqueado. Desbloquealo desde Clientes si querés venderle de nuevo.`);
+    }
+  };
+
+  let customerId = datos.customerId ?? null;
+  let name = datos.buyerName?.trim() || null;
+  let contact = datos.buyerContact?.trim() || null;
+
+  if (!customerId && name) {
+    const existing = await tx.customer.findFirst({ where: { name: { equals: name, mode: "insensitive" } } });
+    if (existing) {
+      rechazarSiBloqueado(existing);
+      customerId = existing.id;
+      name = existing.name;
+      if (!contact) contact = existing.contact ?? null;
+      else if (contact !== existing.contact) {
+        await tx.customer.update({ where: { id: existing.id }, data: { contact } });
+      }
+    } else {
+      const creado = await tx.customer.create({ data: { name, contact } });
+      customerId = creado.id;
+    }
+  } else if (customerId) {
+    const c = await tx.customer.findUnique({ where: { id: customerId } });
+    if (c) {
+      rechazarSiBloqueado(c);
+      name = c.name;
+      if (!contact) contact = c.contact ?? null;
+    }
+  }
+
+  return { customerId, name, contact };
 }

@@ -4,6 +4,7 @@ import { asyncHandler, httpError } from "../middleware/errorHandler";
 import { toUsd, round4 } from "../services/currency.service";
 import { ExpenseCategory, Prisma } from "@prisma/client";
 import { divisorLote, repartirGasto, seleccionDeGasto } from "../services/lots.service";
+import { ESTADOS_LLEGADA, esEstadoDeLlegada, marcarCompra, marcarItem } from "../services/status.service";
 
 export const expensesRouter = Router();
 
@@ -47,7 +48,7 @@ expensesRouter.get(
 expensesRouter.post(
   "/",
   asyncHandler(async (req, res) => {
-    const { amount, extras, currency, exchangeRate, date, sellerId, ...rest } = req.body;
+    const { amount, extras, currency, exchangeRate, date, sellerId, trackingCode, ...rest } = req.body;
     const category = rest.category as ExpenseCategory;
     const extrasBody = (extras ?? []) as { description?: string; amount: number }[];
 
@@ -71,6 +72,7 @@ expensesRouter.post(
         data: {
           ...rest,
           sellerId: category === ExpenseCategory.CARDHOBBY ? sellerId : null,
+          trackingCode: typeof trackingCode === "string" && trackingCode.trim() ? trackingCode.trim() : null,
           date: date ? new Date(date) : new Date(),
           amount,
           currency,
@@ -97,11 +99,15 @@ const finDelDia = (d: Date) =>
 
 /**
  * GET /expenses/:id/distribution-candidates?days=3
- * Cartas y lotes comprados al MISMO vendedor del gasto, desde la fecha del
- * gasto hasta `days` días después. Alimenta la modal de "Recalcular": se
- * eligen las cartas que entraron en ese envío y se reparte el costo.
+ * Cartas y lotes comprados al MISMO vendedor del gasto, dentro de una ventana
+ * de `days` días ANTES y DESPUÉS de la fecha del gasto: el envío se suele
+ * pagar después de comprar las cartas, así que mirar solo hacia adelante
+ * dejaba afuera justamente a las candidatas. Alimenta la modal de
+ * "Recalcular": se eligen las cartas que entraron en ese envío y se reparte
+ * el costo.
  * Lo que ya está en el reparto aparece siempre, aunque quede fuera del rango,
- * para no perderlo al volver a guardar.
+ * para no perderlo al volver a guardar. Lo que ya tiene el envío de OTRO
+ * gasto no se lista: no se puede elegir, así que solo ensucia la lista.
  */
 expensesRouter.get(
   "/:id/distribution-candidates",
@@ -115,8 +121,9 @@ expensesRouter.get(
     }
 
     const days = RANGOS_DIAS.includes(Number(req.query.days)) ? Number(req.query.days) : 3;
-    const desde = inicioDelDia(expense.date);
-    const hasta = finDelDia(new Date(expense.date.getTime() + days * 24 * 60 * 60 * 1000));
+    const ventanaMs = days * 24 * 60 * 60 * 1000;
+    const desde = inicioDelDia(new Date(expense.date.getTime() - ventanaMs));
+    const hasta = finDelDia(new Date(expense.date.getTime() + ventanaMs));
 
     const purchases = await prisma.purchase.findMany({
       where: {
@@ -159,13 +166,15 @@ expensesRouter.get(
     const envio = (e: { id: string; date: Date; amount: Prisma.Decimal; currency: string } | undefined) =>
       e && e.id !== expense.id ? { id: e.id, date: e.date, amount: Number(e.amount), currency: e.currency } : null;
 
-    // Cartas sueltas (las de un lote se eligen con el lote entero).
+    // Cartas sueltas (las de un lote se eligen con el lote entero). Las que
+    // ya tienen el envío de otro gasto quedan afuera: sumarles este envío
+    // sería cobrarles dos veces.
     const cards = purchases
       .filter((p) => !p.isLot)
       .flatMap((p) =>
-        p.items.map((item) => {
-          const otroEnvio = envio(item.product.expenseDistributions[0]?.expense);
-          return {
+        p.items
+          .filter((item) => !envio(item.product.expenseDistributions[0]?.expense))
+          .map((item) => ({
             productId: item.productId,
             name: item.product.name,
             player: item.product.player,
@@ -176,18 +185,15 @@ expensesRouter.get(
             quantity: item.quantity,
             purchaseDate: p.date,
             unitPriceUsd: Number(item.unitPriceUsd),
-            otroEnvio,
-            incluida: !otroEnvio && (sinReparto || cartasDelGasto.has(item.productId)),
-          };
-        })
+            incluida: sinReparto || cartasDelGasto.has(item.productId),
+          }))
       );
 
     // Lotes sin detalle: cuentan enteros por su cantidad comprada, tengan o no
     // cartas cargadas.
     const lotes = purchases
-      .filter((p) => p.isLot)
+      .filter((p) => p.isLot && !envio(p.lotShipping?.expense))
       .map((p) => {
-        const otroEnvio = envio(p.lotShipping?.expense);
         const cargadas = p.items.reduce((a, i) => a + i.quantity, 0);
         return {
           purchaseId: p.id,
@@ -196,8 +202,7 @@ expensesRouter.get(
           cantidad: divisorLote(cargadas, p.lotQuantity),
           cargadas,
           noLlegaron: p.lotMissingQty,
-          otroEnvio,
-          incluido: !otroEnvio && (sinReparto || lotesDelGasto.has(p.id)),
+          incluido: sinReparto || lotesDelGasto.has(p.id),
         };
       });
 
@@ -240,6 +245,176 @@ expensesRouter.post(
 );
 
 /**
+ * Qué cartas y lotes cubre un envío de Card Hobby: exactamente lo que quedó
+ * tildado en "Recalcular". Es el grupo que viajó junto, así que es el grupo
+ * cuya llegada se marca junta.
+ */
+async function contenidoDelEnvio(expense: {
+  id: string;
+  sellerId: string | null;
+  distributions: { productId: string }[];
+  lots: { purchaseId: string }[];
+}) {
+  const productIds = expense.distributions.map((d) => d.productId);
+  const lotIds = expense.lots.map((l) => l.purchaseId);
+
+  // Cartas sueltas: las del reparto, sin las que entraron por un lote (esas
+  // se marcan con el lote entero).
+  const items =
+    productIds.length === 0
+      ? []
+      : await prisma.purchaseItem.findMany({
+          where: {
+            productId: { in: productIds },
+            purchase: { isLot: false, ...(expense.sellerId ? { sellerId: expense.sellerId } : {}) },
+          },
+          include: {
+            product: {
+              select: { name: true, player: true, sport: true, set: true, insertName: true, parallel: true },
+            },
+            purchase: { select: { date: true } },
+          },
+        });
+
+  const lotes =
+    lotIds.length === 0
+      ? []
+      : await prisma.purchase.findMany({
+          where: { id: { in: lotIds } },
+          include: { items: { include: { product: { select: { name: true, player: true } } } } },
+          orderBy: { date: "asc" },
+        });
+
+  return {
+    cards: items
+      .map((i) => ({
+        itemId: i.id,
+        productId: i.productId,
+        name: i.product.name,
+        player: i.product.player,
+        sport: i.product.sport,
+        set: i.product.set,
+        insertName: i.product.insertName,
+        parallel: i.product.parallel,
+        quantity: i.quantity,
+        purchaseDate: i.purchase.date,
+        status: i.status,
+      }))
+      .sort(
+        (a, b) =>
+          +new Date(a.purchaseDate) - +new Date(b.purchaseDate) ||
+          (a.player ?? a.name).localeCompare(b.player ?? b.name, "es")
+      ),
+    lotes: lotes.map((p) => {
+      const cargadas = p.items.reduce((a, i) => a + i.quantity, 0);
+      return {
+        purchaseId: p.id,
+        name: p.lotName || "Lote sin nombre",
+        purchaseDate: p.date,
+        cantidad: divisorLote(cargadas, p.lotQuantity),
+        cargadas,
+        noLlegaron: p.lotMissingQty,
+        status: p.status,
+        cartas: p.items.map((i) => i.product.player || i.product.name),
+      };
+    }),
+  };
+}
+
+/**
+ * GET /expenses/:id/arrivals
+ * Las cartas y lotes que cubre el envío, con el estado de cada uno, para la
+ * ventana de "Llegadas".
+ */
+expensesRouter.get(
+  "/:id/arrivals",
+  asyncHandler(async (req, res) => {
+    const expense = await prisma.expense.findUniqueOrThrow({
+      where: { id: req.params.id },
+      include: {
+        seller: { select: { id: true, name: true } },
+        distributions: { select: { productId: true } },
+        lots: { select: { purchaseId: true } },
+      },
+    });
+    if (expense.category !== ExpenseCategory.CARDHOBBY) {
+      throw httpError(400, "Solo los envíos de Card Hobby tienen cartas para marcar.");
+    }
+
+    const { cards, lotes } = await contenidoDelEnvio(expense);
+    res.json({
+      expense: {
+        id: expense.id,
+        date: expense.date,
+        amount: Number(expense.amount),
+        currency: expense.currency,
+        amountUsd: Number(expense.amountUsd),
+        seller: expense.seller,
+      },
+      cards,
+      lotes,
+    });
+  })
+);
+
+/**
+ * PUT /expenses/:id/arrivals
+ * body: { cards: [{ itemId, status }], lotes: [{ purchaseId, status }] }
+ * Marca qué llegó y qué no del envío. Solo acepta los tres estados de llegada
+ * y solo sobre lo que ese envío cubre; una carta ya vendida no se toca.
+ */
+expensesRouter.put(
+  "/:id/arrivals",
+  asyncHandler(async (req, res) => {
+    const { cards = [], lotes = [] } = req.body as {
+      cards?: { itemId: string; status: string }[];
+      lotes?: { purchaseId: string; status: string }[];
+    };
+
+    const expense = await prisma.expense.findUniqueOrThrow({
+      where: { id: req.params.id },
+      include: {
+        distributions: { select: { productId: true } },
+        lots: { select: { purchaseId: true } },
+      },
+    });
+    if (expense.category !== ExpenseCategory.CARDHOBBY) {
+      throw httpError(400, "Solo los envíos de Card Hobby tienen cartas para marcar.");
+    }
+    if ([...cards, ...lotes].some((x) => !esEstadoDeLlegada(x.status))) {
+      throw httpError(400, `Estado inválido: se espera ${ESTADOS_LLEGADA.join(", ")}.`);
+    }
+
+    // Solo se puede marcar lo que este envío cubre: lo que venga de más se
+    // ignora en vez de tocar cartas de otro envío.
+    const contenido = await contenidoDelEnvio(expense);
+    const delEnvio = new Map(contenido.cards.map((c) => [c.itemId, c.status]));
+    const lotesDelEnvio = new Set(contenido.lotes.map((l) => l.purchaseId));
+
+    const cambios = cards.filter((c) => delEnvio.has(c.itemId) && delEnvio.get(c.itemId) !== "VENDIDO");
+    const cambiosLotes = lotes.filter((l) => lotesDelEnvio.has(l.purchaseId));
+
+    await prisma.$transaction(async (tx) => {
+      for (const c of cambios) {
+        await marcarItem(tx, c.itemId, c.status as any, "Llegada marcada desde Gastos");
+      }
+      for (const l of cambiosLotes) {
+        await marcarCompra(tx, l.purchaseId, l.status as any, "Llegada marcada desde Gastos");
+      }
+    });
+
+    const cuenta = (status: string) =>
+      cambios.filter((c) => c.status === status).length + cambiosLotes.filter((l) => l.status === status).length;
+    res.json({
+      actualizados: cambios.length + cambiosLotes.length,
+      llegaron: cuenta("RECIBIDO_DEPOSITO"),
+      noLlegaron: cuenta("NO_LLEGADO"),
+      enCamino: cuenta("ENVIADO_DEPOSITO"),
+    });
+  })
+);
+
+/**
  * PUT /expenses/:id
  * Corregir un gasto ya cargado: monto, descripcion, fecha y los gastos
  * adicionales. La moneda y la tasa no se tocan (para eso conviene rehacerlo).
@@ -251,11 +426,12 @@ expensesRouter.post(
 expensesRouter.put(
   "/:id",
   asyncHandler(async (req, res) => {
-    const { amount, extras, description, date } = req.body as {
+    const { amount, extras, description, date, trackingCode } = req.body as {
       amount: number;
       extras?: { description?: string; amount: number }[];
       description?: string | null;
       date?: string;
+      trackingCode?: string | null;
     };
 
     const actual = await prisma.expense.findUniqueOrThrow({ where: { id: req.params.id } });
@@ -279,6 +455,7 @@ expensesRouter.put(
           amount: monto,
           amountUsd,
           description: description === undefined ? undefined : description || null,
+          trackingCode: trackingCode === undefined ? undefined : trackingCode?.trim() || null,
           ...(date ? { date: new Date(date) } : {}),
         },
       });
@@ -301,6 +478,24 @@ expensesRouter.put(
       return tx.expense.findUniqueOrThrow({ where: { id: actual.id }, include: { extras: true } });
     });
 
+    res.json(expense);
+  })
+);
+
+/**
+ * PUT /expenses/:id/tracking  body: { trackingCode }
+ * El código de seguimiento se completa después de pagar el envío, así que se
+ * edita suelto desde la lista: vacío lo borra. No toca el monto ni el reparto.
+ */
+expensesRouter.put(
+  "/:id/tracking",
+  asyncHandler(async (req, res) => {
+    const { trackingCode } = req.body as { trackingCode?: string | null };
+    const expense = await prisma.expense.update({
+      where: { id: req.params.id },
+      data: { trackingCode: trackingCode?.trim() || null },
+      select: { id: true, trackingCode: true },
+    });
     res.json(expense);
   })
 );

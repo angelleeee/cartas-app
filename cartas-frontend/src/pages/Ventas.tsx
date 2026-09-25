@@ -143,6 +143,37 @@ export function Ventas() {
 
   const detalleCarta = (p: SaleRow["items"][number]["product"]) =>
     [p.sport, p.set, p.insertName, p.parallel].filter(Boolean).join(" · ") || "—";
+  const nombreCarta = (item: SaleRow["items"][number]) => item.product.player || item.product.name;
+
+  /**
+   * Una venta de varias cartas (un lote vendido entero) se muestra en UNA
+   * fila: 120 filas iguales con el mismo comprador no dicen nada y tapan el
+   * resto. Las sueltas se siguen mostrando una por carta.
+   */
+  function filasDe(s: SaleRow) {
+    if (s.items.length > 1) {
+      return [
+        {
+          key: s.id,
+          titulo: `${s.items.length} cartas (vendidas en lote)`,
+          detalle: s.items.map(nombreCarta).join(", "),
+          acordado: s.items.reduce((a, i) => a + Number(i.unitPriceOriginal) * i.quantity, 0),
+          cobradoUsd: s.items.reduce((a, i) => a + Number(i.unitPriceUsd) * i.quantity, 0),
+          gananciaUsd: s.items.reduce((a, i) => a + Number(i.profitUsd) * i.quantity, 0),
+          acciones: true,
+        },
+      ];
+    }
+    return s.items.map((item, i) => ({
+      key: `${s.id}-${i}`,
+      titulo: nombreCarta(item),
+      detalle: detalleCarta(item.product),
+      acordado: Number(item.unitPriceOriginal) * item.quantity,
+      cobradoUsd: Number(item.unitPriceUsd) * item.quantity,
+      gananciaUsd: Number(item.profitUsd) * item.quantity,
+      acciones: i === 0,
+    }));
+  }
 
   return (
     <div>
@@ -202,11 +233,13 @@ export function Ventas() {
                 </tr>
               )}
               {pendientes.flatMap((s) =>
-                s.items.map((item, i) => (
-                  <tr key={`${s.id}-${i}`} className="border-b border-border last:border-0">
+                filasDe(s).map((f) => (
+                  <tr key={f.key} className="border-b border-border last:border-0">
                     <td className="px-4 py-2.5">
-                      <div>{item.product.player || item.product.name}</div>
-                      <div className="text-xs text-ink-muted">{detalleCarta(item.product)}</div>
+                      <div>{f.titulo}</div>
+                      <div className="text-xs text-ink-muted truncate max-w-md" title={f.detalle}>
+                        {f.detalle}
+                      </div>
                     </td>
                     <td className="px-4 py-2.5">
                       <div>
@@ -223,16 +256,12 @@ export function Ventas() {
                     </td>
                     <td className="px-4 py-2.5 whitespace-nowrap">
                       <div>
-                        {CURRENCY_SYMBOL[s.currency]}{" "}
-                        {(Number(item.unitPriceOriginal) * item.quantity).toFixed(2)}
+                        {CURRENCY_SYMBOL[s.currency]} {f.acordado.toFixed(2)}
                       </div>
                       {s.currency !== "USD" && (
                         <div className="text-xs text-ink-muted">
                           {tasaDe(s.currency)
-                            ? `≈ US$ ${(
-                                (Number(item.unitPriceOriginal) * item.quantity) /
-                                tasaDe(s.currency)!
-                              ).toFixed(2)}`
+                            ? `≈ US$ ${(f.acordado / tasaDe(s.currency)!).toFixed(2)}`
                             : `falta tasa ${s.currency}`}
                         </div>
                       )}
@@ -241,13 +270,13 @@ export function Ventas() {
                       {new Date(s.date).toLocaleDateString("es-AR", { timeZone: "UTC" })}
                     </td>
                     <td className="px-4 py-2.5 text-right whitespace-nowrap">
-                      {i === 0 && (
+                      {f.acciones && (
                         <div className="flex items-center justify-end gap-1.5">
                           <button
                             onClick={() =>
                               setPayFor({
                                 saleId: s.id,
-                                card: item.product.player || item.product.name,
+                                card: f.titulo,
                                 buyer: s.customer?.name ?? s.buyerName ?? "",
                               })
                             }
@@ -318,26 +347,30 @@ export function Ventas() {
                 </tr>
               )}
               {concretadas.flatMap((s) =>
-                s.items.map((item, i) => (
-                  <tr key={`${s.id}-${i}`} className="border-b border-border last:border-0">
+                filasDe(s).map((f) => (
+                  <tr key={f.key} className="border-b border-border last:border-0">
                     <td className="px-4 py-2.5 whitespace-nowrap">
                       {new Date(s.date).toLocaleDateString("es-AR", { timeZone: "UTC" })}
                     </td>
                     <td className="px-4 py-2.5">
-                      <div>{item.product.player || item.product.name}</div>
-                      <div className="text-xs text-ink-muted">{detalleCarta(item.product)}</div>
+                      <div>{f.titulo}</div>
+                      <div className="text-xs text-ink-muted truncate max-w-md" title={f.detalle}>
+                        {f.detalle}
+                      </div>
                     </td>
                     <td className="px-4 py-2.5">{s.customer?.name ?? s.buyerName ?? "—"}</td>
                     <td className="px-4 py-2.5">{CHANNEL_LABEL[s.channel] ?? s.channel}</td>
-                    <td className="px-4 py-2.5 whitespace-nowrap">
-                      US$ {Number(item.unitPriceUsd).toFixed(2)}
+                    <td className="px-4 py-2.5 whitespace-nowrap">US$ {f.cobradoUsd.toFixed(2)}</td>
+                    <td
+                      className={`px-4 py-2.5 whitespace-nowrap ${f.gananciaUsd >= 0 ? "text-positive" : "text-negative"}`}
+                    >
+                      US$ {f.gananciaUsd.toFixed(2)}
                     </td>
-                    <td className="px-4 py-2.5 text-positive whitespace-nowrap">
-                      US$ {Number(item.profitUsd).toFixed(2)}
+                    <td className="px-4 py-2.5">
+                      {f.cobradoUsd > 0 ? ((f.gananciaUsd / f.cobradoUsd) * 100).toFixed(1) : "0.0"}%
                     </td>
-                    <td className="px-4 py-2.5">{Number(item.marginPct).toFixed(1)}%</td>
                     <td className="px-4 py-2.5 text-right">
-                      {i === 0 && (
+                      {f.acciones && (
                         <button
                           onClick={() => anular(s.id)}
                           className="text-ink-muted hover:text-negative"

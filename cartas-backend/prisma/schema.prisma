@@ -204,6 +204,13 @@ model Purchase {
   // demás cartas de ese vendedor y se reparte desde Gastos -> Recalcular.
   isLot            Boolean  @default(false)
   lotName          String?
+  // "Lote completo": el lote es todo el set de bases (o de un insert) de una
+  // colección. Se guarda acá para que las cartas que se carguen después ya
+  // vengan con estos datos y para poder armarlo desde el checklist.
+  lotSport         String?
+  lotSet           String?
+  lotInsert        String? // "Base" o el nombre del insert
+  lotParallel      String?
   lotTotalOriginal Decimal? @db.Decimal(14, 4) // precio del lote, en la moneda de la compra
   lotQuantity      Int? // cantidad de cartas compradas en el lote
   lotMissingQty    Int      @default(0) // cartas del lote que no llegaron (su parte del precio se pierde)
@@ -309,6 +316,9 @@ model Expense {
   // Lotes sin detalle que cubre este envío (cuentan por su cantidad aunque
   // todavía no tengan cartas cargadas).
   lots          ExpenseLot[]
+  // Código de seguimiento del envío. Suele llegar después de pagarlo, así que
+  // es opcional y se completa (o se corrige) desde la lista de Gastos.
+  trackingCode  String?
   receiptUrl    String?
   notes         String?
   createdAt     DateTime        @default(now())
@@ -426,9 +436,26 @@ model CardSet {
   brand     String?
   inserts   CardInsert[]
   parallels CardParallel[]
+  cards     ChecklistCard[]
   createdAt DateTime       @default(now())
 
   @@index([sport])
+}
+
+// Las cartas que componen un set: sus bases o las de uno de sus inserts. Se
+// guardan al comprar un lote completo con la lista pegada, así la próxima vez
+// ese mismo set se arma solo. insertName "Base" son las bases.
+model ChecklistCard {
+  id         String   @id @default(cuid())
+  set        CardSet  @relation(fields: [setId], references: [id], onDelete: Cascade)
+  setId      String
+  insertName String   @default("Base")
+  number     String   @default("") // número en el set, si lo trae la lista
+  player     String
+  createdAt  DateTime @default(now())
+
+  @@unique([setId, insertName, number, player])
+  @@index([setId, insertName])
 }
 
 model CardInsert {

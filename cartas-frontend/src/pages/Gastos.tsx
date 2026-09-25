@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { Currency, Seller } from "../api/types";
 import { TopBar } from "../components/TopBar";
@@ -16,6 +16,8 @@ interface ExpenseRow {
   amountUsd: number;
   date: string;
   isPersonal: boolean;
+  // Código de seguimiento del envío: se completa cuando el vendedor lo manda.
+  trackingCode: string | null;
   seller: { id: string; name: string } | null;
   distributions: { productId: string; assignedCostUsd: number }[];
   // Lotes sin detalle que cubre el envío (cuentan por su cantidad).
@@ -54,6 +56,7 @@ const EMPTY = {
   // Solo para gastos de Card Hobby: a qué vendedor corresponden.
   sellerId: "",
   description: "",
+  trackingCode: "",
   amount: "",
   currency: "CNY" as Currency,
   unitsPerUsd: "",
@@ -68,6 +71,7 @@ export function Gastos() {
   const [error, setError] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const [recalcular, setRecalcular] = useState<ExpenseRow | null>(null);
+  const [llegadas, setLlegadas] = useState<ExpenseRow | null>(null);
   const [editar, setEditar] = useState<ExpenseRow | null>(null);
 
   function load() {
@@ -136,6 +140,7 @@ export function Gastos() {
         category: form.isPersonal ? "USO_PERSONAL" : form.category,
         sellerId: mostrarVendedor ? form.sellerId : undefined,
         description: form.description,
+        trackingCode: form.trackingCode,
         amount: Number(form.amount),
         extras: mostrarAdicionales
           ? extras
@@ -192,7 +197,14 @@ export function Gastos() {
             placeholder="Descripción"
             value={form.description}
             onChange={(e) => patch({ description: e.target.value })}
-            className={`${inputCls} ${mostrarVendedor ? "md:col-span-2" : "md:col-span-3"}`}
+            className={`${inputCls} ${mostrarVendedor ? "md:col-span-1" : "md:col-span-2"}`}
+          />
+          <input
+            placeholder="Seguimiento (opcional)"
+            value={form.trackingCode}
+            onChange={(e) => patch({ trackingCode: e.target.value })}
+            className={inputCls}
+            title="Código de seguimiento del envío; se puede completar después"
           />
         </div>
 
@@ -300,6 +312,7 @@ export function Gastos() {
               <th className="px-4 py-2.5 font-medium">Tipo</th>
               <th className="px-4 py-2.5 font-medium">Descripción</th>
               <th className="px-4 py-2.5 font-medium">Monto</th>
+              <th className="px-4 py-2.5 font-medium">Seguimiento</th>
               <th className="px-4 py-2.5 font-medium">Reparto</th>
               <th className="px-4 py-2.5 font-medium text-right">Acciones</th>
             </tr>
@@ -307,7 +320,7 @@ export function Gastos() {
           <tbody>
             {expenses.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-4 py-8 text-center text-ink-muted">
+                <td colSpan={7} className="px-4 py-8 text-center text-ink-muted">
                   Todavía no registraste gastos.
                 </td>
               </tr>
@@ -345,19 +358,31 @@ export function Gastos() {
                     <div className="text-xs text-ink-muted">≈ US$ {Number(e.amountUsd).toFixed(2)}</div>
                   )}
                 </td>
+                <td className="px-4 py-2.5">
+                  <Seguimiento expense={e} onSaved={(msg) => { load(); avisar(msg); }} onError={setError} />
+                </td>
                 <td className="px-4 py-2.5 text-ink-muted">
                   {e.category !== "CARDHOBBY" ? "—" : <Reparto expense={e} />}
                 </td>
                 <td className="px-4 py-2.5 text-right whitespace-nowrap">
                   <div className="flex items-center justify-end gap-1.5">
                     {e.category === "CARDHOBBY" && (
-                      <button
-                        onClick={() => setRecalcular(e)}
-                        className="text-xs border border-border rounded-md px-2 py-1 text-ink-muted hover:text-ink"
-                        title="Elegir entre qué cartas se reparte este envío"
-                      >
-                        Recalcular
-                      </button>
+                      <>
+                        <button
+                          onClick={() => setLlegadas(e)}
+                          className="text-xs border border-border rounded-md px-2 py-1 text-ink-muted hover:text-ink"
+                          title="Marcar qué cartas de este envío llegaron y cuáles no"
+                        >
+                          Llegadas
+                        </button>
+                        <button
+                          onClick={() => setRecalcular(e)}
+                          className="text-xs border border-border rounded-md px-2 py-1 text-ink-muted hover:text-ink"
+                          title="Elegir entre qué cartas se reparte este envío"
+                        >
+                          Recalcular
+                        </button>
+                      </>
                     )}
                     <button
                       onClick={() => setEditar(e)}
@@ -387,6 +412,18 @@ export function Gastos() {
           onClose={() => setEditar(null)}
           onDone={(msg) => {
             setEditar(null);
+            load();
+            avisar(msg);
+          }}
+        />
+      )}
+
+      {llegadas && (
+        <LlegadasModal
+          expenseId={llegadas.id}
+          onClose={() => setLlegadas(null)}
+          onDone={(msg) => {
+            setLlegadas(null);
             load();
             avisar(msg);
           }}
@@ -427,6 +464,7 @@ function EditarGastoModal({
 }) {
   const [amount, setAmount] = useState(String(Number(expense.amount)));
   const [description, setDescription] = useState(expense.description ?? "");
+  const [trackingCode, setTrackingCode] = useState(expense.trackingCode ?? "");
   const [date, setDate] = useState(expense.date.slice(0, 10));
   const [extras, setExtras] = useState<ExtraDraft[]>(() =>
     expense.extras.map((x) => ({ uid: nextExtraUid++, description: x.description ?? "", amount: String(Number(x.amount)) }))
@@ -454,6 +492,7 @@ function EditarGastoModal({
       await api.put(`/expenses/${expense.id}`, {
         amount: Number(amount),
         description,
+        trackingCode,
         date,
         extras: conAdicionales
           ? extras.filter((e) => Number(e.amount) > 0).map((e) => ({ description: e.description, amount: Number(e.amount) }))
@@ -492,6 +531,16 @@ function EditarGastoModal({
             onChange={(e) => setDescription(e.target.value)}
             placeholder="Descripción (opcional)"
             className={`${modalInputCls} mt-1`}
+          />
+        </label>
+
+        <label className="block text-sm">
+          <span className="text-ink-muted">Código de seguimiento</span>
+          <input
+            value={trackingCode}
+            onChange={(e) => setTrackingCode(e.target.value)}
+            placeholder="Opcional: se completa cuando llega"
+            className={`${modalInputCls} mt-1 font-mono`}
           />
         </label>
 
@@ -571,6 +620,90 @@ function EditarGastoModal({
 }
 
 /**
+ * Código de seguimiento de un envío, editable en la misma fila: casi siempre
+ * llega después de pagar el gasto, así que tiene que ser un clic y escribir.
+ * Enter o salir del campo guarda; Escape deja todo como estaba; vacío lo borra.
+ */
+function Seguimiento({
+  expense,
+  onSaved,
+  onError,
+}: {
+  expense: ExpenseRow;
+  onSaved: (msg: string) => void;
+  onError: (msg: string) => void;
+}) {
+  const guardado = expense.trackingCode ?? "";
+  const [editando, setEditando] = useState(false);
+  const [valor, setValor] = useState(guardado);
+  const [saving, setSaving] = useState(false);
+  // Escape cierra el campo, y eso dispara el onBlur: sin esto se guardaría
+  // igual lo que se estaba por descartar.
+  const cancelado = useRef(false);
+
+  function abrir() {
+    setValor(guardado);
+    cancelado.current = false;
+    setEditando(true);
+  }
+
+  async function guardar() {
+    if (cancelado.current || saving) return;
+    const limpio = valor.trim();
+    if (limpio === guardado) return setEditando(false);
+    setSaving(true);
+    try {
+      await api.put(`/expenses/${expense.id}/tracking`, { trackingCode: limpio });
+      setEditando(false);
+      onSaved(limpio ? `Seguimiento guardado: ${limpio}` : "Seguimiento borrado");
+    } catch (err: any) {
+      onError(err.message);
+      setValor(guardado);
+      setEditando(false);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (!editando) {
+    return (
+      <button
+        type="button"
+        onClick={abrir}
+        className={`text-xs rounded-md px-2 py-1 border border-transparent hover:border-border hover:bg-paper ${
+          guardado ? "font-mono text-ink" : "text-ink-muted"
+        }`}
+        title={guardado ? "Editar el código de seguimiento" : "Agregar el código de seguimiento"}
+      >
+        {guardado || "+ código"}
+      </button>
+    );
+  }
+
+  return (
+    <input
+      autoFocus
+      value={valor}
+      disabled={saving}
+      onChange={(ev) => setValor(ev.target.value)}
+      onBlur={guardar}
+      onKeyDown={(ev) => {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          void guardar();
+        } else if (ev.key === "Escape") {
+          cancelado.current = true;
+          setValor(guardado);
+          setEditando(false);
+        }
+      }}
+      placeholder="Código"
+      className="border border-border rounded-md px-2 py-1 text-xs font-mono w-36 focus:outline-none focus:ring-2 focus:ring-gold/40"
+    />
+  );
+}
+
+/**
  * Cómo quedó repartido un envío de Card Hobby. Si se borró alguna de las
  * cartas que cubría, lo repartido deja de cubrir el gasto: se avisa en vez de
  * mostrar un promedio que no es real.
@@ -622,8 +755,6 @@ interface Candidato {
   quantity: number;
   purchaseDate: string;
   unitPriceUsd: number;
-  // Ya tiene el envío de otro gasto: no se puede incluir (se sumaría dos veces).
-  otroEnvio: { id: string; date: string; amount: number; currency: Currency } | null;
   incluida: boolean;
 }
 
@@ -650,7 +781,6 @@ interface LoteCandidato {
   cantidad: number;
   cargadas: number;
   noLlegaron: number;
-  otroEnvio: { id: string; date: string; amount: number; currency: Currency } | null;
   incluido: boolean;
 }
 
@@ -664,8 +794,8 @@ const RANGO_LABEL: Record<number, string> = {
 
 /**
  * Modal de "Recalcular": muestra las cartas compradas al mismo vendedor dentro
- * de un rango de días (3 por defecto) y reparte el costo del envío entre las
- * que se elijan. Sirve para re-armar el grupo cuando el envío llevó más cartas
+ * de un rango de días (3 por defecto) antes o después de la fecha del gasto, y
+ * reparte el costo del envío entre las que se elijan. Sirve para re-armar el grupo cuando el envío llevó más cartas
  * que las que se habían agrupado al pagarlo.
  */
 function RecalcularModal({
@@ -696,18 +826,12 @@ function RecalcularModal({
         // nuevas que vengan marcadas desde el backend.
         setElegidas((prev) => {
           const next = new Set(prev);
-          for (const c of r.cards) {
-            if (c.incluida) next.add(c.productId);
-            if (c.otroEnvio) next.delete(c.productId);
-          }
+          for (const c of r.cards) if (c.incluida) next.add(c.productId);
           return next;
         });
         setLotesElegidos((prev) => {
           const next = new Set(prev);
-          for (const l of r.lotes) {
-            if (l.incluido) next.add(l.purchaseId);
-            if (l.otroEnvio) next.delete(l.purchaseId);
-          }
+          for (const l of r.lotes) if (l.incluido) next.add(l.purchaseId);
           return next;
         });
       })
@@ -726,10 +850,10 @@ function RecalcularModal({
   const toggle = (productId: string) => setElegidas((prev) => alternar(prev, productId));
   const toggleLote = (purchaseId: string) => setLotesElegidos((prev) => alternar(prev, purchaseId));
 
-  // Seleccionar todos: las cartas y lotes que se pueden elegir (no los que ya
-  // tienen el envío de otro gasto). Si ya están todos, los quita.
-  const cartasElegibles = data ? data.cards.filter((c) => !c.otroEnvio) : [];
-  const lotesElegibles = data ? data.lotes.filter((l) => !l.otroEnvio) : [];
+  // Seleccionar todos (o quitarlos, si ya están todos). Lo que ya tiene el
+  // envío de otro gasto ni siquiera viene en la lista.
+  const cartasElegibles = data ? data.cards : [];
+  const lotesElegibles = data ? data.lotes : [];
   const todosElegidos =
     cartasElegibles.length + lotesElegibles.length > 0 &&
     cartasElegibles.every((c) => elegidas.has(c.productId)) &&
@@ -780,8 +904,8 @@ function RecalcularModal({
     <Modal title="Recalcular reparto del envío" onClose={onClose}>
       <div className="space-y-3">
         <p className="text-xs text-ink-muted">
-          Cartas y lotes comprados a <b>{data?.expense.seller?.name ?? "—"}</b> desde la fecha del gasto hasta los
-          días elegidos después. Tildá lo que
+          Cartas y lotes comprados a <b>{data?.expense.seller?.name ?? "—"}</b> dentro de los días elegidos, antes
+          o después de la fecha del gasto. No se listan las que ya tienen el envío de otro gasto. Tildá lo que
           entró en este envío: el costo se divide por la cantidad total de cartas (un lote cuenta por su cantidad,
           aunque todavía no tenga cartas cargadas).
         </p>
@@ -825,22 +949,18 @@ function RecalcularModal({
           <p className="text-sm text-ink-muted">Buscando cartas...</p>
         ) : data.cards.length === 0 && data.lotes.length === 0 ? (
           <p className="text-sm text-ink-muted">
-            No hay cartas de este vendedor en ese rango. Probá ampliarlo.
+            No hay cartas de este vendedor sin envío asignado en ese rango. Probá ampliarlo.
           </p>
         ) : (
           <div className="border border-border rounded-md max-h-72 overflow-y-auto">
             <table className="w-full text-sm">
               <tbody>
                 {data.lotes.map((l) => (
-                  <tr
-                    key={l.purchaseId}
-                    className={`border-b border-border last:border-0 bg-gold-soft/30 ${l.otroEnvio ? "opacity-60" : ""}`}
-                  >
+                  <tr key={l.purchaseId} className="border-b border-border last:border-0 bg-gold-soft/30">
                     <td className="px-3 py-2 w-8">
                       <input
                         type="checkbox"
                         checked={lotesElegidos.has(l.purchaseId)}
-                        disabled={!!l.otroEnvio}
                         onChange={() => toggleLote(l.purchaseId)}
                       />
                     </td>
@@ -852,13 +972,6 @@ function RecalcularModal({
                         Lote sin detalle · {l.cargadas} de {l.cantidad} cargadas
                         {l.noLlegaron > 0 && ` · ${l.noLlegaron} no llegaron`}
                       </div>
-                      {l.otroEnvio && (
-                        <div className="text-[11px] text-negative">
-                          Ya tiene el envío del{" "}
-                          {new Date(l.otroEnvio.date).toLocaleDateString("es-AR", { timeZone: "UTC" })} (
-                          {l.otroEnvio.currency} {Number(l.otroEnvio.amount).toFixed(2)}): no se suma dos veces
-                        </div>
-                      )}
                     </td>
                     <td className="px-3 py-2 text-xs text-ink-muted whitespace-nowrap">
                       {new Date(l.purchaseDate).toLocaleDateString("es-AR", { timeZone: "UTC" })} · x{l.cantidad}
@@ -866,28 +979,17 @@ function RecalcularModal({
                   </tr>
                 ))}
                 {data.cards.map((c) => (
-                  <tr
-                    key={c.productId}
-                    className={`border-b border-border last:border-0 ${c.otroEnvio ? "opacity-60" : ""}`}
-                  >
+                  <tr key={c.productId} className="border-b border-border last:border-0">
                     <td className="px-3 py-2 w-8">
                       <input
                         type="checkbox"
                         checked={elegidas.has(c.productId)}
-                        disabled={!!c.otroEnvio}
                         onChange={() => toggle(c.productId)}
                       />
                     </td>
                     <td className="px-1 py-2">
                       <div>{c.player || c.name}</div>
                       <div className="text-xs text-ink-muted">{detalle(c)}</div>
-                      {c.otroEnvio && (
-                        <div className="text-[11px] text-negative">
-                          Ya tiene el envío del{" "}
-                          {new Date(c.otroEnvio.date).toLocaleDateString("es-AR", { timeZone: "UTC" })} (
-                          {c.otroEnvio.currency} {Number(c.otroEnvio.amount).toFixed(2)}): no se suma dos veces
-                        </div>
-                      )}
                     </td>
                     <td className="px-3 py-2 text-xs text-ink-muted whitespace-nowrap">
                       {new Date(c.purchaseDate).toLocaleDateString("es-AR", { timeZone: "UTC" })}
@@ -921,6 +1023,300 @@ function RecalcularModal({
               className="text-sm px-4 py-2 rounded-md bg-ink text-white font-medium hover:bg-ink-soft disabled:opacity-50"
             >
               {saving ? "Guardando..." : "Recalcular"}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Llegadas del envío
+// ---------------------------------------------------------------------------
+
+/**
+ * Los tres estados que se marcan a mano. Van sobre las cartas del envío, no
+ * sobre el gasto: el gasto es solo la forma de agruparlas por vendedor y tanda.
+ * "Vendido" no está: lo pone la venta cuando se cobra.
+ */
+type EstadoLlegada = "ENVIADO_DEPOSITO" | "RECIBIDO_DEPOSITO" | "NO_LLEGADO";
+
+const LLEGADAS: { value: EstadoLlegada; label: string; activo: string }[] = [
+  { value: "ENVIADO_DEPOSITO", label: "En camino", activo: "bg-gold-soft text-gold-dark border-gold-soft" },
+  { value: "RECIBIDO_DEPOSITO", label: "Llegó", activo: "bg-positive-soft text-positive border-positive/30" },
+  { value: "NO_LLEGADO", label: "No llegó", activo: "bg-negative-soft text-negative border-negative/30" },
+];
+
+interface ArrivalCard {
+  itemId: string;
+  productId: string;
+  name: string;
+  player: string | null;
+  sport: string | null;
+  set: string | null;
+  insertName: string | null;
+  parallel: string | null;
+  quantity: number;
+  purchaseDate: string;
+  status: string;
+}
+
+interface ArrivalLote {
+  purchaseId: string;
+  name: string;
+  purchaseDate: string;
+  cantidad: number;
+  cargadas: number;
+  noLlegaron: number;
+  status: string;
+  cartas: string[];
+}
+
+interface ArrivalsResponse {
+  expense: {
+    id: string;
+    date: string;
+    amount: number;
+    currency: Currency;
+    amountUsd: number;
+    seller: { id: string; name: string } | null;
+  };
+  cards: ArrivalCard[];
+  lotes: ArrivalLote[];
+}
+
+// Una carta que está en un envío pagado ya salió del vendedor: si venía en
+// "No enviado" (o en cualquier estado intermedio), se muestra "En camino".
+const estadoInicial = (status: string): EstadoLlegada =>
+  LLEGADAS.some((l) => l.value === status) ? (status as EstadoLlegada) : "ENVIADO_DEPOSITO";
+
+const fechaCorta = (d: string) => new Date(d).toLocaleDateString("es-AR", { timeZone: "UTC" });
+
+/** Los tres botones de estado de una fila. */
+function SelectorLlegada({ value, onChange }: { value: EstadoLlegada; onChange: (v: EstadoLlegada) => void }) {
+  return (
+    <div className="flex shrink-0">
+      {LLEGADAS.map((l, i) => (
+        <button
+          key={l.value}
+          type="button"
+          onClick={() => onChange(l.value)}
+          className={`text-xs px-2.5 py-1 border whitespace-nowrap transition-colors ${i === 0 ? "rounded-l-md" : "-ml-px"} ${
+            i === LLEGADAS.length - 1 ? "rounded-r-md" : ""
+          } ${value === l.value ? `${l.activo} font-medium` : "bg-surface text-ink-muted border-border hover:text-ink"}`}
+        >
+          {l.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * Modal de "Llegadas": las cartas y lotes que cubre este envío de Card Hobby
+ * (las que quedaron tildadas en "Recalcular"), para marcar de una cuáles
+ * llegaron. Lo normal es que llegue todo junto, así que está el botón "Llegó
+ * todo" y después se corrigen las dos o tres que no aparecieron.
+ */
+function LlegadasModal({
+  expenseId,
+  onClose,
+  onDone,
+}: {
+  expenseId: string;
+  onClose: () => void;
+  onDone: (msg: string) => void;
+}) {
+  const [data, setData] = useState<ArrivalsResponse | null>(null);
+  const [estados, setEstados] = useState<Record<string, EstadoLlegada>>({});
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    let vigente = true;
+    api
+      .get<ArrivalsResponse>(`/expenses/${expenseId}/arrivals`)
+      .then((r) => {
+        if (!vigente) return;
+        setData(r);
+        setEstados({
+          ...Object.fromEntries(r.cards.map((c) => [c.itemId, estadoInicial(c.status)])),
+          ...Object.fromEntries(r.lotes.map((l) => [l.purchaseId, estadoInicial(l.status)])),
+        });
+      })
+      .catch((e) => vigente && setErr(e.message));
+    return () => {
+      vigente = false;
+    };
+  }, [expenseId]);
+
+  // Las vendidas quedan fuera: su estado lo maneja la venta.
+  const editables = useMemo(
+    () => ({
+      cards: data ? data.cards.filter((c) => c.status !== "VENDIDO") : [],
+      lotes: data ? data.lotes.filter((l) => l.status !== "VENDIDO") : [],
+    }),
+    [data]
+  );
+
+  const marcarTodo = (v: EstadoLlegada) =>
+    setEstados((prev) => {
+      const next = { ...prev };
+      for (const c of editables.cards) next[c.itemId] = v;
+      for (const l of editables.lotes) next[l.purchaseId] = v;
+      return next;
+    });
+
+  const cuenta = (v: EstadoLlegada) =>
+    editables.cards.filter((c) => estados[c.itemId] === v).length +
+    editables.lotes.filter((l) => estados[l.purchaseId] === v).length;
+
+  // Solo se manda lo que cambió respecto de lo guardado.
+  const cambios = useMemo(() => {
+    const cards = editables.cards
+      .filter((c) => estados[c.itemId] && estados[c.itemId] !== c.status)
+      .map((c) => ({ itemId: c.itemId, status: estados[c.itemId] }));
+    const lotes = editables.lotes
+      .filter((l) => estados[l.purchaseId] && estados[l.purchaseId] !== l.status)
+      .map((l) => ({ purchaseId: l.purchaseId, status: estados[l.purchaseId] }));
+    return { cards, lotes };
+  }, [editables, estados]);
+
+  async function guardar() {
+    if (cambios.cards.length + cambios.lotes.length === 0) return onDone("No había nada que cambiar");
+    setSaving(true);
+    setErr(null);
+    try {
+      const r = await api.put<{ llegaron: number; noLlegaron: number; actualizados: number }>(
+        `/expenses/${expenseId}/arrivals`,
+        cambios
+      );
+      const partes = [
+        r.llegaron > 0 ? `${r.llegaron} llegada(s)` : null,
+        r.noLlegaron > 0 ? `${r.noLlegaron} sin llegar` : null,
+      ].filter(Boolean);
+      onDone(partes.length > 0 ? `Estados actualizados: ${partes.join(" · ")}` : "Estados actualizados");
+    } catch (e: any) {
+      setErr(e.message);
+      setSaving(false);
+    }
+  }
+
+  const detalle = (c: ArrivalCard) => [c.sport, c.set, c.insertName, c.parallel].filter(Boolean).join(" · ") || "—";
+  const vacio = !!data && data.cards.length === 0 && data.lotes.length === 0;
+
+  return (
+    <Modal title="Llegadas del envío" onClose={onClose}>
+      <div className="space-y-3">
+        <p className="text-xs text-ink-muted">
+          Cartas y lotes que cubre este envío de <b>{data?.expense.seller?.name ?? "—"}</b>
+          {data ? ` del ${fechaCorta(data.expense.date)}` : ""}. Marcá cuáles llegaron: lo que está en un envío
+          pagado se muestra «En camino» hasta que digas lo contrario.
+        </p>
+
+        {err && <p className="text-negative text-sm">{err}</p>}
+
+        {!data ? (
+          <p className="text-sm text-ink-muted">Buscando las cartas del envío...</p>
+        ) : vacio ? (
+          <p className="text-sm text-ink-muted">
+            Este envío todavía no tiene cartas asignadas. Usá <b>Recalcular</b> para elegir cuáles entraron y
+            después volvé acá a marcar las llegadas.
+          </p>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => marcarTodo("RECIBIDO_DEPOSITO")}
+                className="text-xs px-2.5 py-1 rounded-md bg-ink text-white font-medium hover:bg-ink-soft"
+              >
+                Llegó todo
+              </button>
+              <button
+                type="button"
+                onClick={() => marcarTodo("ENVIADO_DEPOSITO")}
+                className="text-xs px-2.5 py-1 rounded-md border border-border text-ink-muted hover:text-ink"
+              >
+                Volver a «en camino»
+              </button>
+            </div>
+
+            <div className="border border-border rounded-md max-h-72 overflow-y-auto">
+              <table className="w-full text-sm">
+                <tbody>
+                  {data.lotes.map((l) => (
+                    <tr key={l.purchaseId} className="border-b border-border last:border-0 bg-gold-soft/30">
+                      <td className="px-3 py-2">
+                        <div>
+                          Lote «{l.name}» <span className="text-ink-muted">· {l.cantidad} cartas</span>
+                        </div>
+                        <div className="text-xs text-ink-muted">
+                          {fechaCorta(l.purchaseDate)} · {l.cargadas} de {l.cantidad} cargadas
+                          {l.noLlegaron > 0 && ` · ${l.noLlegaron} no llegaron`}
+                        </div>
+                        {l.cartas.length > 0 && (
+                          <div className="text-[11px] text-ink-muted truncate" title={l.cartas.join(", ")}>
+                            {l.cartas.join(", ")}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 text-right">
+                        {l.status === "VENDIDO" ? (
+                          <span className="text-xs text-ink-muted">Vendido</span>
+                        ) : (
+                          <SelectorLlegada
+                            value={estados[l.purchaseId] ?? "ENVIADO_DEPOSITO"}
+                            onChange={(v) => setEstados((p) => ({ ...p, [l.purchaseId]: v }))}
+                          />
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {data.cards.map((c) => (
+                    <tr key={c.itemId} className="border-b border-border last:border-0">
+                      <td className="px-3 py-2">
+                        <div>
+                          {c.player || c.name}
+                          {c.quantity > 1 && <span className="text-ink-muted"> · x{c.quantity}</span>}
+                        </div>
+                        <div className="text-xs text-ink-muted">{detalle(c)}</div>
+                        <div className="text-[11px] text-ink-muted">{fechaCorta(c.purchaseDate)}</div>
+                      </td>
+                      <td className="px-3 py-2 text-right">
+                        {c.status === "VENDIDO" ? (
+                          <span className="text-xs text-ink-muted">Vendido</span>
+                        ) : (
+                          <SelectorLlegada
+                            value={estados[c.itemId] ?? "ENVIADO_DEPOSITO"}
+                            onChange={(v) => setEstados((p) => ({ ...p, [c.itemId]: v }))}
+                          />
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+          <span className="text-sm text-ink-muted">
+            {cuenta("RECIBIDO_DEPOSITO")} llegada(s) · {cuenta("NO_LLEGADO")} sin llegar ·{" "}
+            {cuenta("ENVIADO_DEPOSITO")} en camino
+          </span>
+          <div className="flex gap-2">
+            <button onClick={onClose} className="text-sm px-4 py-2 rounded-md border border-border hover:bg-paper">
+              Cancelar
+            </button>
+            <button
+              onClick={guardar}
+              disabled={saving || !data || vacio}
+              className="text-sm px-4 py-2 rounded-md bg-ink text-white font-medium hover:bg-ink-soft disabled:opacity-50"
+            >
+              {saving ? "Guardando..." : "Guardar"}
             </button>
           </div>
         </div>

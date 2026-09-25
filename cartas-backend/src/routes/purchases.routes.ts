@@ -2,10 +2,11 @@ import { Router } from "express";
 import { prisma } from "../lib/prisma";
 import { asyncHandler, httpError } from "../middleware/errorHandler";
 import { toUsd, round4 } from "../services/currency.service";
-import { PurchaseItemStatus, Prisma } from "@prisma/client";
-import { registerCardChecklist } from "../services/checklist.service";
+import { Currency, PurchaseItemStatus, Prisma } from "@prisma/client";
+import { guardarChecklistDelSet, registerCardChecklist } from "../services/checklist.service";
 import { removeIfOrphan, syncProductFromPurchase } from "../services/inventory-sync.service";
 import { actualizarEnviosDeCompra, repartirGasto, repartirLote, seleccionDeGasto } from "../services/lots.service";
+import { marcarCompra, marcarItem } from "../services/status.service";
 
 export const purchasesRouter = Router();
 
@@ -178,6 +179,41 @@ function validarCarta(c: Partial<CardInput>, pre = "") {
   if (!c.sport?.trim()) throw httpError(400, `${pre}elegí la categoría.`);
 }
 
+/**
+ * Crea las cartas de un lote (producto + ítem + historial) y las registra en
+ * el checklist. No reparte el precio: eso lo hace repartirLote al final, una
+ * vez que están todas.
+ */
+async function agregarCartasAlLote(
+  tx: Prisma.TransactionClient,
+  purchase: { id: string; lotName: string | null; sellerId: string; status: PurchaseItemStatus },
+  cards: CardInput[]
+) {
+  for (const c of cards) {
+    const product = await tx.product.create({ data: { type: "CARTA", quantity: 1, ...cardProductData(c) } });
+    await tx.purchaseItem.create({
+      data: {
+        purchaseId: purchase.id,
+        productId: product.id,
+        quantity: 1,
+        unitPriceOriginal: 0,
+        totalPriceOriginal: 0,
+        unitPriceUsd: 0,
+        status: purchase.status,
+      },
+    });
+    await tx.productHistory.create({
+      data: {
+        productId: product.id,
+        event: "COMPRADO",
+        detail: `Lote${purchase.lotName ? ` «${purchase.lotName}»` : ""} (vendedor ${purchase.sellerId})`,
+      },
+    });
+    await syncProductFromPurchase(tx, product.id);
+    await registerCardChecklist(tx, c);
+  }
+}
+
 // Cantidad de cartas compradas en el lote: obligatoria, el precio se divide por ella.
 function cantidadLote(v: unknown) {
   const n = Math.floor(Number(v));
@@ -186,20 +222,77 @@ function cantidadLote(v: unknown) {
 }
 
 /**
- * POST /purchases/lots -> lote sin detalle: se sabe cuánto se pagó pero
- * todavía no qué cartas trae. El envío del vendedor no va acá: se carga en
- * Gastos (Card Hobby) y se reparte con Recalcular junto a sus demás cartas.
- * body: { sellerId, date, currency, exchangeRate, status?, name?, totalPrice, quantity }
+ * POST /purchases/lots -> lote: se sabe cuánto se pagó y por cuántas cartas.
+ * El envío del vendedor no va acá: se carga en Gastos (Card Hobby) y se
+ * reparte con Recalcular junto a sus demás cartas.
+ *
+ * Dos sabores, el mismo lote:
+ * - "sin detalle": nombre, precio y cantidad; las cartas se cargan después.
+ * - "completo": es todo el set de bases (o de un insert) de una colección, así
+ *   que viaja con sport/set/insert/parallel y las cartas que se carguen ya
+ *   vienen con esos datos. Si además llega la lista de jugadores, las cartas
+ *   se crean en el momento y el lote nace completo.
+ *
+ * body: { sellerId, date, currency, exchangeRate, status?, name?, totalPrice,
+ *         quantity, sport?, set?, insertName?, parallel?,
+ *         players?: [{ player, number? }], saveChecklist? }
  */
 purchasesRouter.post(
   "/lots",
   asyncHandler(async (req, res) => {
-    const { sellerId, date, currency, exchangeRate, status, name, totalPrice, quantity } = req.body;
+    const {
+      sellerId,
+      date,
+      currency,
+      exchangeRate,
+      status,
+      name,
+      totalPrice,
+      quantity,
+      sport,
+      set,
+      insertName,
+      parallel,
+      players,
+      saveChecklist,
+    } = req.body as {
+      sellerId: string;
+      date: string;
+      currency: Currency;
+      exchangeRate: number;
+      status?: PurchaseItemStatus;
+      name?: string;
+      totalPrice: number;
+      quantity: unknown;
+      sport?: string;
+      set?: string;
+      insertName?: string;
+      parallel?: string;
+      players?: { player: string; number?: string }[];
+      saveChecklist?: boolean;
+    };
+
     if (!sellerId) throw httpError(400, "Elegí un vendedor.");
     if (!(Number(totalPrice) > 0)) throw httpError(400, "Cargá el precio del lote.");
     const lotQuantity = cantidadLote(quantity);
 
-    const lote = await prisma.purchase.create({
+    // Lote completo: la colección manda. Sin colección es un lote sin detalle.
+    const esCompleto = Boolean(set?.trim());
+    if (esCompleto && !sport?.trim()) throw httpError(400, "Elegí la categoría del lote.");
+    const insert = insertName?.trim() || "Base";
+
+    const jugadores = (players ?? [])
+      .map((p) => ({ player: p.player?.trim() ?? "", number: p.number?.trim() ?? "" }))
+      .filter((p) => p.player);
+    if (jugadores.length > 0 && !esCompleto) {
+      throw httpError(400, "Para cargar los jugadores del lote elegí su colección.");
+    }
+    if (jugadores.length > lotQuantity) {
+      throw httpError(400, `La lista trae ${jugadores.length} jugador(es) y el lote es de ${lotQuantity} cartas.`);
+    }
+
+    const lote = await prisma.$transaction(async (tx) => {
+      const purchase = await tx.purchase.create({
         data: {
           sellerId,
           date: new Date(date),
@@ -209,8 +302,37 @@ purchasesRouter.post(
           isLot: true,
           lotName: name?.trim() || null,
           lotTotalOriginal: Number(totalPrice),
-        lotQuantity,
-      },
+          lotQuantity,
+          lotSport: esCompleto ? sport!.trim() : null,
+          lotSet: esCompleto ? set!.trim() : null,
+          lotInsert: esCompleto ? insert : null,
+          lotParallel: esCompleto ? parallel?.trim() || null : null,
+        },
+      });
+
+      if (esCompleto) {
+        // La colección queda en el checklist aunque el lote todavía no tenga
+        // cartas cargadas.
+        await registerCardChecklist(tx, { sport, set, insertName: insert, parallel });
+      }
+
+      if (jugadores.length > 0) {
+        await agregarCartasAlLote(
+          tx,
+          purchase,
+          jugadores.map((j) => ({
+            player: j.player,
+            set: set!.trim(),
+            insertName: insert,
+            parallel: parallel?.trim(),
+            sport: sport!.trim(),
+          }))
+        );
+        await repartirLote(tx, purchase.id);
+        if (saveChecklist) await guardarChecklistDelSet(tx, set!.trim(), insert, jugadores);
+      }
+
+      return tx.purchase.findUniqueOrThrow({ where: { id: purchase.id }, include: { items: true } });
     });
     res.status(201).json(lote);
   })
@@ -224,7 +346,8 @@ purchasesRouter.post(
 purchasesRouter.put(
   "/lots/:id",
   asyncHandler(async (req, res) => {
-    const { sellerId, date, currency, exchangeRate, name, totalPrice, quantity, missingQty } = req.body;
+    const { sellerId, date, currency, exchangeRate, name, totalPrice, quantity, missingQty, sport, set, insertName, parallel } =
+      req.body;
     if (!(Number(totalPrice) > 0)) throw httpError(400, "Cargá el precio del lote.");
     const lotQuantity = cantidadLote(quantity);
     const noLlegaron = missingQty === undefined ? undefined : Math.floor(Number(missingQty));
@@ -251,6 +374,10 @@ purchasesRouter.put(
           lotName: name?.trim() || null,
           lotTotalOriginal: Number(totalPrice),
           lotQuantity,
+          ...(sport === undefined ? {} : { lotSport: sport?.trim() || null }),
+          ...(set === undefined ? {} : { lotSet: set?.trim() || null }),
+          ...(insertName === undefined ? {} : { lotInsert: insertName?.trim() || null }),
+          ...(parallel === undefined ? {} : { lotParallel: parallel?.trim() || null }),
           ...(noLlegaron !== undefined ? { lotMissingQty: noLlegaron } : {}),
         },
       });
@@ -300,29 +427,7 @@ purchasesRouter.post(
         });
       }
 
-      for (const c of cards) {
-        const product = await tx.product.create({ data: { type: "CARTA", quantity: 1, ...cardProductData(c) } });
-        await tx.purchaseItem.create({
-          data: {
-            purchaseId: purchase.id,
-            productId: product.id,
-            quantity: 1,
-            unitPriceOriginal: 0,
-            totalPriceOriginal: 0,
-            unitPriceUsd: 0,
-            status: purchase.status,
-          },
-        });
-        await tx.productHistory.create({
-          data: {
-            productId: product.id,
-            event: "COMPRADO",
-            detail: `Lote${purchase.lotName ? ` «${purchase.lotName}»` : ""} (vendedor ${purchase.sellerId})`,
-          },
-        });
-        await syncProductFromPurchase(tx, product.id);
-        await registerCardChecklist(tx, c);
-      }
+      await agregarCartasAlLote(tx, purchase, cards);
 
       await repartirLote(tx, purchase.id);
       await actualizarEnviosDeCompra(tx, purchase.id);
@@ -429,23 +534,16 @@ purchasesRouter.put(
   })
 );
 
-// PUT /purchases/items/:itemId/status -> cambia el estado de UNA carta
-// (No enviado / Enviando / Llegado / No llegó / etc.) desde la lista.
+// PUT /purchases/items/:itemId/status -> cambia el estado de UNA carta.
+// La llegada de un envío se marca desde Gastos -> Llegadas; esto queda para
+// los cambios sueltos (Inventario, correcciones puntuales).
 purchasesRouter.put(
   "/items/:itemId/status",
   asyncHandler(async (req, res) => {
     const { status } = req.body as { status: PurchaseItemStatus };
-    const item = await prisma.$transaction(async (tx) => {
-      const updated = await tx.purchaseItem.update({
-        where: { id: req.params.itemId },
-        data: { status },
-      });
-      await tx.productHistory.create({
-        data: { productId: updated.productId, event: status, detail: "Estado actualizado manualmente" },
-      });
-      await syncProductFromPurchase(tx, updated.productId);
-      return updated;
-    });
+    const item = await prisma.$transaction((tx) =>
+      marcarItem(tx, req.params.itemId, status, "Estado actualizado manualmente")
+    );
     res.json(item);
   })
 );
@@ -490,15 +588,7 @@ purchasesRouter.delete(
 
 async function tx_updateStatus(purchaseId: string, status: PurchaseItemStatus) {
   return prisma.$transaction(async (tx) => {
-    await tx.purchase.update({ where: { id: purchaseId }, data: { status } });
-    const items = await tx.purchaseItem.findMany({ where: { purchaseId } });
-    for (const item of items) {
-      await tx.purchaseItem.update({ where: { id: item.id }, data: { status } });
-      await tx.productHistory.create({
-        data: { productId: item.productId, event: status, detail: null },
-      });
-      await syncProductFromPurchase(tx, item.productId);
-    }
+    await marcarCompra(tx, purchaseId, status);
     return tx.purchase.findUniqueOrThrow({ where: { id: purchaseId }, include: { items: true } });
   });
 }

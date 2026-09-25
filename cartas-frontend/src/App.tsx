@@ -14,7 +14,7 @@ export default function App() {
     <BrowserRouter>
       <div className="md:flex min-h-screen">
         <Sidebar />
-        <main className="flex-1 min-w-0 p-4 md:p-8 max-w-6xl">
+        <main className="flex-1 min-w-0 p-4 md:p-8 max-w-[1800px]">
           <Routes>
             <Route path="/" element={<Dashboard />} />
             <Route path="/estadisticas" element={<Estadisticas />} />

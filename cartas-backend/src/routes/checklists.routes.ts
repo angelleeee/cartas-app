@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { prisma } from "../lib/prisma";
 import { asyncHandler } from "../middleware/errorHandler";
-import { registerCardChecklist } from "../services/checklist.service";
+import { guardarChecklistDelSet, registerCardChecklist } from "../services/checklist.service";
 
 export const checklistsRouter = Router();
 
@@ -23,6 +23,20 @@ checklistsRouter.get(
       },
       orderBy: { name: "asc" },
     });
+
+    // Cuántas cartas tiene guardadas cada set por insert ("Base" son las
+    // bases): con eso Compras puede armar solo un lote completo.
+    const porInsert = await prisma.checklistCard.groupBy({
+      by: ["setId", "insertName"],
+      _count: { _all: true },
+    });
+    const cuentas = new Map<string, Record<string, number>>();
+    for (const row of porInsert) {
+      const actual = cuentas.get(row.setId) ?? {};
+      actual[row.insertName] = row._count._all;
+      cuentas.set(row.setId, actual);
+    }
+
     res.json(
       sets.map((s) => ({
         id: s.id,
@@ -32,6 +46,8 @@ checklistsRouter.get(
         brand: s.brand,
         inserts: s.inserts.map((i) => i.name),
         parallels: s.parallels.map((p) => p.name),
+        // { "Base": 120, "Downtown": 30 }: cartas guardadas de cada parte.
+        cardCounts: cuentas.get(s.id) ?? {},
       }))
     );
   })
@@ -110,6 +126,41 @@ checklistsRouter.post(
     });
 
     res.status(201).json(result);
+  })
+);
+
+/**
+ * GET /checklists/sets/:id/cards?insert=Base
+ * Las cartas guardadas de esa colección (las bases o las de un insert). Es lo
+ * que permite comprar un set completo sin volver a pegar la lista.
+ */
+checklistsRouter.get(
+  "/sets/:id/cards",
+  asyncHandler(async (req, res) => {
+    const insertName = (req.query.insert as string)?.trim() || "Base";
+    res.json(
+      await prisma.checklistCard.findMany({
+        where: { setId: req.params.id, insertName },
+        select: { number: true, player: true },
+        orderBy: [{ number: "asc" }, { player: "asc" }],
+      })
+    );
+  })
+);
+
+/**
+ * POST /checklists/sets/:id/cards  body: { insert?, cards: [{ player, number? }] }
+ * Guarda a mano la lista de cartas de un set (o la completa).
+ */
+checklistsRouter.post(
+  "/sets/:id/cards",
+  asyncHandler(async (req, res) => {
+    const { insert, cards = [] } = req.body as { insert?: string; cards?: { player: string; number?: string }[] };
+    const set = await prisma.cardSet.findUniqueOrThrow({ where: { id: req.params.id } });
+    const total = await prisma.$transaction((tx) =>
+      guardarChecklistDelSet(tx, set.name, insert?.trim() || "Base", cards)
+    );
+    res.status(201).json({ set: set.name, insert: insert?.trim() || "Base", cards: total });
   })
 );
 
