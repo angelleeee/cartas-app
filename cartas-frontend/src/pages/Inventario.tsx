@@ -133,7 +133,16 @@ export function Inventario() {
 
   return (
     <div>
-      <TopBar title="Inventario" subtitle={`${products.length} productos · las cartas se editan desde Compras`} />
+      <TopBar
+        title="Inventario"
+        subtitle={
+          // Mientras carga no se dice "0 productos": parecia que el inventario
+          // estaba vacio hasta que llegaba la respuesta.
+          loading
+            ? "Cargando..."
+            : `${products.length} productos · las cartas se editan desde Compras`
+        }
+      />
 
       <div className="flex flex-col sm:flex-row gap-3 mb-4">
         <input
