@@ -26,10 +26,10 @@ export interface CrearVentaInput {
  */
 export async function crearVenta(input: CrearVentaInput) {
   // Las ventas se cobran en dólares o pesos; el yuan es solo para compras y envíos.
-  if (input.currency === "CNY") throw new Error("Las ventas solo pueden ser en USD o ARS.");
+  if (input.currency === "CNY") throw httpError(400, "Las ventas solo pueden ser en USD o ARS.");
   // Sin tipo de cambio, un monto en pesos se tomaría como dólares.
   if (input.currency !== "USD" && !input.exchangeRate) {
-    throw new Error("Falta el tipo de cambio para convertir el monto a USD.");
+    throw httpError(400, "Falta el tipo de cambio para convertir el monto a USD.");
   }
   return prisma.$transaction(async (tx) => {
     const sale = await tx.sale.create({
@@ -47,7 +47,7 @@ export async function crearVenta(input: CrearVentaInput) {
     for (const item of input.items) {
       const product = await tx.product.findUniqueOrThrow({ where: { id: item.productId } });
       if (product.quantity < item.quantity) {
-        throw new Error(`Stock insuficiente para "${product.name}" (disponible: ${product.quantity})`);
+        throw httpError(409, `Stock insuficiente para "${product.name}" (disponible: ${product.quantity})`);
       }
 
       const costo = await calcularCostoReal(item.productId);

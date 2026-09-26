@@ -1,6 +1,7 @@
 import { prisma } from "../lib/prisma";
 import { DistributionMethod, ShipmentType } from "@prisma/client";
 import { toUsd, round4 } from "./currency.service";
+import { httpError } from "../middleware/errorHandler";
 
 /**
  * Junta todos los PurchaseItem (y sus Product) que cuelgan de los Orders
@@ -86,7 +87,7 @@ export async function distributeShipmentCost(
     }
     case DistributionMethod.MANUAL: {
       if (!opts.manualAssignments) {
-        throw new Error("Distribución MANUAL requiere manualAssignments: { productId: montoUsd }");
+        throw httpError(400, "Distribución MANUAL requiere manualAssignments: { productId: montoUsd }");
       }
       const rows = Object.entries(opts.manualAssignments).map(([productId, assignedCostUsd]) => ({
         shipmentId,
