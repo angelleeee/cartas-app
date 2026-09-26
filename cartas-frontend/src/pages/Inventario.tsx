@@ -6,6 +6,7 @@ import { TopBar } from "../components/TopBar";
 import { ComboBox } from "../components/ComboBox";
 import { SellModal } from "../components/SellModal";
 import { PayModal } from "../components/PayModal";
+import { montoExacto } from "../format";
 
 const STATUS_LABEL: Record<ProductStatus, string> = {
   EN_TRANSITO_DEPOSITO: "En tránsito al depósito",
@@ -349,7 +350,7 @@ function SaleCell({
     return (
       <div className="flex flex-col gap-1">
         <span className="text-xs text-gold-dark">
-          ⏳ {sale.buyerName} · {CURRENCY_SYMBOL[sale.currency]} {Number(venta.unitPriceOriginal).toFixed(0)}
+          ⏳ {sale.buyerName} · {CURRENCY_SYMBOL[sale.currency]} {montoExacto(venta.unitPriceOriginal)}
         </span>
         <div className="flex items-center gap-1.5">
           <button

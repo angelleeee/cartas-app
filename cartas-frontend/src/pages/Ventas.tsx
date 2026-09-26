@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../api/client";
 import type { Currency, SaleChannel } from "../api/types";
 import { TopBar } from "../components/TopBar";
+import { montoExacto } from "../format";
 import { PayModal } from "../components/PayModal";
 
 interface SaleRow {
@@ -256,7 +257,7 @@ export function Ventas() {
                     </td>
                     <td className="px-4 py-2.5 whitespace-nowrap">
                       <div>
-                        {CURRENCY_SYMBOL[s.currency]} {f.acordado.toFixed(2)}
+                        {CURRENCY_SYMBOL[s.currency]} {montoExacto(f.acordado)}
                       </div>
                       {s.currency !== "USD" && (
                         <div className="text-xs text-ink-muted">
@@ -314,7 +315,7 @@ export function Ventas() {
                   <td colSpan={3} className="px-4 py-3">
                     <span className="font-medium">
                       {totalPorMoneda
-                        .map(([cur, total]) => `${CURRENCY_SYMBOL[cur]} ${total.toFixed(2)}`)
+                        .map(([cur, total]) => `${CURRENCY_SYMBOL[cur]} ${montoExacto(total)}`)
                         .join(" · ")}
                     </span>
                   </td>
@@ -360,7 +361,7 @@ export function Ventas() {
                     </td>
                     <td className="px-4 py-2.5">{s.customer?.name ?? s.buyerName ?? "—"}</td>
                     <td className="px-4 py-2.5">{CHANNEL_LABEL[s.channel] ?? s.channel}</td>
-                    <td className="px-4 py-2.5 whitespace-nowrap">US$ {f.cobradoUsd.toFixed(2)}</td>
+                    <td className="px-4 py-2.5 whitespace-nowrap">US$ {montoExacto(f.cobradoUsd)}</td>
                     <td
                       className={`px-4 py-2.5 whitespace-nowrap ${f.gananciaUsd >= 0 ? "text-positive" : "text-negative"}`}
                     >

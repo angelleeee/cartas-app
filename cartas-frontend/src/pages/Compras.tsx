@@ -1577,7 +1577,7 @@ function VenderLoteModal({
             <input
               className={cls}
               type="number"
-              step="0.01"
+              step="any"
               placeholder="Precio del lote (total)"
               value={amount}
               onChange={(e) => setAmount(e.target.value)}

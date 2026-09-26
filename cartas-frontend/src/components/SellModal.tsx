@@ -139,7 +139,7 @@ export function SellModal({
         </div>
         <input className={cls} placeholder="WhatsApp / contacto (opcional)" value={buyerContact} onChange={(e) => setBuyerContact(e.target.value)} />
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-          <input className={`${cls} col-span-1`} type="number" step="0.01" placeholder="Monto" value={amount} onChange={(e) => setAmount(e.target.value)} />
+          <input className={`${cls} col-span-1`} type="number" step="any" placeholder="Monto" value={amount} onChange={(e) => setAmount(e.target.value)} />
           <select className={cls} value={currency} onChange={(e) => setCurrency(e.target.value as Currency)}>
             <option value="USD">USD</option>
             <option value="ARS">ARS</option>
