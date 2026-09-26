@@ -10,12 +10,36 @@ import { marcarCompra, marcarItem } from "../services/status.service";
 
 export const purchasesRouter = Router();
 
+/**
+ * Rango UTC de un mes "YYYY-MM". Las fechas de compra se guardan a medianoche
+ * UTC del día elegido, así que el rango coincide con comparar los primeros 7
+ * caracteres de la fecha ISO, que es como filtraba antes el navegador.
+ */
+function rangoDelMes(month: string) {
+  const m = /^(\d{4})-(\d{2})$/.exec(month);
+  if (!m) throw httpError(400, "El mes tiene que venir como YYYY-MM.");
+  const [anio, mes] = [Number(m[1]), Number(m[2])];
+  if (mes < 1 || mes > 12) throw httpError(400, "Mes inválido.");
+  return { gte: new Date(Date.UTC(anio, mes - 1, 1)), lt: new Date(Date.UTC(anio, mes, 1)) };
+}
+
+/**
+ * GET /purchases?month=YYYY-MM&lots=true
+ * Sin filtros devuelve todo, que con los años es mucho: Compras pide solo el
+ * mes que está mirando (`month`) y, aparte, los lotes sin detalle de
+ * cualquier mes (`lots`), que se siguen gestionando aunque sean viejos.
+ */
 purchasesRouter.get(
   "/",
   asyncHandler(async (req, res) => {
-    const { sellerId, orderId } = req.query as Record<string, string>;
+    const { sellerId, orderId, month, lots } = req.query as Record<string, string>;
     const purchases = await prisma.purchase.findMany({
-      where: { ...(sellerId ? { sellerId } : {}), ...(orderId ? { orderId } : {}) },
+      where: {
+        ...(sellerId ? { sellerId } : {}),
+        ...(orderId ? { orderId } : {}),
+        ...(month ? { date: rangoDelMes(month) } : {}),
+        ...(lots === "true" ? { isLot: true } : {}),
+      },
       include: {
         items: {
           include: {
@@ -52,6 +76,25 @@ purchasesRouter.get(
         }),
       }))
     );
+  })
+);
+
+/**
+ * GET /purchases/players -> los jugadores ya cargados alguna vez, con su
+ * deporte. Alimenta las sugerencias del formulario de Compras, que antes
+ * salían de tener TODAS las compras en pantalla: al pedir solo el mes, la
+ * lista se habría achicado al mes.
+ */
+purchasesRouter.get(
+  "/players",
+  asyncHandler(async (_req, res) => {
+    const rows = await prisma.product.findMany({
+      where: { player: { not: null }, purchaseItems: { some: {} } },
+      distinct: ["player", "sport"],
+      select: { player: true, sport: true },
+      orderBy: { player: "asc" },
+    });
+    res.json(rows.filter((r) => r.player?.trim()));
   })
 );
 

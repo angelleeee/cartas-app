@@ -263,7 +263,13 @@ const loteActivo = (p: PurchaseRow) => lotePendiente(p) || cartasVendibles(p).le
 const fechaCorta = (d: string) => new Date(d).toLocaleDateString("es-AR", { timeZone: "UTC" });
 
 export function Compras() {
+  // Solo las compras del mes que se está mirando (el servidor las filtra).
   const [purchases, setPurchases] = useState<PurchaseRow[]>([]);
+  // Los lotes sin detalle se siguen gestionando aunque sean de meses viejos,
+  // y los jugadores ya cargados alimentan las sugerencias: ninguno de los dos
+  // depende del mes, así que se piden por separado.
+  const [lotes, setLotes] = useState<PurchaseRow[]>([]);
+  const [playersRef, setPlayersRef] = useState<{ player: string | null; sport: string | null }[]>([]);
   const [sellers, setSellers] = useState<Seller[]>([]);
   const [sets, setSets] = useState<CardSetRef[]>([]);
   // Lo que haya quedado a medio cargar en la visita anterior.
@@ -291,11 +297,27 @@ export function Compras() {
   const [monthFilter, setMonthFilter] = useState(new Date().toISOString().slice(0, 7));
   const [statusFilter, setStatusFilter] = useState<PurchaseItemStatus | "TODOS">("TODOS");
 
-  function loadPurchases() {
+  function loadMes(month = monthFilter) {
     api
-      .get<PurchaseRow[]>("/purchases")
+      .get<PurchaseRow[]>(`/purchases?month=${month}`)
       .then(setPurchases)
       .catch((err) => setError(err instanceof Error ? err.message : "No se pudieron cargar las compras."));
+  }
+  function loadLotes() {
+    api.get<PurchaseRow[]>("/purchases?lots=true").then(setLotes).catch(() => undefined);
+  }
+  function loadPlayers() {
+    api
+      .get<{ player: string | null; sport: string | null }[]>("/purchases/players")
+      .then(setPlayersRef)
+      .catch(() => undefined);
+  }
+  // Después de guardar o borrar algo puede haber cambiado cualquiera de las
+  // tres cosas, así que se recargan juntas.
+  function loadPurchases() {
+    loadMes();
+    loadLotes();
+    loadPlayers();
   }
   function loadSets() {
     api.get<CardSetRef[]>("/checklists/sets").then(setSets).catch(() => undefined);
@@ -303,7 +325,8 @@ export function Compras() {
 
   useEffect(() => {
     api.get<Seller[]>("/sellers").then(setSellers).catch(() => undefined);
-    loadPurchases();
+    loadLotes();
+    loadPlayers();
     loadSets();
     api
       .get<RateInfo>("/exchange-rate?from=CNY")
@@ -314,6 +337,12 @@ export function Compras() {
       })
       .catch(() => undefined);
   }, []);
+
+  // Cambiar de mes es pedirle ese mes al servidor, no filtrar en pantalla.
+  useEffect(() => {
+    loadMes(monthFilter);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [monthFilter]);
 
   // Guardar el borrador en cada cambio, para que cambiar de pestaña o
   // recargar no borre lo que se estaba cargando.
@@ -404,25 +433,24 @@ export function Compras() {
   const allParallels = useMemo(() => [...new Set(sets.flatMap((s) => s.parallels))].sort(), [sets]);
 
   // Jugador: se sugieren los que ya se cargaron alguna vez, para no volver a
-  // tipear (y de paso escribirlos siempre igual). Salen de las compras que ya
-  // están en pantalla, así que la lista se actualiza sola al guardar una carta.
+  // tipear (y de paso escribirlos siempre igual). Vienen de /purchases/players,
+  // que los trae de TODAS las compras: antes salían de tener todas las compras
+  // en pantalla, y al pedir solo el mes la lista se habría achicado al mes.
   const playersBySport = useMemo(() => {
     const todos = new Set<string>();
     const porDeporte = new Map<string, Set<string>>();
-    for (const p of purchases) {
-      for (const it of p.items) {
-        const name = it.product.player?.trim();
-        if (!name) continue; // accesorios y lotes sin detalle
-        todos.add(name);
-        const sp = (it.product.sport ?? "").trim().toLowerCase();
-        if (!sp) continue;
-        if (!porDeporte.has(sp)) porDeporte.set(sp, new Set());
-        porDeporte.get(sp)!.add(name);
-      }
+    for (const { player, sport } of playersRef) {
+      const name = player?.trim();
+      if (!name) continue; // accesorios y lotes sin detalle
+      todos.add(name);
+      const sp = (sport ?? "").trim().toLowerCase();
+      if (!sp) continue;
+      if (!porDeporte.has(sp)) porDeporte.set(sp, new Set());
+      porDeporte.get(sp)!.add(name);
     }
     const ordenar = (set: Set<string>) => [...set].sort((a, b) => a.localeCompare(b, "es"));
     return { todos: ordenar(todos), porDeporte: new Map([...porDeporte].map(([k, v]) => [k, ordenar(v)])) };
-  }, [purchases]);
+  }, [playersRef]);
 
   // Con una categoría elegida se muestran solo sus jugadores; si esa categoría
   // todavía no tiene ninguno (o la carta está mal etiquetada), se cae a la
@@ -714,27 +742,22 @@ export function Compras() {
     setTimeout(() => setFlash(null), 2500);
   }
 
-  const lotes = useMemo(() => purchases.filter((p) => p.isLot), [purchases]);
   const lotesVisibles = verLotesCompletos ? lotes : lotes.filter(loteActivo);
 
-  // Aplanar a filas por carta y aplicar filtros de mes/estado
+  // Aplanar a filas por carta y aplicar el filtro de estado (el mes ya viene
+  // filtrado del servidor).
   const rows = useMemo(() => {
     return purchases
-      .filter((p) => p.date.slice(0, 7) === monthFilter)
-      .flatMap((p) =>
-        p.items.map((item) => ({ p, item }))
-      )
+      .flatMap((p) => p.items.map((item) => ({ p, item })))
       .filter(({ item }) => statusFilter === "TODOS" || item.status === statusFilter);
-  }, [purchases, monthFilter, statusFilter]);
+  }, [purchases, statusFilter]);
 
   // Conteo por estado (del mes filtrado) para las chips
   const statusCounts = useMemo(() => {
     const counts: Partial<Record<PurchaseItemStatus, number>> = {};
-    purchases
-      .filter((p) => p.date.slice(0, 7) === monthFilter)
-      .forEach((p) => p.items.forEach((i) => (counts[i.status] = (counts[i.status] ?? 0) + i.quantity)));
+    purchases.forEach((p) => p.items.forEach((i) => (counts[i.status] = (counts[i.status] ?? 0) + i.quantity)));
     return counts;
-  }, [purchases, monthFilter]);
+  }, [purchases]);
 
   // Lotes del mes con cartas por cargar: la parte de su precio que todavía no
   // está en ninguna carta no aparece en la tabla, pero la plata ya se gastó,
@@ -742,18 +765,13 @@ export function Compras() {
   const restoLotesMes = useMemo(
     () =>
       purchases
-        .filter(
-          (p) =>
-            p.isLot &&
-            p.date.slice(0, 7) === monthFilter &&
-            (statusFilter === "TODOS" || p.status === statusFilter)
-        )
+        .filter((p) => p.isLot && (statusFilter === "TODOS" || p.status === statusFilter))
         .map((p) => ({
           p,
           resto: Math.max(totalLote(p) - p.items.reduce((a, i) => a + Number(i.unitPriceOriginal) * i.quantity, 0), 0),
         }))
         .filter((x) => x.resto > 0.001),
-    [purchases, monthFilter, statusFilter]
+    [purchases, statusFilter]
   );
 
   // Totales del mes con el envío repartido incluido, para que coincidan con lo
