@@ -3,8 +3,7 @@ import { api } from "../api/client";
 import type { Currency, Customer } from "../api/types";
 import { Modal } from "./Modal";
 import { ComboBox } from "./ComboBox";
-
-const CURRENCY_SYMBOL: Record<Currency, string> = { CNY: "¥", USD: "US$", ARS: "$" };
+import { CURRENCY_SYMBOL } from "../format";
 
 // Lo necesario para mostrar a qué precio se compró la carta.
 interface ProductDetail {

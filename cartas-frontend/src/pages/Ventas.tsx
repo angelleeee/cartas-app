@@ -2,8 +2,11 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../api/client";
 import type { Currency, SaleChannel } from "../api/types";
 import { TopBar } from "../components/TopBar";
-import { montoExacto } from "../format";
+import { CURRENCY_SYMBOL, montoExacto } from "../format";
 import { PayModal } from "../components/PayModal";
+import { AvisoModal } from "../components/AvisoModal";
+import { Modal } from "../components/Modal";
+import { conMoneda, telefonoWhatsapp, type LineaAviso } from "../aviso";
 
 interface SaleRow {
   id: string;
@@ -40,14 +43,91 @@ const CHANNEL_LABEL: Record<SaleChannel, string> = {
   OTRO: "Otro",
 };
 
-// Las ventas se hacen solo en dólares o pesos (el yuan es solo para compras y envíos).
-const CURRENCY_SYMBOL: Record<Currency, string> = { CNY: "¥", USD: "US$", ARS: "$" };
-
 const esPendiente = (s: SaleRow) => s.status === "PENDIENTE";
 
 // Monedas que hay que convertir para ver cada precio en USD. La tasa se
 // guarda como "cuántas unidades equivalen a 1 USD" (igual que en Compras).
 const MONEDAS_CONVERTIBLES = ["ARS"] as const;
+
+/** Una fila de la tabla: una carta suelta, o un lote vendido entero. */
+interface Fila {
+  key: string;
+  titulo: string;
+  detalle: string;
+  acordado: number;
+  cobradoUsd: number;
+  gananciaUsd: number;
+  acciones: boolean;
+}
+
+/**
+ * Todo lo que un mismo cliente tiene a concretar. En la tabla de pendientes
+ * aparecía una fila por carta y el mismo comprador se repetía decenas de
+ * veces; acá cada cliente es una sola fila y el detalle se abre aparte.
+ */
+interface GrupoCliente {
+  key: string;
+  nombre: string;
+  contacto: string | null;
+  blocked: boolean;
+  ventas: SaleRow[];
+  cartas: number;
+  totales: [Currency, number][];
+  desde: string;
+}
+
+const detalleCarta = (p: SaleRow["items"][number]["product"]) =>
+  [p.sport, p.set, p.insertName, p.parallel].filter(Boolean).join(" · ") || "—";
+const nombreCarta = (item: SaleRow["items"][number]) => item.product.player || item.product.name;
+
+/**
+ * Una venta de varias cartas (un lote vendido entero) se muestra en UNA
+ * fila: 120 filas iguales con el mismo comprador no dicen nada y tapan el
+ * resto. Las sueltas se siguen mostrando una por carta.
+ */
+function filasDe(s: SaleRow): Fila[] {
+  if (s.items.length > 1) {
+    return [
+      {
+        key: s.id,
+        titulo: `${s.items.length} cartas (vendidas en lote)`,
+        detalle: s.items.map(nombreCarta).join(", "),
+        acordado: s.items.reduce((a, i) => a + Number(i.unitPriceOriginal) * i.quantity, 0),
+        cobradoUsd: s.items.reduce((a, i) => a + Number(i.unitPriceUsd) * i.quantity, 0),
+        gananciaUsd: s.items.reduce((a, i) => a + Number(i.profitUsd) * i.quantity, 0),
+        acciones: true,
+      },
+    ];
+  }
+  return s.items.map((item, i) => ({
+    key: `${s.id}-${i}`,
+    titulo: nombreCarta(item),
+    detalle: detalleCarta(item.product),
+    acordado: Number(item.unitPriceOriginal) * item.quantity,
+    cobradoUsd: Number(item.unitPriceUsd) * item.quantity,
+    gananciaUsd: Number(item.profitUsd) * item.quantity,
+    acciones: i === 0,
+  }));
+}
+
+/**
+ * Las ventas de un cliente son las que tienen su ficha; si la venta se anotó
+ * sin cliente asociado, se agrupan por el nombre que se escribió.
+ */
+const claveCliente = (s: SaleRow) =>
+  s.customerId ?? `nombre:${(s.buyerName ?? "").trim().toLowerCase()}`;
+
+/** El pedido del cliente, tal como va a salir en el mensaje. */
+function lineasDeAviso(grupo: GrupoCliente): LineaAviso[] {
+  return grupo.ventas.flatMap((s) =>
+    filasDe(s).map((f) => ({
+      nombre: f.titulo,
+      detalle: f.detalle === "—" ? null : f.detalle,
+      monto: f.acordado,
+      moneda: s.currency,
+    }))
+  );
+}
 
 export function Ventas() {
   const [sales, setSales] = useState<SaleRow[]>([]);
@@ -56,6 +136,9 @@ export function Ventas() {
   const [error, setError] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const [payFor, setPayFor] = useState<{ saleId: string; card: string; buyer: string } | null>(null);
+  // Cliente cuyo pedido se está mirando / al que se le está por avisar.
+  const [verDetalle, setVerDetalle] = useState<string | null>(null);
+  const [avisarA, setAvisarA] = useState<string | null>(null);
 
   function load() {
     api
@@ -81,6 +164,45 @@ export function Ventas() {
 
   const pendientes = useMemo(() => sales.filter(esPendiente), [sales]);
   const concretadas = useMemo(() => sales.filter((s) => !esPendiente(s)), [sales]);
+
+  // Un renglón por cliente con todo lo que le falta pagar. El más viejo
+  // primero: es el que hace más que está esperando.
+  const grupos = useMemo(() => {
+    const mapa = new Map<string, GrupoCliente>();
+    for (const s of pendientes) {
+      const key = claveCliente(s);
+      const grupo = mapa.get(key) ?? {
+        key,
+        nombre: s.customer?.name ?? s.buyerName ?? "Sin comprador anotado",
+        contacto: null,
+        blocked: false,
+        ventas: [],
+        cartas: 0,
+        totales: [],
+        desde: s.date,
+      };
+      grupo.ventas.push(s);
+      grupo.cartas += s.items.length;
+      grupo.blocked = grupo.blocked || (s.customer?.blocked ?? false);
+      grupo.contacto = grupo.contacto ?? s.customer?.contact ?? s.buyerContact ?? null;
+      if (s.date < grupo.desde) grupo.desde = s.date;
+      mapa.set(key, grupo);
+    }
+    for (const grupo of mapa.values()) {
+      const porMoneda = new Map<Currency, number>();
+      for (const s of grupo.ventas) {
+        const total = s.items.reduce((a, i) => a + Number(i.unitPriceOriginal) * i.quantity, 0);
+        porMoneda.set(s.currency, (porMoneda.get(s.currency) ?? 0) + total);
+      }
+      grupo.totales = [...porMoneda];
+    }
+    return [...mapa.values()].sort((a, b) => a.desde.localeCompare(b.desde));
+  }, [pendientes]);
+
+  // Si al cliente no le queda nada pendiente (se cobró o se anuló todo) el
+  // grupo desaparece y con él la ventana que lo estaba mostrando.
+  const grupoDetalle = grupos.find((g) => g.key === verDetalle) ?? null;
+  const grupoAviso = grupos.find((g) => g.key === avisarA) ?? null;
 
   // Tasa de cada moneda respecto al USD (USD es 1 por definición).
   const tasaDe = (moneda: Currency) => (moneda === "USD" ? 1 : tasas[moneda] ?? null);
@@ -117,22 +239,18 @@ export function Ventas() {
     }
   }
 
-  async function bloquear(sale: SaleRow) {
+  async function bloquear(grupo: GrupoCliente) {
     setError(null);
-    const nombre = sale.customer?.name ?? sale.buyerName ?? "este comprador";
-    const reservas = pendientes.filter((s) =>
-      sale.customerId ? s.customerId === sale.customerId : s.buyerName === sale.buyerName
-    ).length;
     const ok = confirm(
-      `¿Bloquear a ${nombre}?\n\n` +
-        `• Se dan de baja sus ${reservas} carta(s) reservada(s), que vuelven a estar disponibles.\n` +
+      `¿Bloquear a ${grupo.nombre}?\n\n` +
+        `• Se dan de baja sus ${grupo.cartas} carta(s) reservada(s), que vuelven a estar disponibles.\n` +
         `• Sus ventas ya cobradas quedan intactas en el historial.\n` +
         `• No se le va a poder reservar nada nuevo hasta desbloquearlo desde Clientes.`
     );
     if (!ok) return;
     try {
       const r = await api.post<{ name: string; ventasCanceladas: number }>(
-        `/sales/${sale.id}/block-buyer`,
+        `/sales/${grupo.ventas[0].id}/block-buyer`,
         {}
       );
       load();
@@ -142,47 +260,13 @@ export function Ventas() {
     }
   }
 
-  const detalleCarta = (p: SaleRow["items"][number]["product"]) =>
-    [p.sport, p.set, p.insertName, p.parallel].filter(Boolean).join(" · ") || "—";
-  const nombreCarta = (item: SaleRow["items"][number]) => item.product.player || item.product.name;
-
-  /**
-   * Una venta de varias cartas (un lote vendido entero) se muestra en UNA
-   * fila: 120 filas iguales con el mismo comprador no dicen nada y tapan el
-   * resto. Las sueltas se siguen mostrando una por carta.
-   */
-  function filasDe(s: SaleRow) {
-    if (s.items.length > 1) {
-      return [
-        {
-          key: s.id,
-          titulo: `${s.items.length} cartas (vendidas en lote)`,
-          detalle: s.items.map(nombreCarta).join(", "),
-          acordado: s.items.reduce((a, i) => a + Number(i.unitPriceOriginal) * i.quantity, 0),
-          cobradoUsd: s.items.reduce((a, i) => a + Number(i.unitPriceUsd) * i.quantity, 0),
-          gananciaUsd: s.items.reduce((a, i) => a + Number(i.profitUsd) * i.quantity, 0),
-          acciones: true,
-        },
-      ];
-    }
-    return s.items.map((item, i) => ({
-      key: `${s.id}-${i}`,
-      titulo: nombreCarta(item),
-      detalle: detalleCarta(item.product),
-      acordado: Number(item.unitPriceOriginal) * item.quantity,
-      cobradoUsd: Number(item.unitPriceUsd) * item.quantity,
-      gananciaUsd: Number(item.profitUsd) * item.quantity,
-      acciones: i === 0,
-    }));
-  }
-
   return (
     <div>
       <TopBar title="Ventas" subtitle="Cartas a cobrar y ventas ya concretadas" />
 
       <div className="flex flex-wrap items-center gap-2 mb-4">
         <Tab active={vista === "PENDIENTES"} onClick={() => setVista("PENDIENTES")}>
-          A concretar · {pendientes.length}
+          A concretar · {grupos.length} cliente(s)
         </Tab>
         <Tab active={vista === "CONCRETADAS"} onClick={() => setVista("CONCRETADAS")}>
           Concretadas · {concretadas.length}
@@ -218,95 +302,78 @@ export function Ventas() {
           <table className="w-full text-sm">
             <thead className="bg-paper border-b border-border text-left text-ink-muted">
               <tr>
-                <th className="px-4 py-2.5 font-medium">Carta</th>
-                <th className="px-4 py-2.5 font-medium">Comprador</th>
-                <th className="px-4 py-2.5 font-medium">Precio acordado</th>
-                <th className="px-4 py-2.5 font-medium">Fecha</th>
+                <th className="px-4 py-2.5 font-medium">Cliente</th>
+                <th className="px-4 py-2.5 font-medium">Cartas</th>
+                <th className="px-4 py-2.5 font-medium">Total a cobrar</th>
+                <th className="px-4 py-2.5 font-medium">Esperando desde</th>
                 <th className="px-4 py-2.5 font-medium text-right">Acciones</th>
               </tr>
             </thead>
             <tbody>
-              {pendientes.length === 0 && (
+              {grupos.length === 0 && (
                 <tr>
                   <td colSpan={5} className="px-4 py-8 text-center text-ink-muted">
-                    No hay cartas esperando pago.
+                    No hay clientes con cartas esperando pago.
                   </td>
                 </tr>
               )}
-              {pendientes.flatMap((s) =>
-                filasDe(s).map((f) => (
-                  <tr key={f.key} className="border-b border-border last:border-0">
-                    <td className="px-4 py-2.5">
-                      <div>{f.titulo}</div>
-                      <div className="text-xs text-ink-muted truncate max-w-md" title={f.detalle}>
-                        {f.detalle}
-                      </div>
-                    </td>
-                    <td className="px-4 py-2.5">
-                      <div>
-                        {s.customer?.name ?? s.buyerName ?? "—"}
-                        {s.customer?.blocked && (
-                          <span className="ml-2 text-xs bg-negative-soft text-negative px-1.5 py-0.5 rounded">
-                            bloqueado
+              {grupos.map((g) => (
+                <tr key={g.key} className="border-b border-border last:border-0">
+                  <td className="px-4 py-2.5">
+                    <div>
+                      {g.nombre}
+                      {g.blocked && (
+                        <span className="ml-2 text-xs bg-negative-soft text-negative px-1.5 py-0.5 rounded">
+                          bloqueado
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-ink-muted">{g.contacto ?? "sin contacto"}</div>
+                  </td>
+                  <td className="px-4 py-2.5 whitespace-nowrap">
+                    <div>{g.cartas}</div>
+                    {g.ventas.length > 1 && (
+                      <div className="text-xs text-ink-muted">en {g.ventas.length} ventas</div>
+                    )}
+                  </td>
+                  <td className="px-4 py-2.5 whitespace-nowrap">
+                    {g.totales.map(([moneda, monto]) => (
+                      <div key={moneda}>
+                        <span>{conMoneda(monto, moneda)}</span>
+                        {moneda !== "USD" && (
+                          <span className="text-xs text-ink-muted ml-1.5">
+                            {tasaDe(moneda)
+                              ? `≈ US$ ${(monto / tasaDe(moneda)!).toFixed(2)}`
+                              : `falta tasa ${moneda}`}
                           </span>
                         )}
                       </div>
-                      <div className="text-xs text-ink-muted">
-                        {s.customer?.contact ?? s.buyerContact ?? "sin contacto"}
-                      </div>
-                    </td>
-                    <td className="px-4 py-2.5 whitespace-nowrap">
-                      <div>
-                        {CURRENCY_SYMBOL[s.currency]} {montoExacto(f.acordado)}
-                      </div>
-                      {s.currency !== "USD" && (
-                        <div className="text-xs text-ink-muted">
-                          {tasaDe(s.currency)
-                            ? `≈ US$ ${(f.acordado / tasaDe(s.currency)!).toFixed(2)}`
-                            : `falta tasa ${s.currency}`}
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-4 py-2.5 whitespace-nowrap">
-                      {new Date(s.date).toLocaleDateString("es-AR", { timeZone: "UTC" })}
-                    </td>
-                    <td className="px-4 py-2.5 text-right whitespace-nowrap">
-                      {f.acciones && (
-                        <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            onClick={() =>
-                              setPayFor({
-                                saleId: s.id,
-                                card: f.titulo,
-                                buyer: s.customer?.name ?? s.buyerName ?? "",
-                              })
-                            }
-                            className="text-xs border border-positive/40 text-positive rounded-md px-2 py-1 hover:bg-positive-soft"
-                          >
-                            Marcar pagado
-                          </button>
-                          <button
-                            onClick={() => bloquear(s)}
-                            className="text-xs border border-border text-ink-muted rounded-md px-2 py-1 hover:border-negative/40 hover:text-negative"
-                            title="El comprador no cumplió: bloquearlo y liberar sus cartas reservadas"
-                          >
-                            Bloquear
-                          </button>
-                          <button
-                            onClick={() => anular(s.id)}
-                            className="text-ink-muted hover:text-negative px-1"
-                            title="Anular venta"
-                          >
-                            ✕
-                          </button>
-                        </div>
-                      )}
-                    </td>
-                  </tr>
-                ))
-              )}
+                    ))}
+                  </td>
+                  <td className="px-4 py-2.5 whitespace-nowrap">
+                    {new Date(g.desde).toLocaleDateString("es-AR", { timeZone: "UTC" })}
+                  </td>
+                  <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                    <div className="flex items-center justify-end gap-1.5">
+                      <button
+                        onClick={() => setVerDetalle(g.key)}
+                        className="text-xs border border-gold-soft text-gold-dark rounded-md px-2 py-1 hover:bg-gold-soft/40"
+                      >
+                        Ver detalle
+                      </button>
+                      <button
+                        onClick={() => bloquear(g)}
+                        className="text-xs border border-border text-ink-muted rounded-md px-2 py-1 hover:border-negative/40 hover:text-negative"
+                        title="El comprador no cumplió: bloquearlo y liberar sus cartas reservadas"
+                      >
+                        Bloquear
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
             </tbody>
-            {pendientes.length > 0 && (
+            {grupos.length > 0 && (
               <tfoot className="bg-paper border-t border-border">
                 <tr>
                   <td colSpan={2} className="px-4 py-3 font-medium">
@@ -389,6 +456,28 @@ export function Ventas() {
         </div>
       )}
 
+      {grupoDetalle && (
+        <DetalleCliente
+          grupo={grupoDetalle}
+          tasaDe={tasaDe}
+          onClose={() => setVerDetalle(null)}
+          onCobrar={(sale, fila) =>
+            setPayFor({ saleId: sale.id, card: fila.titulo, buyer: grupoDetalle.nombre })
+          }
+          onAnular={anular}
+          onAvisar={() => setAvisarA(grupoDetalle.key)}
+        />
+      )}
+
+      {grupoAviso && (
+        <AvisoModal
+          cliente={grupoAviso.nombre}
+          contacto={grupoAviso.contacto}
+          lineas={lineasDeAviso(grupoAviso)}
+          onClose={() => setAvisarA(null)}
+        />
+      )}
+
       {payFor && (
         <PayModal
           card={payFor.card}
@@ -403,6 +492,122 @@ export function Ventas() {
         />
       )}
     </div>
+  );
+}
+
+/**
+ * El pedido completo de un cliente: qué cartas tiene reservadas, a cuánto cada
+ * una y cuánto suma. Desde acá se le avisa por WhatsApp, se registra el pago de
+ * cada venta o se anula.
+ */
+function DetalleCliente({
+  grupo,
+  tasaDe,
+  onClose,
+  onCobrar,
+  onAnular,
+  onAvisar,
+}: {
+  grupo: GrupoCliente;
+  tasaDe: (moneda: Currency) => number | null;
+  onClose: () => void;
+  onCobrar: (sale: SaleRow, fila: Fila) => void;
+  onAnular: (saleId: string) => void;
+  onAvisar: () => void;
+}) {
+  const telefono = telefonoWhatsapp(grupo.contacto);
+
+  return (
+    <Modal title={`Pedido de ${grupo.nombre}`} onClose={onClose} wide>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-muted mb-3">
+        <span>{grupo.contacto ?? "sin contacto"}</span>
+        <span>
+          {grupo.cartas} carta(s) en {grupo.ventas.length} venta(s)
+        </span>
+        <span>
+          Esperando desde {new Date(grupo.desde).toLocaleDateString("es-AR", { timeZone: "UTC" })}
+        </span>
+        {grupo.blocked && (
+          <span className="bg-negative-soft text-negative px-1.5 py-0.5 rounded">bloqueado</span>
+        )}
+      </div>
+
+      <div className="space-y-3">
+        {grupo.ventas.map((s) => {
+          const filas = filasDe(s);
+          const total = filas.reduce((a, f) => a + f.acordado, 0);
+          return (
+            <div key={s.id} className="border border-border rounded-lg overflow-hidden">
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-paper px-3 py-2 border-b border-border">
+                <span className="text-xs text-ink-muted">
+                  Venta del {new Date(s.date).toLocaleDateString("es-AR", { timeZone: "UTC" })} ·{" "}
+                  {conMoneda(total, s.currency)}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    onClick={() => onCobrar(s, filas[0])}
+                    className="text-xs border border-positive/40 text-positive rounded-md px-2 py-1 hover:bg-positive-soft"
+                  >
+                    Marcar pagado
+                  </button>
+                  <button
+                    onClick={() => onAnular(s.id)}
+                    className="text-xs border border-border text-ink-muted rounded-md px-2 py-1 hover:border-negative/40 hover:text-negative"
+                    title="Anular esta venta"
+                  >
+                    Anular
+                  </button>
+                </div>
+              </div>
+              <table className="w-full text-sm">
+                <tbody>
+                  {filas.map((f) => (
+                    <tr key={f.key} className="border-b border-border last:border-0">
+                      <td className="px-3 py-2">
+                        <div>{f.titulo}</div>
+                        <div className="text-xs text-ink-muted">{f.detalle}</div>
+                      </td>
+                      <td className="px-3 py-2 text-right whitespace-nowrap align-top">
+                        <div>{conMoneda(f.acordado, s.currency)}</div>
+                        {s.currency !== "USD" && (
+                          <div className="text-xs text-ink-muted">
+                            {tasaDe(s.currency)
+                              ? `≈ US$ ${(f.acordado / tasaDe(s.currency)!).toFixed(2)}`
+                              : `falta tasa ${s.currency}`}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border mt-4 pt-3">
+        <span className="font-medium">
+          Total: {grupo.totales.map(([moneda, monto]) => conMoneda(monto, moneda)).join(" + ")}
+        </span>
+        <div className="flex items-center gap-2">
+          <button onClick={onClose} className="text-sm px-4 py-2 rounded-md border border-border hover:bg-paper">
+            Cerrar
+          </button>
+          <button
+            onClick={onAvisar}
+            className="text-sm px-4 py-2 rounded-md bg-ink text-white font-medium hover:bg-ink-soft"
+            title={
+              telefono
+                ? "Arma el listado y lo abre en WhatsApp"
+                : "Arma el listado; vas a tener que escribir el teléfono"
+            }
+          >
+            Avisar por WhatsApp
+          </button>
+        </div>
+      </div>
+    </Modal>
   );
 }
 
