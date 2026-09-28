@@ -5,6 +5,7 @@ import {
   CIERRE_DEFAULT,
   conMoneda,
   ENTREGA_DEFAULT,
+  fechaEntregaTexto,
   linkWhatsapp,
   saludoPara,
   telefonoWhatsapp,
@@ -55,6 +56,9 @@ export function AvisoModal({
   const [entrega, setEntrega] = useState(() => recordado(RECORDADO.entrega, ENTREGA_DEFAULT));
   const [cierre, setCierre] = useState(() => recordado(RECORDADO.cierre, CIERRE_DEFAULT));
   const [conDetalle, setConDetalle] = useState(true);
+  // Sin fecha por defecto, para no mandar un día equivocado sin querer: hasta
+  // que se cargue, el mensaje simplemente no dice cuándo se entrega.
+  const [fecha, setFecha] = useState("");
   // El pedido queda congelado al abrir el aviso: si la página se refresca por
   // detrás (por ejemplo al cobrar otra venta), el texto escrito no se pierde.
   const [items] = useState(lineas);
@@ -63,7 +67,8 @@ export function AvisoModal({
   // último paso. Volver a tocar un campo lo rearma y descarta esa edición.
   const [editado, setEditado] = useState<string | null>(null);
   const [copiado, setCopiado] = useState(false);
-  const texto = editado ?? armarMensaje({ lineas: items, saludo, entrega, cierre, conDetalle });
+  const texto =
+    editado ?? armarMensaje({ lineas: items, saludo, entrega, fecha, cierre, conDetalle });
 
   const cls =
     "border border-border rounded-md px-3 py-2 text-sm w-full focus:outline-none focus:ring-2 focus:ring-gold/40";
@@ -81,7 +86,10 @@ export function AvisoModal({
   }
 
   function abrirWhatsapp() {
-    window.open(linkWhatsapp(telefono, texto), "_blank", "noopener,noreferrer");
+    // Navegar al link en vez de window.open: el navegador ve que es un enlace
+    // de otra aplicación, se lo pasa a WhatsApp y deja la página como está. Con
+    // window.open quedaba una pestaña en blanco dando vueltas.
+    window.location.href = linkWhatsapp(telefono, texto);
   }
 
   return (
@@ -99,18 +107,35 @@ export function AvisoModal({
               }}
             />
           </div>
-          <div>
-            <label className="text-xs text-ink-muted block mb-1">Quién lo entrega</label>
-            <input
-              className={cls}
-              value={entrega}
-              placeholder="Nadie (no se menciona)"
-              onChange={(e) => {
-                setEditado(null);
-                setEntrega(e.target.value);
-                recordar(RECORDADO.entrega, e.target.value);
-              }}
-            />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div>
+              <label className="text-xs text-ink-muted block mb-1">Quién lo entrega</label>
+              <input
+                className={cls}
+                value={entrega}
+                placeholder="Nadie (no se menciona)"
+                onChange={(e) => {
+                  setEditado(null);
+                  setEntrega(e.target.value);
+                  recordar(RECORDADO.entrega, e.target.value);
+                }}
+              />
+            </div>
+            <div>
+              <label className="text-xs text-ink-muted block mb-1">Cuándo lo entrega</label>
+              <input
+                className={cls}
+                type="date"
+                value={fecha}
+                onChange={(e) => {
+                  setEditado(null);
+                  setFecha(e.target.value);
+                }}
+              />
+              <p className="text-xs text-ink-muted mt-1">
+                {fecha ? `Se lee "el ${fechaEntregaTexto(fecha)}".` : "Sin fecha no se menciona."}
+              </p>
+            </div>
           </div>
           <div>
             <label className="text-xs text-ink-muted block mb-1">Cierre</label>
@@ -149,7 +174,7 @@ export function AvisoModal({
                 ? contacto
                   ? `El contacto anotado ("${contacto}") no parece un teléfono: escribilo con código de país.`
                   : "Este cliente no tiene teléfono anotado: escribilo con código de país."
-                : `Se abre el chat con +${telefono.replace(/\D/g, "")}.`}
+                : `Abre el chat con +${telefono.replace(/\D/g, "")} en la aplicación de WhatsApp.`}
             </p>
           </div>
           <div className="text-xs text-ink-muted border-t border-border pt-2">
@@ -187,7 +212,7 @@ export function AvisoModal({
           onClick={abrirWhatsapp}
           disabled={sinTelefono}
           className="text-sm px-4 py-2 rounded-md bg-ink text-white font-medium hover:bg-ink-soft disabled:opacity-50"
-          title={sinTelefono ? "Falta el teléfono del cliente" : "Abre WhatsApp con el mensaje escrito"}
+          title={sinTelefono ? "Falta el teléfono del cliente" : "Abre la aplicación de WhatsApp con el mensaje escrito"}
         >
           Abrir WhatsApp
         </button>

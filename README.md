@@ -53,5 +53,5 @@ Dashboard, Estadísticas, Inventario, Compras, Envíos, Ventas, Gastos, Vendedor
 
 - **Compras**: carga rápida de cartas por vendedor/tanda, con selectores contextuales de colección/insert/paralela basados en un checklist de referencia, y categoría fija (Fútbol, Básquet, Pokémon, Tenis, Fórmula 1, Otros).
 - **Inventario**: filtro por tipo, estado, jugador, categoría, colección, insert y paralela.
-- **Ventas**: las cartas a concretar se agrupan por cliente (un renglón por cliente, no por carta). Desde "Ver detalle" se ve todo lo que compró con el precio de cada carta y el total, se registra el pago o se anula, y con "Avisar por WhatsApp" se arma el listado del pedido —cartas, montos, total y quién lo entrega—, se puede editar el texto y se abre el chat del cliente con el mensaje ya escrito.
+- **Ventas**: las cartas a concretar se agrupan por cliente (un renglón por cliente, no por carta). Desde "Ver detalle" se ve todo lo que compró con el precio de cada carta y el total, se registra el pago o se anula, y con "Avisar por WhatsApp" se arma el listado del pedido —cartas, montos, total, y quién lo entrega y cuándo—, se puede editar el texto y se abre el chat del cliente en la aplicación de WhatsApp con el mensaje ya escrito.
 - **Estadísticas**: resumen mensual de compras, ventas, gastos y ganancia neta.
