@@ -3,6 +3,7 @@ import { api } from "../api/client";
 import type { Customer } from "../api/types";
 import { TopBar } from "../components/TopBar";
 import { Modal } from "../components/Modal";
+import { telefonoWhatsapp } from "../aviso";
 
 interface CustomerDetail {
   id: string;
@@ -130,19 +131,25 @@ export function Clientes() {
         subtitle={`${customers.length} clientes${bloqueados > 0 ? ` · ${bloqueados} bloqueado(s)` : ""}`}
       />
 
-      <form onSubmit={crear} className="flex flex-col sm:flex-row sm:flex-wrap gap-3 mb-2">
+      <form
+        onSubmit={crear}
+        className="flex flex-col sm:flex-row sm:flex-wrap sm:items-start gap-3 mb-2"
+      >
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="Nombre"
           className="border border-border rounded-md px-3 py-2 text-sm bg-surface w-full sm:w-64"
         />
-        <input
-          value={contact}
-          onChange={(e) => setContact(e.target.value)}
-          placeholder="Contacto (opcional)"
-          className="border border-border rounded-md px-3 py-2 text-sm bg-surface w-full sm:w-64"
-        />
+        <div className="w-full sm:w-64">
+          <input
+            value={contact}
+            onChange={(e) => setContact(e.target.value)}
+            placeholder="Contacto (opcional)"
+            className="border border-border rounded-md px-3 py-2 text-sm bg-surface w-full"
+          />
+          <PistaWhatsapp contacto={contact} />
+        </div>
         <button className="bg-ink text-white rounded-md px-4 py-2 text-sm font-medium hover:bg-ink-soft">
           Agregar cliente
         </button>
@@ -259,6 +266,7 @@ export function Clientes() {
                 onChange={(e) => setEditing({ ...editing, contact: e.target.value })}
                 className="mt-1 w-full border border-border rounded-md px-3 py-2 text-sm bg-surface"
               />
+              <PistaWhatsapp contacto={editing.contact ?? ""} />
             </label>
             <div className="flex justify-end gap-2 pt-2">
               <button
@@ -278,6 +286,24 @@ export function Clientes() {
 
       {historial && <HistorialModal detalle={historial} onClose={() => setHistorial(null)} />}
     </div>
+  );
+}
+
+/**
+ * Cómo va a quedar el contacto a la hora de avisarle por WhatsApp desde
+ * Ventas. Se ve mientras se escribe, así un número mal cargado se nota acá y
+ * no recién cuando hay que mandar el listado del pedido.
+ */
+function PistaWhatsapp({ contacto }: { contacto: string }) {
+  if (!contacto.trim()) return null;
+  const telefono = telefonoWhatsapp(contacto);
+  return telefono ? (
+    <p className="text-xs text-positive mt-1">WhatsApp: +{telefono}</p>
+  ) : (
+    <p className="text-xs text-ink-muted mt-1">
+      No se entiende como teléfono, así que no vas a poder avisarle por WhatsApp desde Ventas. Si es
+      del exterior, escribilo con el + y el código de país.
+    </p>
   );
 }
 
