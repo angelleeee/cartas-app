@@ -4,6 +4,7 @@ import type { Currency, Customer } from "../api/types";
 import { Modal } from "./Modal";
 import { ComboBox } from "./ComboBox";
 import { CURRENCY_SYMBOL } from "../format";
+import { CampoContacto } from "./CampoContacto";
 
 // Lo necesario para mostrar a qué precio se compró la carta.
 interface ProductDetail {
@@ -136,7 +137,11 @@ export function SellModal({
             </p>
           )}
         </div>
-        <input className={cls} placeholder="WhatsApp / contacto (opcional)" value={buyerContact} onChange={(e) => setBuyerContact(e.target.value)} />
+        <CampoContacto
+          valor={buyerContact}
+          onChange={setBuyerContact}
+          placeholder="WhatsApp / contacto (opcional)"
+        />
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
           <input className={`${cls} col-span-1`} type="number" step="any" placeholder="Monto" value={amount} onChange={(e) => setAmount(e.target.value)} />
           <select className={cls} value={currency} onChange={(e) => setCurrency(e.target.value as Currency)}>
