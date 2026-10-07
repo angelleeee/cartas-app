@@ -11,6 +11,7 @@ export const expensesRouter = Router();
 // Tipos que admiten "gastos adicionales" (el envío más sus extras).
 const CON_GASTOS_ADICIONALES: ExpenseCategory[] = [
   ExpenseCategory.ENVIO_MARITIMO,
+  ExpenseCategory.ENVIO_CHINA_ARGENTINA,
   ExpenseCategory.ENVIO_DEPOSITO_COURIER,
 ];
 
@@ -56,7 +57,7 @@ expensesRouter.post(
     if (category === ExpenseCategory.CARDHOBBY && !sellerId) {
       throw httpError(400, "Elegí el vendedor de Card Hobby.");
     }
-    // Los gastos adicionales solo aplican a los dos tipos de envío. Se ignora
+    // Los gastos adicionales solo aplican a los tipos de envío. Se ignora
     // cualquier fila vacía o sin monto.
     const adicionales = CON_GASTOS_ADICIONALES.includes(category)
       ? extrasBody

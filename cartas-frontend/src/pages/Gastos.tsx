@@ -34,16 +34,17 @@ interface ExtraDraft {
 let nextExtraUid = 1;
 const newExtra = (): ExtraDraft => ({ uid: nextExtraUid++, description: "", amount: "" });
 
-// Los 4 tipos de gasto que se pueden elegir. Es una lista cerrada.
+// Los tipos de gasto que se pueden elegir. Es una lista cerrada.
 const TIPOS = [
   { value: "CARDHOBBY", label: "Card Hobby (envío de compras)" },
   { value: "ENVIO_MARITIMO", label: "Envío marítimo" },
+  { value: "ENVIO_CHINA_ARGENTINA", label: "Envío de China a Argentina" },
   { value: "ENVIO_DEPOSITO_COURIER", label: "Envío de depósito a courier" },
   { value: "PAGINA_AMARILLA", label: "Página amarilla" },
 ] as const;
 
-// Solo estos dos admiten gastos adicionales además del costo del envío.
-const CON_GASTOS_ADICIONALES = ["ENVIO_MARITIMO", "ENVIO_DEPOSITO_COURIER"];
+// Solo los envíos admiten gastos adicionales además del costo del envío.
+const CON_GASTOS_ADICIONALES = ["ENVIO_MARITIMO", "ENVIO_CHINA_ARGENTINA", "ENVIO_DEPOSITO_COURIER"];
 
 const tipoLabel = (c: string) =>
   TIPOS.find((t) => t.value === c)?.label ??

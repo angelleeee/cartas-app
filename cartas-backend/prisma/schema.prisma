@@ -59,15 +59,15 @@ enum Currency {
 }
 
 enum ExpenseCategory {
-  // --- Los 4 tipos que se eligen hoy en Gastos ---
+  // --- Los tipos que se eligen hoy en Gastos ---
   CARDHOBBY // envío de las compras hechas en Card Hobby (por vendedor, se distribuye entre las cartas)
   ENVIO_MARITIMO // envío marítimo a Argentina
+  ENVIO_CHINA_ARGENTINA // envío de China a Argentina
   ENVIO_DEPOSITO_COURIER // del depósito al lugar del courier
   PAGINA_AMARILLA
   USO_PERSONAL // no es un tipo elegible: lo marca el check "uso personal"
 
   // --- Valores heredados: se mantienen por los gastos ya cargados ---
-  ENVIO_CHINA_ARGENTINA
   ENVIO_DENTRO_CHINA
   COURIER
   ADUANA
@@ -295,7 +295,7 @@ model Expense {
   description   String?
   amount        Decimal         @db.Decimal(14, 4)
   // Gastos adicionales del envío, cada uno con su descripción (solo para
-  // ENVIO_MARITIMO y ENVIO_DEPOSITO_COURIER). Van incluidos en amountUsd.
+  // ENVIO_MARITIMO, ENVIO_CHINA_ARGENTINA y ENVIO_DEPOSITO_COURIER). Van incluidos en amountUsd.
   extras        ExpenseExtra[]
   currency      Currency
   exchangeRate  Decimal?        @db.Decimal(14, 6)
