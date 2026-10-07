@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api/client";
-import type { StatsResponse } from "../api/types";
+import type { StatsResponse, StatsVista } from "../api/types";
 import { TopBar } from "../components/TopBar";
 
 const usd = (n: number) => `US$ ${n.toLocaleString("es-AR", { maximumFractionDigits: 2 })}`;
@@ -14,6 +14,7 @@ const monthLabel = (m: string) => {
 export function Estadisticas() {
   const [month, setMonth] = useState(new Date().toISOString().slice(0, 7));
   const [sport, setSport] = useState("");
+  const [vista, setVista] = useState<StatsVista>("compra");
   const [sportOptions, setSportOptions] = useState<string[]>([]);
   const [data, setData] = useState<StatsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -23,13 +24,13 @@ export function Estadisticas() {
   }, []);
 
   useEffect(() => {
-    const qs = new URLSearchParams({ month });
+    const qs = new URLSearchParams({ month, vista });
     if (sport) qs.set("sport", sport);
     api
       .get<StatsResponse>(`/stats?${qs.toString()}`)
       .then(setData)
       .catch((e) => setError(e.message));
-  }, [month, sport]);
+  }, [month, sport, vista]);
 
   const chartMax = useMemo(() => {
     if (!data) return 1;
@@ -68,7 +69,17 @@ export function Estadisticas() {
             limpiar
           </button>
         )}
+        <label className="text-sm text-ink-muted sm:ml-2">Contar por</label>
+        <select value={vista} onChange={(e) => setVista(e.target.value as StatsVista)} className={inputCls}>
+          <option value="compra">Mes de compra</option>
+          <option value="caja">Mes en que pasó</option>
+        </select>
       </div>
+      <p className="text-xs text-ink-muted -mt-3 mb-5">
+        {vista === "compra"
+          ? "Las ventas y los envíos repartidos entre cartas cuentan en el mes en que se compró cada carta. Los envíos grandes, en el mes en que se pagaron."
+          : "Cada venta cuenta en el mes en que se cobró y cada gasto en el mes en que se pagó."}
+      </p>
 
       {data && (
         <>

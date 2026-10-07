@@ -22,7 +22,14 @@ export const ENVIO_CATEGORIES = new Set<string>([
 ]);
 
 /**
- * GET /stats?month=YYYY-MM&sport=NBA&months=12
+ * GET /stats?month=YYYY-MM&sport=NBA&months=12&vista=compra|caja
+ *
+ * Vistas (a qué mes va cada cosa):
+ *  - compra (por defecto): como "por pedido". Las ventas, su ganancia y lo
+ *    repartido de cada gasto entre las cartas van al mes en que se COMPRÓ la
+ *    carta. Lo que no está repartido (envíos grandes, etc.) va al mes del gasto.
+ *  - caja: cada cosa en el mes en que pasó (venta cuando se cobró, gasto
+ *    cuando se pagó).
  *
  * Devuelve todo lo necesario para la pantalla de estadísticas:
  *  - series: totales por mes (últimos N meses) para el gráfico
@@ -41,10 +48,12 @@ statsRouter.get(
     const sport = (req.query.sport as string)?.trim() || null;
     const monthsBack = Math.min(Math.max(Number(req.query.months) || 12, 1), 36);
     const selMonth = (req.query.month as string) || monthKey(new Date());
+    const vista = req.query.vista === "caja" ? "caja" : "compra";
 
     const [purchaseItems, saleItems, expenses, lotes] = await Promise.all([
       prisma.purchaseItem.findMany({
         select: {
+          productId: true,
           quantity: true,
           unitPriceUsd: true,
           unitPriceOriginal: true,
@@ -54,6 +63,7 @@ statsRouter.get(
       }),
       prisma.saleItem.findMany({
         select: {
+          productId: true,
           quantity: true,
           unitPriceUsd: true,
           unitPriceOriginal: true,
@@ -74,7 +84,7 @@ statsRouter.get(
           product: { select: { sport: true } },
           // Parte del gasto ya repartida sobre cartas: entra en el costo real
           // de cada carta, así que NO se puede volver a restar en la ganancia.
-          distributions: { select: { assignedCostUsd: true } },
+          distributions: { select: { productId: true, assignedCostUsd: true } },
         },
       }),
       prisma.purchase.findMany({
@@ -96,6 +106,51 @@ statsRouter.get(
     // imputa al mes en que efectivamente pagó (paidDate), no al de la seña.
     const salePaid = (si: (typeof saleItems)[number]) => si.sale.status !== "PENDIENTE";
     const saleDate = (si: (typeof saleItems)[number]) => si.sale.paidDate ?? si.sale.date;
+
+    // Mes de compra de cada carta (si se compró más de una vez, la primera).
+    const compraDe = new Map<string, Date>();
+    for (const pi of purchaseItems) {
+      const prev = compraDe.get(pi.productId);
+      if (!prev || pi.purchase.date < prev) compraDe.set(pi.productId, pi.purchase.date);
+    }
+    // En la vista "compra" una venta va al mes en que se compró la carta; si
+    // la carta no tiene compra cargada, al mes en que se cobró.
+    const saleMonth = (si: (typeof saleItems)[number]) => {
+      const compra = vista === "compra" ? compraDe.get(si.productId) : undefined;
+      return monthKey(compra ?? saleDate(si));
+    };
+
+    // Cuánto de un gasto ya está dentro del costo real de las cartas: lo que se
+    // repartió entre ellas, o todo el gasto si está atado a una carta.
+    const imputadoUsd = (e: (typeof expenses)[number]) => {
+      const repartido = e.distributions.reduce((acc, d) => acc + Number(d.assignedCostUsd), 0);
+      return e.productId ? Number(e.amountUsd) : Math.min(repartido, Number(e.amountUsd));
+    };
+
+    // Parte un gasto en los meses a los que va. En la vista "caja" va entero al
+    // mes del gasto. En la vista "compra", lo atado a una carta o repartido
+    // entre cartas va al mes de compra de cada carta, y el resto al del gasto.
+    type Parte = { month: string; usd: number; imputadoUsd: number };
+    const partesDe = (e: (typeof expenses)[number]): Parte[] => {
+      const total = Number(e.amountUsd);
+      const mesGasto = monthKey(e.date);
+      if (vista === "caja") return [{ month: mesGasto, usd: total, imputadoUsd: imputadoUsd(e) }];
+      const mesDe = (productId: string) => {
+        const compra = compraDe.get(productId);
+        return compra ? monthKey(compra) : mesGasto;
+      };
+      if (e.productId) return [{ month: mesDe(e.productId), usd: total, imputadoUsd: total }];
+      const partes: Parte[] = [];
+      let resto = total;
+      for (const d of e.distributions) {
+        const usd = Math.min(Number(d.assignedCostUsd), resto);
+        if (usd <= 0) continue;
+        partes.push({ month: mesDe(d.productId), usd, imputadoUsd: usd });
+        resto -= usd;
+      }
+      if (resto > 0) partes.push({ month: mesGasto, usd: resto, imputadoUsd: 0 });
+      return partes;
+    };
 
     // ---- Lista de meses (claves) del período, más viejo primero ----
     const now = new Date();
@@ -147,23 +202,19 @@ statsRouter.get(
     }
     for (const si of saleItems) {
       if (!salePaid(si) || !sportMatch(si.product?.sport)) continue;
-      const b = ensure(monthKey(saleDate(si)));
+      const b = ensure(saleMonth(si));
       b.ventasUsd += si.quantity * Number(si.unitPriceUsd);
       b.gananciaUsd += Number(si.profitUsd);
     }
-    // Cuánto de un gasto ya está dentro del costo real de las cartas: lo que se
-    // repartió entre ellas, o todo el gasto si está atado a una carta.
-    const imputadoUsd = (e: (typeof expenses)[number]) => {
-      const repartido = e.distributions.reduce((acc, d) => acc + Number(d.assignedCostUsd), 0);
-      return e.productId ? Number(e.amountUsd) : Math.min(repartido, Number(e.amountUsd));
-    };
 
     for (const e of expenses) {
       // Si hay filtro de deporte, solo cuentan gastos atados a un producto de ese deporte.
       if (sport && !sportMatch(e.product?.sport)) continue;
-      const b = ensure(monthKey(e.date));
-      b.gastosUsd += Number(e.amountUsd);
-      b.gastosImputadosUsd += imputadoUsd(e);
+      for (const p of partesDe(e)) {
+        const b = ensure(p.month);
+        b.gastosUsd += p.usd;
+        b.gastosImputadosUsd += p.imputadoUsd;
+      }
     }
 
     // Gasto total del mes = compras (cartas y lotes) + todos los gastos
@@ -211,7 +262,7 @@ statsRouter.get(
       c.unidadesCompradas += pi.quantity;
     }
     for (const si of saleItems) {
-      if (!salePaid(si) || monthKey(saleDate(si)) !== selMonth) continue;
+      if (!salePaid(si) || saleMonth(si) !== selMonth) continue;
       const c = catEnsure(si.product?.sport || "Sin categoría");
       c.ventasUsd += si.quantity * Number(si.unitPriceUsd);
       c.gananciaUsd += Number(si.profitUsd);
@@ -232,12 +283,16 @@ statsRouter.get(
     const expMap: Record<string, { usd: number; cny: number }> = {};
     let enviosUsd = 0;
     for (const e of expenses) {
-      if (monthKey(e.date) !== selMonth) continue;
       if (sport && !sportMatch(e.product?.sport)) continue;
+      const usd = partesDe(e)
+        .filter((p) => p.month === selMonth)
+        .reduce((acc, p) => acc + p.usd, 0);
+      if (usd <= 0) continue;
       const row = (expMap[e.category] ??= { usd: 0, cny: 0 });
-      row.usd += Number(e.amountUsd);
-      if (e.currency === "CNY") row.cny += Number(e.amount);
-      if (ENVIO_CATEGORIES.has(e.category)) enviosUsd += Number(e.amountUsd);
+      row.usd += usd;
+      // Los yuanes van en la misma proporción que la parte del gasto de este mes.
+      if (e.currency === "CNY" && Number(e.amountUsd) > 0) row.cny += (Number(e.amount) * usd) / Number(e.amountUsd);
+      if (ENVIO_CATEGORIES.has(e.category)) enviosUsd += usd;
     }
     const gastosPorCategoria = Object.entries(expMap)
       .map(([category, v]) => ({ category, usd: r2(v.usd), cny: r2(v.cny) }))
@@ -245,7 +300,7 @@ statsRouter.get(
 
     // "Por cobrar" vive en Ventas -> A concretar, no se duplica acá.
     res.json({
-      filtro: { month: selMonth, sport },
+      filtro: { month: selMonth, sport, vista },
       series,
       mes: { ...mes, enviosUsd: r2(enviosUsd) },
       porCategoria,

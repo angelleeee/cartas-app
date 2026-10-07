@@ -24,6 +24,10 @@ export type SaleChannel = "INSTAGRAM" | "WHATSAPP" | "MERCADO_LIBRE" | "PRESENCI
 
 // Categorías fijas de cartas (se guardan en Product.sport). Se usan tanto
 // para el selector de carga como para el filtro de inventario.
+// A qué mes van las ventas y los gastos en Estadísticas: al de compra de la
+// carta ("por pedido") o al mes en que pasó cada cosa.
+export type StatsVista = "compra" | "caja";
+
 export const CARD_CATEGORIES = ["Fútbol", "Básquet", "Pokémon", "Tenis", "Fórmula 1", "Otros"] as const;
 export type CardCategory = (typeof CARD_CATEGORIES)[number];
 
@@ -112,7 +116,7 @@ export interface StatsMonthPoint {
 }
 
 export interface StatsResponse {
-  filtro: { month: string; sport: string | null };
+  filtro: { month: string; sport: string | null; vista: StatsVista };
   series: StatsMonthPoint[];
   mes: {
     month: string;
