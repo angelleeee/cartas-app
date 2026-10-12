@@ -55,3 +55,14 @@ Dashboard, Estadísticas, Inventario, Compras, Envíos, Ventas, Gastos, Vendedor
 - **Inventario**: filtro por tipo, estado, jugador, categoría, colección, insert y paralela.
 - **Ventas**: las cartas a concretar se agrupan por cliente (un renglón por cliente, no por carta). Desde "Ver detalle" se ve todo lo que compró con el precio de cada carta y el total, se registra el pago o se anula, y con "Avisar por WhatsApp" se arma el listado del pedido —cartas, montos, total, y quién lo entrega y cuándo—, se puede editar el texto y se abre el chat del cliente en la aplicación de WhatsApp con el mensaje ya escrito.
 - **Estadísticas**: resumen mensual de compras, ventas, gastos y ganancia neta.
+- **Exportar a Google Sheets** (desde Inventario): elegís un mes y las cartas compradas ese mes —con colección, insert, paralela, estado, costo real y venta— se guardan en una planilla propia, "Inventario cartas 2026-10", dentro de la carpeta *Cartas - Exportaciones* de tu Drive. Volver a exportar el mismo mes actualiza esa misma planilla.
+
+### Configurar Google Sheets (una sola vez)
+
+La planilla la crea un Apps Script que corre con tu cuenta de Google (una cuenta de servicio no puede crear planillas: no tiene espacio en Drive).
+
+1. Entrá a [script.google.com](https://script.google.com/), creá un proyecto nuevo y pegá el contenido de `cartas-backend/google-apps-script/Exportar.gs`.
+2. *Implementar → Nueva implementación → Aplicación web*, con "Ejecutar como: Yo" y "Quién tiene acceso: Cualquier usuario". Autorizá el acceso a Drive y Sheets cuando lo pida.
+3. Copiá la URL de la aplicación web (termina en `/exec`) en `GOOGLE_SCRIPT_URL` de `cartas-backend/.env` y reiniciá la API. Esa URL hace de contraseña: quien la tenga puede crear planillas en la carpeta, así que no la compartas.
+
+Si después cambiás el script, hay que publicar una versión nueva (*Implementar → Administrar implementaciones → Editar → Versión nueva*) para que la URL use el código nuevo.

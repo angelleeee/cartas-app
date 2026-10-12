@@ -6,6 +6,7 @@ import { TopBar } from "../components/TopBar";
 import { ComboBox } from "../components/ComboBox";
 import { SellModal } from "../components/SellModal";
 import { PayModal } from "../components/PayModal";
+import { ExportSheetsModal } from "../components/ExportSheetsModal";
 import { montoExacto } from "../format";
 
 const STATUS_LABEL: Record<ProductStatus, string> = {
@@ -49,6 +50,7 @@ export function Inventario() {
   const [sellFor, setSellFor] = useState<{ productId: string; card: string } | null>(null);
   const [payFor, setPayFor] = useState<{ saleId: string; buyer: string; card: string } | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
+  const [exportando, setExportando] = useState(false);
 
   function load() {
     const params = new URLSearchParams();
@@ -141,6 +143,14 @@ export function Inventario() {
           loading
             ? "Cargando..."
             : `${products.length} productos · las cartas se editan desde Compras`
+        }
+        action={
+          <button
+            onClick={() => setExportando(true)}
+            className="text-sm border border-border rounded-md px-3 py-2 bg-surface hover:bg-paper"
+          >
+            Exportar a Google Sheets
+          </button>
         }
       />
 
@@ -311,6 +321,8 @@ export function Inventario() {
           }}
         />
       )}
+
+      {exportando && <ExportSheetsModal onClose={() => setExportando(false)} />}
 
       {payFor && (
         <PayModal

@@ -15,6 +15,7 @@ import { dashboardRouter } from "./routes/dashboard.routes";
 import { exchangeRouter } from "./routes/exchange.routes";
 import { checklistsRouter } from "./routes/checklists.routes";
 import { statsRouter } from "./routes/stats.routes";
+import { exportRouter } from "./routes/export.routes";
 
 const app = express();
 app.use(cors());
@@ -32,6 +33,7 @@ app.use("/dashboard", dashboardRouter);
 app.use("/exchange-rate", exchangeRouter);
 app.use("/checklists", checklistsRouter);
 app.use("/stats", statsRouter);
+app.use("/export", exportRouter);
 
 app.get("/health", (_req, res) => res.json({ ok: true }));
 
