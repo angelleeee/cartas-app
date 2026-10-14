@@ -6,6 +6,7 @@ import { Inventario } from "./pages/Inventario";
 import { Compras } from "./pages/Compras";
 import { Ventas } from "./pages/Ventas";
 import { Gastos } from "./pages/Gastos";
+import { EnviosMaritimos } from "./pages/EnviosMaritimos";
 import { Vendedores } from "./pages/Vendedores";
 import { Clientes } from "./pages/Clientes";
 
@@ -22,6 +23,7 @@ export default function App() {
             <Route path="/compras" element={<Compras />} />
             <Route path="/ventas" element={<Ventas />} />
             <Route path="/gastos" element={<Gastos />} />
+            <Route path="/envios" element={<EnviosMaritimos />} />
             <Route path="/vendedores" element={<Vendedores />} />
             <Route path="/clientes" element={<Clientes />} />
           </Routes>

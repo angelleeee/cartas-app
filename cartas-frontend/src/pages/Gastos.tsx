@@ -3,6 +3,7 @@ import { api } from "../api/client";
 import type { Currency, Seller } from "../api/types";
 import { TopBar } from "../components/TopBar";
 import { Modal } from "../components/Modal";
+import { Link } from "react-router-dom";
 
 interface ExpenseRow {
   id: string;
@@ -19,6 +20,8 @@ interface ExpenseRow {
   // Código de seguimiento del envío: se completa cuando el vendedor lo manda.
   trackingCode: string | null;
   seller: { id: string; name: string } | null;
+  // Envío marítimo al que pertenece el gasto (se carga desde Envíos marítimos).
+  shipment: { id: string; name: string } | null;
   distributions: { productId: string; assignedCostUsd: number }[];
   // Lotes sin detalle que cubre el envío (cuentan por su cantidad).
   lots: { purchase: { lotName: string | null; lotQuantity: number | null; _count: { items: number } } }[];
@@ -34,21 +37,30 @@ interface ExtraDraft {
 let nextExtraUid = 1;
 const newExtra = (): ExtraDraft => ({ uid: nextExtraUid++, description: "", amount: "" });
 
-// Los tipos de gasto que se pueden elegir. Es una lista cerrada.
+// Los tipos de gasto que se pueden elegir. Es una lista cerrada. El envío
+// marítimo no está: se anota dentro de su envío, en Envíos marítimos.
 const TIPOS = [
   { value: "CARDHOBBY", label: "Card Hobby (envío de compras)" },
-  { value: "ENVIO_MARITIMO", label: "Envío marítimo" },
   { value: "ENVIO_CHINA_ARGENTINA", label: "Envío de China a Argentina" },
   { value: "ENVIO_DEPOSITO_COURIER", label: "Envío de depósito a courier" },
   { value: "PAGINA_AMARILLA", label: "Página amarilla" },
 ] as const;
 
+// Tipos que ya no se eligen acá pero aparecen en la lista (gastos viejos o
+// cargados desde un envío marítimo).
+const OTROS_TIPOS: Record<string, string> = {
+  ENVIO_MARITIMO: "Envío marítimo",
+  EMBALAJE: "Embalaje",
+  ADUANA: "Aduana",
+  OTROS: "Otros",
+  USO_PERSONAL: "Uso personal",
+};
+
 // Solo los envíos admiten gastos adicionales además del costo del envío.
 const CON_GASTOS_ADICIONALES = ["ENVIO_MARITIMO", "ENVIO_CHINA_ARGENTINA", "ENVIO_DEPOSITO_COURIER"];
 
 const tipoLabel = (c: string) =>
-  TIPOS.find((t) => t.value === c)?.label ??
-  (c === "USO_PERSONAL" ? "Uso personal" : c.replace(/_/g, " "));
+  TIPOS.find((t) => t.value === c)?.label ?? OTROS_TIPOS[c] ?? c.replace(/_/g, " ");
 
 const CURRENCY_SYMBOL: Record<Currency, string> = { CNY: "¥", USD: "US$", ARS: "$" };
 
@@ -169,6 +181,13 @@ export function Gastos() {
   return (
     <div>
       <TopBar title="Gastos" subtitle={`Gastos del negocio: US$ ${totalNegocio.toFixed(2)}`} />
+      <p className="text-xs text-ink-muted -mt-4 mb-4">
+        Los gastos del envío marítimo (flete, embalaje, aduana...) se anotan dentro de cada envío, en{" "}
+        <Link to="/envios" className="text-gold-dark hover:underline">
+          Envíos marítimos
+        </Link>
+        .
+      </p>
 
       <form onSubmit={submit} className="bg-surface border border-border rounded-lg p-4 mb-6 space-y-3">
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
@@ -333,6 +352,11 @@ export function Gastos() {
                   {tipoLabel(e.category)}
                   {e.isPersonal && <span className="ml-2 text-xs text-ink-muted">(personal)</span>}
                   {e.seller && <div className="text-xs text-ink-muted">{e.seller.name}</div>}
+                  {e.shipment && (
+                    <Link to={`/envios?id=${e.shipment.id}`} className="block text-xs text-gold-dark hover:underline">
+                      🚢 {e.shipment.name}
+                    </Link>
+                  )}
                 </td>
                 <td className="px-4 py-2.5 text-ink-muted">
                   <div>{e.description ?? "—"}</div>

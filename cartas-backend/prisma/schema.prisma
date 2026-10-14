@@ -190,6 +190,10 @@ model Purchase {
   sellerId     String
   order        Order?             @relation(fields: [orderId], references: [id])
   orderId      String?
+  // Envío marítimo (barco) en el que viaja la compra a Argentina. Los gastos
+  // del barco se reparten entre las cartas de todas sus compras.
+  shipment     Shipment?          @relation(fields: [shipmentId], references: [id])
+  shipmentId   String?
   date         DateTime
   currency     Currency
   exchangeRate Decimal            @db.Decimal(14, 6) // a USD
@@ -217,6 +221,8 @@ model Purchase {
   lotShipping      ExpenseLot? // envío de Card Hobby que cubre al lote
 
   createdAt    DateTime           @default(now())
+
+  @@index([shipmentId])
 }
 
 model PurchaseItem {
@@ -255,7 +261,8 @@ model Shipment {
   courier            String?
   weightKg           Decimal?           @db.Decimal(10, 2)
   volume             Decimal?           @db.Decimal(10, 2)
-  shippingCost       Decimal            @db.Decimal(14, 4)
+  // Los envíos marítimos no usan este campo: sus costos son sus gastos (Expense).
+  shippingCost       Decimal            @default(0) @db.Decimal(14, 4)
   currency           Currency           @default(USD)
   exchangeRate       Decimal?           @db.Decimal(14, 6)
   otherCosts         Decimal            @default(0) @db.Decimal(14, 4)
@@ -271,6 +278,7 @@ model Shipment {
   sellerId           String?
   notes              String?
   orders             Order[]
+  purchases          Purchase[]
   distributions      ShipmentDistribution[]
   expenses           Expense[]
   createdAt          DateTime           @default(now())

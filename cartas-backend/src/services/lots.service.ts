@@ -1,6 +1,7 @@
 import { ExpenseCategory, Prisma } from "@prisma/client";
 import { round4, toUsd } from "./currency.service";
 import { httpError } from "../middleware/errorHandler";
+import { repartirEnvioMaritimo } from "./maritimo.service";
 
 type Tx = Prisma.TransactionClient;
 
@@ -159,7 +160,7 @@ export async function repartirGasto(tx: Tx, expenseId: string, sel: { productIds
 /**
  * Cuando cambian las cartas de una compra (se cargan en un lote, se quita una
  * carta, cambia la cantidad del lote), rehace el reparto de los envíos que la
- * cubren. `quitar` es la carta que se sacó (ya sin su compra).
+ * cubren (los de Card Hobby y el envío marítimo). `quitar` es la carta que se sacó (ya sin su compra).
  */
 export async function actualizarEnviosDeCompra(tx: Tx, purchaseId: string, cambios: { quitar?: string } = {}) {
   const [lote, dists] = await Promise.all([
@@ -186,4 +187,9 @@ export async function actualizarEnviosDeCompra(tx: Tx, purchaseId: string, cambi
       productIds: sel.productIds.filter((id) => id !== cambios.quitar),
     });
   }
+
+  // El envío marítimo en el que viaja la compra: sus gastos se reparten entre
+  // todas las cartas del barco, así que cambian con cada carta que entra o sale.
+  const compra = await tx.purchase.findUnique({ where: { id: purchaseId }, select: { shipmentId: true } });
+  if (compra?.shipmentId) await repartirEnvioMaritimo(tx, compra.shipmentId);
 }

@@ -8,6 +8,7 @@ const NAV = [
   { to: "/compras", label: "Compras" },
   { to: "/ventas", label: "Ventas" },
   { to: "/gastos", label: "Gastos" },
+  { to: "/envios", label: "Envíos marítimos" },
   { to: "/vendedores", label: "Vendedores" },
   { to: "/clientes", label: "Clientes" },
 ];

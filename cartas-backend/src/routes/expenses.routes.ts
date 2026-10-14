@@ -5,6 +5,7 @@ import { toUsd, round4 } from "../services/currency.service";
 import { ExpenseCategory, Prisma } from "@prisma/client";
 import { divisorLote, repartirGasto, seleccionDeGasto } from "../services/lots.service";
 import { ESTADOS_LLEGADA, esEstadoDeLlegada, marcarCompra, marcarItem } from "../services/status.service";
+import { ES_MARITIMO, repartirEnvioMaritimo } from "../services/maritimo.service";
 
 export const expensesRouter = Router();
 
@@ -14,6 +15,25 @@ const CON_GASTOS_ADICIONALES: ExpenseCategory[] = [
   ExpenseCategory.ENVIO_CHINA_ARGENTINA,
   ExpenseCategory.ENVIO_DEPOSITO_COURIER,
 ];
+
+// Tipos de gasto que se anotan dentro de un envío marítimo: los tramos del
+// viaje y lo que se paga para armarlo (embalaje, aduana u otros).
+export const GASTOS_DE_ENVIO_MARITIMO: ExpenseCategory[] = [
+  ExpenseCategory.ENVIO_MARITIMO,
+  ExpenseCategory.ENVIO_CHINA_ARGENTINA,
+  ExpenseCategory.ENVIO_DEPOSITO_COURIER,
+  ExpenseCategory.EMBALAJE,
+  ExpenseCategory.ADUANA,
+  ExpenseCategory.OTROS,
+];
+
+async function validarEnvioMaritimo(shipmentId: string, category: ExpenseCategory) {
+  const envio = await prisma.shipment.findFirst({ where: { id: shipmentId, ...ES_MARITIMO }, select: { id: true } });
+  if (!envio) throw httpError(400, "El envío marítimo no existe.");
+  if (!GASTOS_DE_ENVIO_MARITIMO.includes(category)) {
+    throw httpError(400, "Ese tipo de gasto no se puede anotar en un envío marítimo.");
+  }
+}
 
 // Rangos de días que ofrece la modal de "Recalcular".
 const RANGOS_DIAS = [3, 7, 15, 30, 60];
@@ -32,6 +52,7 @@ expensesRouter.get(
         },
         include: {
           seller: { select: { id: true, name: true } },
+          shipment: { select: { id: true, name: true } },
           distributions: { select: { productId: true, assignedCostUsd: true } },
           extras: { select: { id: true, description: true, amount: true }, orderBy: { createdAt: "asc" } },
           lots: {
@@ -49,8 +70,10 @@ expensesRouter.get(
 expensesRouter.post(
   "/",
   asyncHandler(async (req, res) => {
-    const { amount, extras, currency, exchangeRate, date, sellerId, trackingCode, ...rest } = req.body;
+    const { amount, extras, currency, exchangeRate, date, sellerId, trackingCode, shipmentId, ...rest } = req.body;
     const category = rest.category as ExpenseCategory;
+    const envioId = typeof shipmentId === "string" && shipmentId ? shipmentId : null;
+    if (envioId) await validarEnvioMaritimo(envioId, category);
     const extrasBody = (extras ?? []) as { description?: string; amount: number }[];
 
     // Los gastos de Card Hobby van siempre asociados a un vendedor; el resto no.
@@ -73,6 +96,7 @@ expensesRouter.post(
         data: {
           ...rest,
           sellerId: category === ExpenseCategory.CARDHOBBY ? sellerId : null,
+          shipmentId: envioId,
           trackingCode: typeof trackingCode === "string" && trackingCode.trim() ? trackingCode.trim() : null,
           date: date ? new Date(date) : new Date(),
           amount,
@@ -86,6 +110,8 @@ expensesRouter.post(
           data: adicionales.map((e) => ({ ...e, expenseId: created.id })),
         });
       }
+      // Un gasto del barco se reparte enseguida entre sus cartas.
+      if (envioId) await repartirEnvioMaritimo(tx, envioId);
       return tx.expense.findUniqueOrThrow({ where: { id: created.id }, include: { extras: true } });
     });
     res.status(201).json(expense);
@@ -475,6 +501,7 @@ expensesRouter.put(
           await repartirGasto(tx, actual.id, sel);
         }
       }
+      if (actual.shipmentId) await repartirEnvioMaritimo(tx, actual.shipmentId);
 
       return tx.expense.findUniqueOrThrow({ where: { id: actual.id }, include: { extras: true } });
     });
@@ -498,6 +525,34 @@ expensesRouter.put(
       select: { id: true, trackingCode: true },
     });
     res.json(expense);
+  })
+);
+
+/**
+ * PUT /expenses/:id/shipment  body: { shipmentId: string | null }
+ * Mete un gasto ya cargado en un envío marítimo (o lo saca). Sirve para los
+ * envíos marítimos que se anotaron en Gastos antes de que existieran los
+ * envíos. Se rehace el reparto del envío de origen y del de destino.
+ */
+expensesRouter.put(
+  "/:id/shipment",
+  asyncHandler(async (req, res) => {
+    const { shipmentId } = req.body as { shipmentId?: string | null };
+    const actual = await prisma.expense.findUniqueOrThrow({ where: { id: req.params.id } });
+    if (actual.category === ExpenseCategory.CARDHOBBY) {
+      throw httpError(400, "Los envíos de Card Hobby se reparten desde Gastos, no van en un envío marítimo.");
+    }
+    if (shipmentId) await validarEnvioMaritimo(shipmentId, actual.category);
+
+    await prisma.$transaction(async (tx) => {
+      await tx.expense.update({ where: { id: actual.id }, data: { shipmentId: shipmentId || null } });
+      // Fuera de un envío el gasto no se reparte entre cartas.
+      if (!shipmentId) await tx.expenseDistribution.deleteMany({ where: { expenseId: actual.id } });
+      for (const id of new Set([actual.shipmentId, shipmentId])) {
+        if (id) await repartirEnvioMaritimo(tx, id);
+      }
+    });
+    res.status(204).send();
   })
 );
 

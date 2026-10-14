@@ -20,6 +20,8 @@ interface PurchaseRow {
   exchangeRate: number;
   status: PurchaseItemStatus;
   seller: { id: string; name: string };
+  // Envío marítimo (barco) en el que viaja la compra.
+  shipment: { id: string; name: string } | null;
   // Lote sin detalle: precio total en la moneda de la compra; se divide
   // siempre por la cantidad comprada, lleguen o no todas las cartas.
   isLot: boolean;
@@ -106,6 +108,8 @@ const emptyForm = (rateUnitsPerUsd: string) => ({
   // Se conservan entre cargas para agilizar (mismo vendedor/tanda):
   tipo: "CARTA" as TipoForm,
   sellerId: "",
+  // Envío marítimo en el que va a viajar lo que se compra (opcional).
+  shipmentId: "",
   date: new Date().toISOString().slice(0, 10),
   currency: "CNY" as Currency,
   unitsPerUsd: rateUnitsPerUsd,
@@ -271,6 +275,7 @@ export function Compras() {
   const [lotes, setLotes] = useState<PurchaseRow[]>([]);
   const [playersRef, setPlayersRef] = useState<{ player: string | null; sport: string | null }[]>([]);
   const [sellers, setSellers] = useState<Seller[]>([]);
+  const [envios, setEnvios] = useState<{ id: string; name: string; status: string }[]>([]);
   const [sets, setSets] = useState<CardSetRef[]>([]);
   // Lo que haya quedado a medio cargar en la visita anterior.
   const [borradorInicial] = useState(leerBorrador);
@@ -325,6 +330,10 @@ export function Compras() {
 
   useEffect(() => {
     api.get<Seller[]>("/sellers").then(setSellers).catch(() => undefined);
+    api
+      .get<{ id: string; name: string; status: string }[]>("/shipments")
+      .then(setEnvios)
+      .catch(() => undefined);
     loadLotes();
     loadPlayers();
     loadSets();
@@ -543,6 +552,7 @@ export function Compras() {
       try {
         await api.post("/purchases/lots", {
           sellerId: form.sellerId,
+          shipmentId: form.shipmentId || undefined,
           date: form.date,
           currency: form.currency,
           exchangeRate,
@@ -583,6 +593,7 @@ export function Compras() {
       try {
         await api.post("/purchases/lots", {
           sellerId: form.sellerId,
+          shipmentId: form.shipmentId || undefined,
           date: form.date,
           currency: form.currency,
           exchangeRate,
@@ -611,6 +622,7 @@ export function Compras() {
       try {
         await api.post("/purchases", {
           sellerId: form.sellerId,
+          shipmentId: form.shipmentId || undefined,
           date: form.date,
           currency: form.currency,
           exchangeRate,
@@ -662,6 +674,7 @@ export function Compras() {
 
       await api.post("/purchases", {
         sellerId: form.sellerId,
+        shipmentId: form.shipmentId || undefined,
         date: form.date,
         currency: form.currency,
         exchangeRate,
@@ -849,6 +862,22 @@ export function Compras() {
             ))}
           </select>
           <input type="date" value={form.date} onChange={(e) => patch({ date: e.target.value })} className={inputCls} />
+          {/* Los envíos ya recibidos no se ofrecen: ahí no entra nada nuevo. */}
+          <select
+            value={form.shipmentId}
+            onChange={(e) => patch({ shipmentId: e.target.value })}
+            className={inputCls}
+            title="Envío marítimo en el que va a viajar esta compra. Se puede asignar después desde Envíos marítimos."
+          >
+            <option value="">Sin envío marítimo</option>
+            {envios
+              .filter((s) => s.status !== "RECIBIDO" || s.id === form.shipmentId)
+              .map((s) => (
+                <option key={s.id} value={s.id}>
+                  🚢 {s.name}
+                </option>
+              ))}
+          </select>
         </div>
 
         {/* Fila 2 (accesorios): nombre + descripción. La cantidad y el monto
@@ -1218,7 +1247,10 @@ export function Compras() {
               return (
                 <tr key={`${p.id}-${idx}`} className="border-b border-border last:border-0">
                   <td className="px-3 py-2.5 whitespace-nowrap">{new Date(p.date).toLocaleDateString("es-AR", { timeZone: "UTC" })}</td>
-                  <td className="px-3 py-2.5">{p.seller.name}</td>
+                  <td className="px-3 py-2.5">
+                    {p.seller.name}
+                    {p.shipment && <div className="text-xs text-ink-muted">🚢 {p.shipment.name}</div>}
+                  </td>
                   <td className="px-3 py-2.5">
                     {item.product.type === "ACCESORIO" ? (
                       <span className="text-xs text-ink-muted">Accesorio</span>

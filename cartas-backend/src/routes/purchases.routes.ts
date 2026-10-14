@@ -7,6 +7,7 @@ import { guardarChecklistDelSet, registerCardChecklist } from "../services/check
 import { removeIfOrphan, syncProductFromPurchase } from "../services/inventory-sync.service";
 import { actualizarEnviosDeCompra, repartirGasto, repartirLote, seleccionDeGasto } from "../services/lots.service";
 import { marcarCompra, marcarItem } from "../services/status.service";
+import { ES_MARITIMO, repartirEnvioMaritimo } from "../services/maritimo.service";
 
 export const purchasesRouter = Router();
 
@@ -21,6 +22,17 @@ function rangoDelMes(month: string) {
   const [anio, mes] = [Number(m[1]), Number(m[2])];
   if (mes < 1 || mes > 12) throw httpError(400, "Mes inválido.");
   return { gte: new Date(Date.UTC(anio, mes - 1, 1)), lt: new Date(Date.UTC(anio, mes, 1)) };
+}
+
+/**
+ * El envío marítimo elegido al cargar la compra: tiene que existir y ser
+ * marítimo. Vacío = la compra todavía no tiene barco.
+ */
+async function envioMaritimoDe(tx: Prisma.TransactionClient, shipmentId: unknown) {
+  if (typeof shipmentId !== "string" || !shipmentId) return null;
+  const envio = await tx.shipment.findFirst({ where: { id: shipmentId, ...ES_MARITIMO }, select: { id: true } });
+  if (!envio) throw httpError(400, "El envío marítimo elegido no existe.");
+  return envio.id;
 }
 
 /**
@@ -56,6 +68,7 @@ purchasesRouter.get(
         },
         seller: true,
         order: true,
+        shipment: { select: { id: true, name: true } },
         // Envío de Card Hobby que cubre al lote sin detalle entero.
         lotShipping: { select: { expense: { select: { date: true, amount: true, currency: true } } } },
       },
@@ -110,9 +123,10 @@ purchasesRouter.get(
 purchasesRouter.post(
   "/",
   asyncHandler(async (req, res) => {
-    const { sellerId, orderId, date, currency, exchangeRate, status: purchaseStatus, items } = req.body as {
+    const { sellerId, orderId, shipmentId, date, currency, exchangeRate, status: purchaseStatus, items } = req.body as {
       sellerId: string;
       orderId?: string;
+      shipmentId?: string;
       date: string;
       currency: "USD" | "ARS" | "CNY";
       exchangeRate: number;
@@ -127,10 +141,12 @@ purchasesRouter.post(
     };
 
     const result = await prisma.$transaction(async (tx) => {
+      const envio = await envioMaritimoDe(tx, shipmentId);
       const purchase = await tx.purchase.create({
         data: {
           sellerId,
           orderId,
+          shipmentId: envio,
           date: new Date(date),
           currency,
           exchangeRate,
@@ -188,6 +204,7 @@ purchasesRouter.post(
         }
       }
 
+      if (envio) await repartirEnvioMaritimo(tx, envio);
       return tx.purchase.findUniqueOrThrow({
         where: { id: purchase.id },
         include: { items: { include: { product: true } } },
@@ -278,7 +295,7 @@ function cantidadLote(v: unknown) {
  *
  * body: { sellerId, date, currency, exchangeRate, status?, name?, totalPrice,
  *         quantity, sport?, set?, insertName?, parallel?,
- *         players?: [{ player, number? }], saveChecklist? }
+ *         players?: [{ player, number? }], saveChecklist?, shipmentId? }
  */
 purchasesRouter.post(
   "/lots",
@@ -298,7 +315,9 @@ purchasesRouter.post(
       parallel,
       players,
       saveChecklist,
+      shipmentId,
     } = req.body as {
+      shipmentId?: string;
       sellerId: string;
       date: string;
       currency: Currency;
@@ -335,9 +354,11 @@ purchasesRouter.post(
     }
 
     const lote = await prisma.$transaction(async (tx) => {
+      const envio = await envioMaritimoDe(tx, shipmentId);
       const purchase = await tx.purchase.create({
         data: {
           sellerId,
+          shipmentId: envio,
           date: new Date(date),
           currency,
           exchangeRate,
@@ -375,6 +396,7 @@ purchasesRouter.post(
         if (saveChecklist) await guardarChecklistDelSet(tx, set!.trim(), insert, jugadores);
       }
 
+      if (envio) await repartirEnvioMaritimo(tx, envio);
       return tx.purchase.findUniqueOrThrow({ where: { id: purchase.id }, include: { items: true } });
     });
     res.status(201).json(lote);
@@ -594,13 +616,17 @@ purchasesRouter.put(
 // DELETE /purchases/:id -> elimina la compra y sus ítems. Las cartas de esa
 // compra también salen del inventario, salvo las que ya tienen una venta o
 // están en otra compra: esas se conservan (se perdería info financiera) y
-// queda registrado en su historial. Los envíos que la cubrían se vuelven a
-// repartir entre las cartas que les quedan.
+// queda registrado en su historial. Los envíos que la cubrían (de Card Hobby
+// y el marítimo) se vuelven a repartir entre las cartas que les quedan.
 purchasesRouter.delete(
   "/:id",
   asyncHandler(async (req, res) => {
     await prisma.$transaction(async (tx) => {
       const items = await tx.purchaseItem.findMany({ where: { purchaseId: req.params.id } });
+      const { shipmentId } = await tx.purchase.findUniqueOrThrow({
+        where: { id: req.params.id },
+        select: { shipmentId: true },
+      });
       const [lote, dists] = await Promise.all([
         tx.expenseLot.findUnique({ where: { purchaseId: req.params.id } }),
         tx.expenseDistribution.findMany({
@@ -624,6 +650,7 @@ purchasesRouter.delete(
       for (const expenseId of gastos) {
         await repartirGasto(tx, expenseId, await seleccionDeGasto(tx, expenseId));
       }
+      if (shipmentId) await repartirEnvioMaritimo(tx, shipmentId);
     });
     res.status(204).send();
   })
