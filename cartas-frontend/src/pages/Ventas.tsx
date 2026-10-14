@@ -76,8 +76,13 @@ interface GrupoCliente {
   desde: string;
 }
 
-const detalleCarta = (p: SaleRow["items"][number]["product"]) =>
-  [p.sport, p.set, p.insertName, p.parallel].filter(Boolean).join(" · ") || "—";
+/**
+ * Los datos de la carta: colección, insert y paralela. La categoría (fútbol,
+ * básquet…) va solo en la app — en el mensaje al cliente sobra, porque ya sabe
+ * lo que compró, y hace más larga cada línea.
+ */
+const detalleCarta = (p: SaleRow["items"][number]["product"], conCategoria = true) =>
+  [conCategoria ? p.sport : null, p.set, p.insertName, p.parallel].filter(Boolean).join(" · ") || "—";
 const nombreCarta = (item: SaleRow["items"][number]) => item.product.player || item.product.name;
 
 /**
@@ -85,7 +90,7 @@ const nombreCarta = (item: SaleRow["items"][number]) => item.product.player || i
  * fila: 120 filas iguales con el mismo comprador no dicen nada y tapan el
  * resto. Las sueltas se siguen mostrando una por carta.
  */
-function filasDe(s: SaleRow): Fila[] {
+function filasDe(s: SaleRow, conCategoria = true): Fila[] {
   if (s.items.length > 1) {
     return [
       {
@@ -102,7 +107,7 @@ function filasDe(s: SaleRow): Fila[] {
   return s.items.map((item, i) => ({
     key: `${s.id}-${i}`,
     titulo: nombreCarta(item),
-    detalle: detalleCarta(item.product),
+    detalle: detalleCarta(item.product, conCategoria),
     acordado: Number(item.unitPriceOriginal) * item.quantity,
     cobradoUsd: Number(item.unitPriceUsd) * item.quantity,
     gananciaUsd: Number(item.profitUsd) * item.quantity,
@@ -117,10 +122,10 @@ function filasDe(s: SaleRow): Fila[] {
 const claveCliente = (s: SaleRow) =>
   s.customerId ?? `nombre:${(s.buyerName ?? "").trim().toLowerCase()}`;
 
-/** El pedido del cliente, tal como va a salir en el mensaje. */
+/** El pedido del cliente, tal como va a salir en el mensaje (sin categoría). */
 function lineasDeAviso(grupo: GrupoCliente): LineaAviso[] {
   return grupo.ventas.flatMap((s) =>
-    filasDe(s).map((f) => ({
+    filasDe(s, false).map((f) => ({
       nombre: f.titulo,
       detalle: f.detalle === "—" ? null : f.detalle,
       monto: f.acordado,

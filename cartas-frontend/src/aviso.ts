@@ -75,9 +75,11 @@ export function armarMensaje({
   cierre,
   conDetalle,
 }: OpcionesAviso): string {
+  // Cada carta en un renglón: jugador, datos de la carta y el precio al final,
+  // que es lo que el cliente va a ir sumando mientras lee.
   const items = lineas.map((l, i) => {
-    const linea = `${i + 1}. ${l.nombre} — ${conMoneda(l.monto, l.moneda)}`;
-    return conDetalle && l.detalle ? `${linea}\n   ${l.detalle}` : linea;
+    const datos = conDetalle && l.detalle ? ` · ${l.detalle}` : "";
+    return `${i + 1}. ${l.nombre}${datos} — ${conMoneda(l.monto, l.moneda)}`;
   });
 
   const total = totalesPorMoneda(lineas)
