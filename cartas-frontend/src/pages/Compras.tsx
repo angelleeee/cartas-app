@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api/client";
 import { CARD_CATEGORIES } from "../api/types";
-import type { Currency, PurchaseItemStatus, Seller } from "../api/types";
+import type { Currency, PurchaseItemStatus, Seller, WishAlert } from "../api/types";
 import { TopBar } from "../components/TopBar";
 import { ComboBox } from "../components/ComboBox";
 import { Modal } from "../components/Modal";
@@ -53,6 +53,7 @@ interface PurchaseRow {
       description?: string | null;
       sport?: string | null;
       set?: string | null;
+      cardNumber?: string | null;
       insertName?: string | null;
       parallel?: string | null;
       player?: string | null;
@@ -108,8 +109,6 @@ const emptyForm = (rateUnitsPerUsd: string) => ({
   // Se conservan entre cargas para agilizar (mismo vendedor/tanda):
   tipo: "CARTA" as TipoForm,
   sellerId: "",
-  // Envío marítimo en el que va a viajar lo que se compra (opcional).
-  shipmentId: "",
   date: new Date().toISOString().slice(0, 10),
   currency: "CNY" as Currency,
   unitsPerUsd: rateUnitsPerUsd,
@@ -135,6 +134,7 @@ const emptyForm = (rateUnitsPerUsd: string) => ({
 interface CardValues {
   player: string;
   set: string;
+  cardNumber: string;
   insertName: string;
   parallel: string;
   sport: string;
@@ -153,10 +153,42 @@ interface ChecklistOpts {
   allParallels: string[];
 }
 
+/**
+ * Una carta de Pokémon no se describe como una deportiva: no hay jugador sino
+ * el Pokémon, la colección es la expansión, y lo que en deportes es el insert
+ * y la paralela acá es la rareza y la variante. Son los mismos campos con otro
+ * nombre, así que cambian solo los carteles del formulario.
+ */
+const esPokemon = (sport: string) => sport.trim().toLowerCase().startsWith("pok");
+
+const etiquetasDe = (sport: string) =>
+  esPokemon(sport)
+    ? {
+        player: "Pokémon",
+        set: "Expansión",
+        cardNumber: "N° 12/103",
+        insertName: "Rareza",
+        parallel: "Variante",
+        ayudaNumero: "Número impreso en la carta, como 12/103",
+        ayudaInsert: "Rareza de la carta. Vacío = carta base",
+        ayudaParalela: "Variante: Reverse Holo, Holo, Poké Ball... (opcional)",
+      }
+    : {
+        player: "Nombre jugador",
+        set: "Colección",
+        cardNumber: "",
+        insertName: "Insert (vacío = Base)",
+        parallel: "Paralela (opcional)",
+        ayudaNumero: undefined,
+        ayudaInsert: undefined,
+        ayudaParalela: undefined,
+      };
+
 let nextCardUid = 1;
 const newCard = (base?: Partial<CardValues>): CardDraft => ({
   player: "",
   set: "",
+  cardNumber: "",
   insertName: "",
   parallel: "",
   sport: "",
@@ -275,7 +307,6 @@ export function Compras() {
   const [lotes, setLotes] = useState<PurchaseRow[]>([]);
   const [playersRef, setPlayersRef] = useState<{ player: string | null; sport: string | null }[]>([]);
   const [sellers, setSellers] = useState<Seller[]>([]);
-  const [envios, setEnvios] = useState<{ id: string; name: string; status: string }[]>([]);
   const [sets, setSets] = useState<CardSetRef[]>([]);
   // Lo que haya quedado a medio cargar en la visita anterior.
   const [borradorInicial] = useState(leerBorrador);
@@ -289,6 +320,7 @@ export function Compras() {
   const [savingRate, setSavingRate] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
+  const [pedidos, setPedidos] = useState<WishAlert[]>([]);
   const [importOpen, setImportOpen] = useState(false);
   // Lotes sin detalle
   const [verLotesCompletos, setVerLotesCompletos] = useState(false);
@@ -330,10 +362,6 @@ export function Compras() {
 
   useEffect(() => {
     api.get<Seller[]>("/sellers").then(setSellers).catch(() => undefined);
-    api
-      .get<{ id: string; name: string; status: string }[]>("/shipments")
-      .then(setEnvios)
-      .catch(() => undefined);
     loadLotes();
     loadPlayers();
     loadSets();
@@ -552,7 +580,6 @@ export function Compras() {
       try {
         await api.post("/purchases/lots", {
           sellerId: form.sellerId,
-          shipmentId: form.shipmentId || undefined,
           date: form.date,
           currency: form.currency,
           exchangeRate,
@@ -593,7 +620,6 @@ export function Compras() {
       try {
         await api.post("/purchases/lots", {
           sellerId: form.sellerId,
-          shipmentId: form.shipmentId || undefined,
           date: form.date,
           currency: form.currency,
           exchangeRate,
@@ -622,7 +648,6 @@ export function Compras() {
       try {
         await api.post("/purchases", {
           sellerId: form.sellerId,
-          shipmentId: form.shipmentId || undefined,
           date: form.date,
           currency: form.currency,
           exchangeRate,
@@ -674,7 +699,6 @@ export function Compras() {
 
       await api.post("/purchases", {
         sellerId: form.sellerId,
-        shipmentId: form.shipmentId || undefined,
         date: form.date,
         currency: form.currency,
         exchangeRate,
@@ -690,6 +714,7 @@ export function Compras() {
               quantity: 1,
               sport: c.sport || null,
               set: c.set.trim() || null,
+              cardNumber: c.cardNumber.trim() || null,
               insertName,
               parallel: c.parallel.trim() || null,
               player: c.player.trim() || null,
@@ -707,6 +732,11 @@ export function Compras() {
       setForm((f) => ({ ...f, price: "" }));
       setFlash(quantity > 1 ? `${quantity} cartas agregadas` : `Carta agregada: ${first.player.trim()}`);
       setTimeout(() => setFlash(null), 2000);
+      // ¿Alguien de la lista de deseos busca alguna de estas cartas?
+      api
+        .post<WishAlert[]>("/wishes/check", { cards: cards.map((c) => ({ player: c.player, set: c.set })) })
+        .then(setPedidos)
+        .catch(() => undefined);
       loadPurchases();
       loadSets();
     } catch (err: any) {
@@ -862,22 +892,6 @@ export function Compras() {
             ))}
           </select>
           <input type="date" value={form.date} onChange={(e) => patch({ date: e.target.value })} className={inputCls} />
-          {/* Los envíos ya recibidos no se ofrecen: ahí no entra nada nuevo. */}
-          <select
-            value={form.shipmentId}
-            onChange={(e) => patch({ shipmentId: e.target.value })}
-            className={inputCls}
-            title="Envío marítimo en el que va a viajar esta compra. Se puede asignar después desde Envíos marítimos."
-          >
-            <option value="">Sin envío marítimo</option>
-            {envios
-              .filter((s) => s.status !== "RECIBIDO" || s.id === form.shipmentId)
-              .map((s) => (
-                <option key={s.id} value={s.id}>
-                  🚢 {s.name}
-                </option>
-              ))}
-          </select>
         </div>
 
         {/* Fila 2 (accesorios): nombre + descripción. La cantidad y el monto
@@ -1009,7 +1023,7 @@ export function Compras() {
                 {cards.length > 1 && (
                   <span className="text-xs text-ink-muted w-5 shrink-0 text-right">{i + 1}.</span>
                 )}
-                <div className="grid grid-cols-2 md:grid-cols-5 gap-3 flex-1">
+                <div className={`grid grid-cols-2 ${esPokemon(card.sport) ? "md:grid-cols-6" : "md:grid-cols-5"} gap-3 flex-1`}>
                   <CardFields card={card} onChange={(p) => patchCard(i, p)} opts={checklist} cls={inputCls} />
                 </div>
                 {cards.length > 1 && (
@@ -1150,6 +1164,23 @@ export function Compras() {
           {flash && <span className="text-positive text-sm">✓ {flash}</span>}
           {error && <span className="text-negative text-sm">{error}</span>}
         </div>
+
+        {/* Queda hasta que se cierra: el flash de "Carta agregada" se va solo. */}
+        {pedidos.length > 0 && (
+          <div className="flex items-start justify-between gap-3 text-sm bg-gold-soft/40 border border-gold-soft rounded-md px-3 py-2">
+            <ul>
+              {pedidos.map((a) => (
+                <li key={a.wish.id}>
+                  🔔 <b>{a.customer.name}</b> busca {a.wish.player}
+                  {a.wish.set && ` (${a.wish.set})`}: ofrecésela desde Clientes → Para ofrecer.
+                </li>
+              ))}
+            </ul>
+            <button type="button" onClick={() => setPedidos([])} className="text-ink-muted hover:text-ink px-1">
+              ✕
+            </button>
+          </div>
+        )}
       </form>
 
       {/* ---------- Lotes sin detalle ---------- */}
@@ -1266,7 +1297,12 @@ export function Compras() {
                     <div className="text-xs text-ink-muted">
                       {item.product.type === "ACCESORIO"
                         ? item.product.description || "—"
-                        : [item.product.set, item.product.insertName, item.product.parallel]
+                        : [
+                            item.product.set,
+                            item.product.cardNumber && `#${item.product.cardNumber}`,
+                            item.product.insertName,
+                            item.product.parallel,
+                          ]
                             .filter(Boolean)
                             .join(" · ") || "—"}
                     </div>
@@ -1415,12 +1451,16 @@ function CardFields({
   cls: string;
 }) {
   const ms = opts.findSet(card.set);
+  const et = etiquetasDe(card.sport);
   return (
     <>
-      <ComboBox value={card.player} onChange={(v) => onChange({ player: v })} options={opts.playerOptionsFor(card.sport)} placeholder="Nombre jugador" className={cls} />
-      <ComboBox value={card.set} onChange={(v) => onChange({ set: v })} options={opts.setOptionsFor(card.sport)} placeholder="Colección" className={cls} />
-      <ComboBox value={card.insertName} onChange={(v) => onChange({ insertName: v })} options={ms ? ms.inserts : opts.allInserts} placeholder="Insert (vacío = Base)" className={cls} />
-      <ComboBox value={card.parallel} onChange={(v) => onChange({ parallel: v })} options={ms ? ms.parallels : opts.allParallels} placeholder="Paralela (opcional)" className={cls} />
+      <ComboBox value={card.player} onChange={(v) => onChange({ player: v })} options={opts.playerOptionsFor(card.sport)} placeholder={et.player} className={cls} />
+      <ComboBox value={card.set} onChange={(v) => onChange({ set: v })} options={opts.setOptionsFor(card.sport)} placeholder={et.set} className={cls} />
+      {esPokemon(card.sport) && (
+        <input value={card.cardNumber} onChange={(e) => onChange({ cardNumber: e.target.value })} placeholder={et.cardNumber} title={et.ayudaNumero} className={cls} />
+      )}
+      <ComboBox value={card.insertName} onChange={(v) => onChange({ insertName: v })} options={ms ? ms.inserts : opts.allInserts} placeholder={et.insertName} title={et.ayudaInsert} className={cls} />
+      <ComboBox value={card.parallel} onChange={(v) => onChange({ parallel: v })} options={ms ? ms.parallels : opts.allParallels} placeholder={et.parallel} title={et.ayudaParalela} className={cls} />
       <select value={card.sport} onChange={(e) => onChange({ sport: e.target.value })} className={cls}>
         <option value="">Categoría...</option>
         {CARD_CATEGORIES.map((c) => (
@@ -1826,7 +1866,7 @@ function CargarLoteModal({
             {cards.map((card, i) => (
               <div key={card.uid} className="flex items-start gap-2">
                 <span className="text-xs text-ink-muted w-7 shrink-0 text-right pt-2.5">{cargadas + i + 1}.</span>
-                <div className="grid grid-cols-2 md:grid-cols-5 gap-2 flex-1">
+                <div className={`grid grid-cols-2 ${esPokemon(card.sport) ? "md:grid-cols-6" : "md:grid-cols-5"} gap-2 flex-1`}>
                   <CardFields card={card} onChange={(p) => patchCard(i, p)} opts={opts} cls={modalInputCls} />
                 </div>
                 {lote.lotQuantity != null ? (
@@ -2005,6 +2045,7 @@ function EditarItemModal({
   const [card, setCard] = useState<CardValues>({
     player: item.product.player ?? item.product.name,
     set: item.product.set ?? "",
+    cardNumber: item.product.cardNumber ?? "",
     insertName: item.product.insertName ?? "",
     parallel: item.product.parallel ?? "",
     sport: item.product.sport ?? "",

@@ -1,0 +1,110 @@
+import { Router } from "express";
+import { prisma } from "../lib/prisma";
+import { asyncHandler, httpError } from "../middleware/errorHandler";
+import { coincide } from "../services/wishes.service";
+
+export const wishesRouter = Router();
+
+// Cartas que se le pueden ofrecer a alguien: todavía no vendidas ni reservadas
+// (incluye las que están en camino, para ofrecerlas antes de que lleguen).
+const cartasOfrecibles = () =>
+  prisma.product.findMany({
+    where: { type: "CARTA", status: { notIn: ["VENDIDO", "RESERVADO"] }, quantity: { gt: 0 } },
+    select: {
+      id: true,
+      player: true,
+      set: true,
+      year: true,
+      cardNumber: true,
+      insertName: true,
+      parallel: true,
+      status: true,
+    },
+    orderBy: { createdAt: "desc" },
+  });
+
+// Los deseos de clientes bloqueados no cuentan: no se les ofrece nada.
+const deseosActivos = () =>
+  prisma.customerWish.findMany({
+    where: { customer: { blocked: false } },
+    include: { customer: { select: { id: true, name: true, contact: true } } },
+    orderBy: { createdAt: "asc" },
+  });
+
+// GET /wishes?customerId=... -> lo que busca un cliente.
+wishesRouter.get(
+  "/",
+  asyncHandler(async (req, res) => {
+    const customerId = typeof req.query.customerId === "string" ? req.query.customerId : undefined;
+    res.json(
+      await prisma.customerWish.findMany({
+        where: customerId ? { customerId } : {},
+        orderBy: { createdAt: "asc" },
+      })
+    );
+  })
+);
+
+// POST /wishes { customerId, player, set?, notes? }
+wishesRouter.post(
+  "/",
+  asyncHandler(async (req, res) => {
+    const { customerId, player, set, notes } = req.body ?? {};
+    if (!customerId) throw httpError(400, "Falta el cliente.");
+    if (typeof player !== "string" || !player.trim()) throw httpError(400, "Cargá el jugador que busca.");
+    const wish = await prisma.customerWish.create({
+      data: {
+        customerId,
+        player: player.trim(),
+        set: typeof set === "string" && set.trim() ? set.trim() : null,
+        notes: typeof notes === "string" && notes.trim() ? notes.trim() : null,
+      },
+    });
+    res.status(201).json(wish);
+  })
+);
+
+/**
+ * GET /wishes/matches -> por cada deseo, las cartas del inventario que le
+ * sirven. Solo vienen los deseos que tienen alguna carta para ofrecer.
+ */
+wishesRouter.get(
+  "/matches",
+  asyncHandler(async (_req, res) => {
+    const [wishes, cartas] = await Promise.all([deseosActivos(), cartasOfrecibles()]);
+    res.json(
+      wishes
+        .map(({ customer, ...wish }) => ({
+          wish,
+          customer,
+          products: cartas.filter((c) => coincide(wish, c)),
+        }))
+        .filter((m) => m.products.length > 0)
+    );
+  })
+);
+
+/**
+ * POST /wishes/check { cards: [{ player, set }] } -> qué clientes buscan
+ * alguna de estas cartas. Lo usa Compras para avisar apenas se carga una.
+ */
+wishesRouter.post(
+  "/check",
+  asyncHandler(async (req, res) => {
+    const cards: { player?: string; set?: string | null }[] = Array.isArray(req.body?.cards) ? req.body.cards : [];
+    const wishes = await deseosActivos();
+    const avisos = wishes.flatMap(({ customer, ...wish }) => {
+      const carta = cards.find((c) => coincide(wish, { player: c.player ?? null, set: c.set ?? null }));
+      return carta ? [{ customer: { id: customer.id, name: customer.name }, wish, player: carta.player }] : [];
+    });
+    res.json(avisos);
+  })
+);
+
+wishesRouter.delete(
+  "/:id",
+  asyncHandler(async (req, res) => {
+    await prisma.customerWish.delete({ where: { id: req.params.id } });
+    res.status(204).send();
+  })
+);

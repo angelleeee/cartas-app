@@ -128,7 +128,22 @@ model Customer {
   // baja todas sus ventas pendientes (las ya cobradas quedan en su historial).
   blocked   Boolean  @default(false)
   sales     Sale[]
+  wishes    CustomerWish[]
   createdAt DateTime @default(now())
+}
+
+// Carta que un cliente anda buscando. Cuando entra al inventario una carta que
+// coincide, se avisa a quién ofrecérsela.
+model CustomerWish {
+  id         String   @id @default(cuid())
+  customer   Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  customerId String
+  player     String // jugador o personaje (coincide por "contiene", sin mayúsculas)
+  set        String? // colección (opcional: vacío = cualquiera)
+  notes      String? // ej: "solo numeradas", "hasta US$ 20"
+  createdAt  DateTime @default(now())
+
+  @@index([customerId])
 }
 
 // Un solo modelo de Producto con campos opcionales por tipo (en vez de

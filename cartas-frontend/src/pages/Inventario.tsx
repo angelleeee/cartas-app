@@ -1,7 +1,15 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import { CARD_CATEGORIES } from "../api/types";
-import type { Currency, Customer, Product, ProductSaleItem, ProductStatus, ProductType } from "../api/types";
+import type {
+  Currency,
+  Customer,
+  Product,
+  ProductSaleItem,
+  ProductStatus,
+  ProductType,
+  WishMatch,
+} from "../api/types";
 import { TopBar } from "../components/TopBar";
 import { ComboBox } from "../components/ComboBox";
 import { SellModal } from "../components/SellModal";
@@ -51,6 +59,8 @@ export function Inventario() {
   const [payFor, setPayFor] = useState<{ saleId: string; buyer: string; card: string } | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const [exportando, setExportando] = useState(false);
+  // Quién busca cada carta (lista de deseos de Clientes).
+  const [buscadaPor, setBuscadaPor] = useState<Map<string, string[]>>(new Map());
 
   function load() {
     const params = new URLSearchParams();
@@ -74,6 +84,20 @@ export function Inventario() {
   useEffect(() => {
     api.get<Facets>("/products/facets").catch(() => undefined).then((f) => f && setFacets(f));
     loadCustomers();
+    api
+      .get<WishMatch[]>("/wishes/matches")
+      .then((matches) => {
+        const porCarta = new Map<string, string[]>();
+        for (const m of matches) {
+          for (const p of m.products) {
+            const nombres = porCarta.get(p.id) ?? [];
+            if (!nombres.includes(m.customer.name)) nombres.push(m.customer.name);
+            porCarta.set(p.id, nombres);
+          }
+        }
+        setBuscadaPor(porCarta);
+      })
+      .catch(() => undefined);
   }, []);
 
   function loadCustomers() {
@@ -274,7 +298,17 @@ export function Inventario() {
                   <td className="px-4 py-2.5 text-ink-muted">
                     {p.type === "ACCESORIO"
                       ? p.description || "Accesorio"
-                      : [p.player, p.set, p.insertName, p.parallel].filter(Boolean).join(" · ") || "—"}
+                      : [p.player, p.set, p.cardNumber && `#${p.cardNumber}`, p.insertName, p.parallel]
+                          .filter(Boolean)
+                          .join(" · ") || "—"}
+                    {buscadaPor.has(p.id) && (
+                      <span
+                        className="ml-2 text-xs bg-gold-soft text-gold-dark px-1.5 py-0.5 rounded whitespace-nowrap"
+                        title="Está en la lista de deseos: ofrecésela desde Clientes"
+                      >
+                        🔔 la busca {buscadaPor.get(p.id)!.join(", ")}
+                      </span>
+                    )}
                   </td>
                   <td className="px-4 py-2.5">{p.quantity}</td>
                   <td className="px-4 py-2.5">

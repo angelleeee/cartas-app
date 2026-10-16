@@ -55,6 +55,7 @@ export interface Product {
   saleItems?: ProductSaleItem[];
   player?: string | null;
   set?: string | null;
+  cardNumber?: string | null;
   insertName?: string | null;
   parallel?: string | null;
   year?: string | null;
@@ -86,6 +87,8 @@ export interface Customer {
   name: string;
   contact?: string | null;
   blocked: boolean;
+  // Cuántas cartas tiene anotadas en su lista de deseos.
+  deseos?: number;
   resumen?: {
     ventasConcretadas: number;
     ventasPendientes: number;
@@ -152,4 +155,39 @@ export interface DashboardSummary {
   gananciaDelMesUsd: number;
   // Gastos que no son envíos (los envíos ya están en compras).
   gastosDelMesUsd: number;
+}
+
+// Carta que busca un cliente (lista de deseos).
+export interface CustomerWish {
+  id: string;
+  customerId: string;
+  player: string;
+  set: string | null;
+  notes: string | null;
+  createdAt: string;
+}
+
+// Carta del inventario que le sirve a alguien de la lista de deseos.
+export interface WishMatchProduct {
+  id: string;
+  player: string | null;
+  set: string | null;
+  year: string | null;
+  cardNumber: string | null;
+  insertName: string | null;
+  parallel: string | null;
+  status: ProductStatus;
+}
+
+export interface WishMatch {
+  wish: CustomerWish;
+  customer: { id: string; name: string; contact: string | null };
+  products: WishMatchProduct[];
+}
+
+// Aviso de Compras: un cliente busca una de las cartas que se acaban de cargar.
+export interface WishAlert {
+  customer: { id: string; name: string };
+  wish: CustomerWish;
+  player: string;
 }

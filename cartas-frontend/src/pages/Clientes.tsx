@@ -1,9 +1,11 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
-import type { Customer } from "../api/types";
+import type { Customer, CustomerWish, WishMatch } from "../api/types";
 import { TopBar } from "../components/TopBar";
 import { Modal } from "../components/Modal";
 import { CampoContacto } from "../components/CampoContacto";
+import { linkWhatsapp, telefonoWhatsapp } from "../aviso";
+import { armarOferta, describirCarta } from "../oferta";
 
 interface CustomerDetail {
   id: string;
@@ -31,12 +33,15 @@ export function Clientes() {
   const [flash, setFlash] = useState<string | null>(null);
   const [editing, setEditing] = useState<Customer | null>(null);
   const [historial, setHistorial] = useState<CustomerDetail | null>(null);
+  const [deseosDe, setDeseosDe] = useState<Customer | null>(null);
+  const [paraOfrecer, setParaOfrecer] = useState<WishMatch[]>([]);
 
   function load() {
     api
       .get<Customer[]>("/customers")
       .then(setCustomers)
       .catch((err) => setError(err instanceof Error ? err.message : "No se pudieron cargar los clientes."));
+    api.get<WishMatch[]>("/wishes/matches").then(setParaOfrecer).catch(() => undefined);
   }
   useEffect(load, []);
 
@@ -159,6 +164,8 @@ export function Clientes() {
         </div>
       )}
 
+      <ParaOfrecer matches={paraOfrecer} />
+
       <div className="bg-surface border border-border rounded-lg overflow-x-auto mt-4">
         <table className="w-full text-sm">
           <thead className="bg-paper border-b border-border text-left text-ink-muted">
@@ -168,6 +175,7 @@ export function Clientes() {
               <th className="px-4 py-2.5 font-medium">Estado</th>
               <th className="px-4 py-2.5 font-medium">Compras concretadas</th>
               <th className="px-4 py-2.5 font-medium">Reservas</th>
+              <th className="px-4 py-2.5 font-medium">Busca</th>
               <th className="px-4 py-2.5 font-medium text-right">Acciones</th>
             </tr>
           </thead>
@@ -196,6 +204,15 @@ export function Clientes() {
                   )}
                 </td>
                 <td className="px-4 py-2.5 text-ink-muted">{c.resumen?.ventasPendientes ?? 0}</td>
+                <td className="px-4 py-2.5">
+                  <button
+                    onClick={() => setDeseosDe(c)}
+                    className="text-xs border border-border rounded-md px-2 py-1 text-ink-muted hover:text-ink whitespace-nowrap"
+                    title="Cartas que anda buscando este cliente"
+                  >
+                    {c.deseos ? `${c.deseos} carta(s)` : "+ Anotar"}
+                  </button>
+                </td>
                 <td className="px-4 py-2.5 text-right whitespace-nowrap">
                   <div className="flex items-center justify-end gap-1.5">
                     <button
@@ -236,7 +253,7 @@ export function Clientes() {
             ))}
             {customers.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-4 py-8 text-center text-ink-muted">
+                <td colSpan={7} className="px-4 py-8 text-center text-ink-muted">
                   Todavía no cargaste ningún cliente.
                 </td>
               </tr>
@@ -281,6 +298,8 @@ export function Clientes() {
       )}
 
       {historial && <HistorialModal detalle={historial} onClose={() => setHistorial(null)} />}
+
+      {deseosDe && <DeseosModal cliente={deseosDe} onClose={() => setDeseosDe(null)} onCambio={load} />}
     </div>
   );
 }
@@ -336,6 +355,171 @@ function HistorialModal({ detalle, onClose }: { detalle: CustomerDetail; onClose
             </p>
           </>
         )}
+      </div>
+    </Modal>
+  );
+}
+
+/**
+ * Cartas del inventario que buscan los clientes: a quién ofrecerle qué, con el
+ * mensaje de WhatsApp ya armado.
+ */
+function ParaOfrecer({ matches }: { matches: WishMatch[] }) {
+  if (matches.length === 0) return null;
+  return (
+    <div className="mt-4 bg-gold-soft/30 border border-gold-soft rounded-lg p-4">
+      <h2 className="text-sm font-semibold mb-1">Para ofrecer</h2>
+      <p className="text-xs text-ink-muted mb-3">
+        Cartas sin vender que coinciden con lo que te pidieron. Incluye las que todavía están en camino.
+      </p>
+      <ul className="space-y-3">
+        {matches.map((m) => {
+          const telefono = telefonoWhatsapp(m.customer.contact);
+          return (
+            <li key={m.wish.id} className="flex flex-col sm:flex-row sm:items-start gap-2 justify-between">
+              <div className="text-sm min-w-0">
+                <p>
+                  <b>{m.customer.name}</b>{" "}
+                  <span className="text-ink-muted">
+                    busca {m.wish.player}
+                    {m.wish.set && ` (${m.wish.set})`}
+                    {m.wish.notes && ` · ${m.wish.notes}`}
+                  </span>
+                </p>
+                <ul className="mt-1 text-ink-muted">
+                  {m.products.map((p) => (
+                    <li key={p.id} className="truncate">
+                      ▪️ {describirCarta(p)}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              {telefono ? (
+                <a
+                  href={linkWhatsapp(telefono, armarOferta(m.customer.name, m.products))}
+                  className="shrink-0 text-xs border border-positive/40 text-positive rounded-md px-2.5 py-1 hover:bg-positive-soft text-center"
+                >
+                  Ofrecer por WhatsApp
+                </a>
+              ) : (
+                <span className="shrink-0 text-xs text-ink-muted">Sin WhatsApp cargado</span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+/** Lo que anda buscando un cliente: se anota acá y se avisa cuando entra. */
+function DeseosModal({
+  cliente,
+  onClose,
+  onCambio,
+}: {
+  cliente: Customer;
+  onClose: () => void;
+  onCambio: () => void;
+}) {
+  const [deseos, setDeseos] = useState<CustomerWish[] | null>(null);
+  const [player, setPlayer] = useState("");
+  const [set, setSet] = useState("");
+  const [notes, setNotes] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  function cargar() {
+    api
+      .get<CustomerWish[]>(`/wishes?customerId=${cliente.id}`)
+      .then(setDeseos)
+      .catch((err) => setError(err instanceof Error ? err.message : "No se pudo cargar la lista."));
+  }
+  useEffect(cargar, [cliente.id]);
+
+  async function agregar(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    if (!player.trim()) return setError("Cargá el jugador que busca.");
+    try {
+      await api.post("/wishes", { customerId: cliente.id, player, set, notes });
+      setPlayer("");
+      setSet("");
+      setNotes("");
+      cargar();
+      onCambio();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo anotar.");
+    }
+  }
+
+  async function quitar(d: CustomerWish) {
+    setError(null);
+    try {
+      await api.del(`/wishes/${d.id}`);
+      cargar();
+      onCambio();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo quitar.");
+    }
+  }
+
+  return (
+    <Modal title={`${cliente.name} busca...`} onClose={onClose}>
+      <div className="space-y-4">
+        <p className="text-xs text-ink-muted">
+          Cuando cargues en Compras una carta que coincida, te avisa. Sin colección, sirve cualquier carta del
+          jugador.
+        </p>
+
+        {deseos === null ? (
+          <p className="text-sm text-ink-muted">Cargando...</p>
+        ) : deseos.length === 0 ? (
+          <p className="text-sm text-ink-muted">Todavía no anotaste nada.</p>
+        ) : (
+          <ul className="border border-border rounded-md divide-y divide-border">
+            {deseos.map((d) => (
+              <li key={d.id} className="flex items-center justify-between gap-2 px-3 py-2 text-sm">
+                <span>
+                  {d.player}
+                  {d.set && <span className="text-ink-muted"> · {d.set}</span>}
+                  {d.notes && <span className="text-ink-muted"> · {d.notes}</span>}
+                </span>
+                <button onClick={() => quitar(d)} className="text-ink-muted hover:text-negative px-1" title="Ya no la busca">
+                  ✕
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <form onSubmit={agregar} className="space-y-2">
+          <input
+            value={player}
+            onChange={(e) => setPlayer(e.target.value)}
+            placeholder="Jugador (ej: Mbappé)"
+            className="w-full border border-border rounded-md px-3 py-2 text-sm bg-surface"
+          />
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              value={set}
+              onChange={(e) => setSet(e.target.value)}
+              placeholder="Colección (opcional)"
+              className="flex-1 border border-border rounded-md px-3 py-2 text-sm bg-surface"
+            />
+            <input
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Nota (ej: solo numeradas)"
+              className="flex-1 border border-border rounded-md px-3 py-2 text-sm bg-surface"
+            />
+          </div>
+          {error && <p className="text-sm text-negative">{error}</p>}
+          <div className="flex justify-end">
+            <button className="bg-ink text-white rounded-md px-4 py-2 text-sm font-medium hover:bg-ink-soft">
+              Anotar
+            </button>
+          </div>
+        </form>
       </div>
     </Modal>
   );

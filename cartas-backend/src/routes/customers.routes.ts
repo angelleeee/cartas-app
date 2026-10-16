@@ -13,7 +13,10 @@ customersRouter.get(
   asyncHandler(async (_req, res) => {
     const customers = await prisma.customer.findMany({
       orderBy: [{ blocked: "asc" }, { name: "asc" }],
-      include: { sales: { select: { status: true, items: { select: { quantity: true, unitPriceUsd: true } } } } },
+      include: {
+        sales: { select: { status: true, items: { select: { quantity: true, unitPriceUsd: true } } } },
+        _count: { select: { wishes: true } },
+      },
     });
 
     res.json(
@@ -26,6 +29,7 @@ customersRouter.get(
           notes: c.notes,
           blocked: c.blocked,
           createdAt: c.createdAt,
+          deseos: c._count.wishes,
           resumen: {
             ventasConcretadas: concretadas.length,
             ventasPendientes: c.sales.length - concretadas.length,

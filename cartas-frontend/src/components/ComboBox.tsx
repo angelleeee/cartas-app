@@ -5,6 +5,8 @@ interface ComboBoxProps {
   onChange: (value: string) => void;
   options: string[];
   placeholder?: string;
+  // Aclaración al pasar el mouse, para carteles que no entran en el campo.
+  title?: string;
   className?: string;
 }
 
@@ -14,7 +16,7 @@ interface ComboBoxProps {
  * Ideal para colección/insert/paralela, que crecen constantemente y no
  * son una lista cerrada.
  */
-export function ComboBox({ value, onChange, options, placeholder, className }: ComboBoxProps) {
+export function ComboBox({ value, onChange, options, placeholder, title, className }: ComboBoxProps) {
   const id = useId();
   return (
     <>
@@ -22,6 +24,7 @@ export function ComboBox({ value, onChange, options, placeholder, className }: C
         list={id}
         value={value}
         placeholder={placeholder}
+        title={title}
         onChange={(e) => onChange(e.target.value)}
         className={
           className ??
