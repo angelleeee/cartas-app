@@ -36,6 +36,8 @@ interface PurchaseRow {
   lotQuantity: number | null;
   // Cartas del lote que no llegaron: ocupan su lugar pero no van al inventario.
   lotMissingQty: number;
+  // Lote desarmado: sus cartas se venden sueltas y ya no se muestra en Lotes.
+  lotDisassembledAt: string | null;
   // Envío de Card Hobby que cubre al lote (Gastos -> Recalcular).
   lotShipping: { expense: { date: string; amount: number; currency: Currency } } | null;
   items: {
@@ -104,6 +106,14 @@ const STATUS_LABELS: Record<PurchaseItemStatus, string> = {
 const STATUS_MANUALES: PurchaseItemStatus[] = ["COMPRADO", "ENVIADO_DEPOSITO", "RECIBIDO_DEPOSITO", "NO_LLEGADO"];
 
 const CURRENCY_SYMBOL: Record<Currency, string> = { CNY: "¥", USD: "US$", ARS: "$" };
+
+// Estados de llegada que se pueden marcar sobre un lote entero.
+type EstadoLlegadaLote = "ENVIADO_DEPOSITO" | "RECIBIDO_DEPOSITO" | "NO_LLEGADO";
+const LLEGADAS_LOTE: { value: EstadoLlegadaLote; label: string; activo: string }[] = [
+  { value: "ENVIADO_DEPOSITO", label: "En camino", activo: "bg-gold-soft text-gold-dark border-gold-soft" },
+  { value: "RECIBIDO_DEPOSITO", label: "Llegó", activo: "bg-positive-soft text-positive border-positive/30" },
+  { value: "NO_LLEGADO", label: "No llegó", activo: "bg-negative-soft text-negative border-negative/30" },
+];
 
 const emptyForm = (rateUnitsPerUsd: string) => ({
   // Se conservan entre cargas para agilizar (mismo vendedor/tanda):
@@ -295,7 +305,9 @@ const lotePendiente = (p: PurchaseRow) =>
   p.lotQuantity != null ? lugarEnLote(p) > 0 : p.items.length === 0;
 // Activo = queda algo por hacer con el lote: cartas por cargar, o cartas sin
 // vender (se puede vender entero). Si no, se oculta salvo que se pidan todos.
-const loteActivo = (p: PurchaseRow) => lotePendiente(p) || cartasVendibles(p).length > 0;
+// Un lote desarmado ya no se maneja como lote: sus cartas se venden sueltas.
+const loteActivo = (p: PurchaseRow) =>
+  !p.lotDisassembledAt && (lotePendiente(p) || cartasVendibles(p).length > 0);
 const fechaCorta = (d: string) => new Date(d).toLocaleDateString("es-AR", { timeZone: "UTC" });
 
 export function Compras() {
@@ -305,6 +317,7 @@ export function Compras() {
   // y los jugadores ya cargados alimentan las sugerencias: ninguno de los dos
   // depende del mes, así que se piden por separado.
   const [lotes, setLotes] = useState<PurchaseRow[]>([]);
+  const [marcandoLote, setMarcandoLote] = useState<string | null>(null);
   const [playersRef, setPlayersRef] = useState<{ player: string | null; sport: string | null }[]>([]);
   const [sellers, setSellers] = useState<Seller[]>([]);
   const [sets, setSets] = useState<CardSetRef[]>([]);
@@ -785,6 +798,46 @@ export function Compras() {
     setTimeout(() => setFlash(null), 2500);
   }
 
+  // Llegada de un lote entero. Los que viajan en un envío de Card Hobby
+  // también se marcan desde Gastos -> Llegadas; los que no (por ejemplo,
+  // compras de Página amarilla) solo se pueden marcar desde acá.
+  async function marcarLlegadaLote(lote: PurchaseRow, status: EstadoLlegadaLote) {
+    if (status === lote.status) return;
+    setError(null);
+    setMarcandoLote(lote.id);
+    try {
+      await api.put(`/purchases/${lote.id}/status`, { status });
+      loadPurchases();
+      setFlash(`«${lote.lotName || "Lote"}»: ${STATUS_LABELS[status].toLowerCase()}`);
+      setTimeout(() => setFlash(null), 2500);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setMarcandoLote(null);
+    }
+  }
+
+  async function desarmarLote(lote: PurchaseRow, desarmar: boolean) {
+    const nombre = lote.lotName || "Lote";
+    if (
+      desarmar &&
+      !confirm(
+        `¿Desarmar «${nombre}»? Sus cartas quedan para vender sueltas y el lote deja de aparecer acá. ` +
+          `Se puede volver a armar desde «Mostrar también los terminados».`
+      )
+    )
+      return;
+    setError(null);
+    try {
+      await api.put(`/purchases/lots/${lote.id}/disassemble`, { disassembled: desarmar });
+      loadPurchases();
+      setFlash(desarmar ? `«${nombre}» desarmado: sus cartas se venden sueltas` : `«${nombre}» volvió a ser lote`);
+      setTimeout(() => setFlash(null), 2500);
+    } catch (err: any) {
+      setError(err.message);
+    }
+  }
+
   const lotesVisibles = verLotesCompletos ? lotes : lotes.filter(loteActivo);
 
   // Aplanar a filas por carta y aplicar el filtro de estado (el mes ya viene
@@ -1211,6 +1264,9 @@ export function Compras() {
                   onEditar={() => setEditarLote(p)}
                   onEliminar={() => eliminar(p.id, true)}
                   onVender={() => setVenderLote(p)}
+                  onEstado={(status) => marcarLlegadaLote(p, status)}
+                  marcando={marcandoLote === p.id}
+                  onDesarmar={(desarmar) => desarmarLote(p, desarmar)}
                 />
               ))}
             </div>
@@ -1480,13 +1536,23 @@ function LoteCard({
   onEditar,
   onEliminar,
   onVender,
+  onEstado,
+  marcando,
+  onDesarmar,
 }: {
   lote: PurchaseRow;
   onCargar: () => void;
   onEditar: () => void;
   onEliminar: () => void;
   onVender: () => void;
+  onEstado: (status: EstadoLlegadaLote) => void;
+  marcando: boolean;
+  onDesarmar: (desarmar: boolean) => void;
 }) {
+  const desarmado = !!lote.lotDisassembledAt;
+  // Se desarma con todas sus cartas cargadas: si no, quedarían lugares que ya
+  // no se pueden completar.
+  const sePuedeDesarmar = lote.lotQuantity != null && lugarEnLote(lote) === 0;
   const sym = CURRENCY_SYMBOL[lote.currency];
   const total = totalLote(lote);
   const cargadas = lote.items.length;
@@ -1503,7 +1569,10 @@ function LoteCard({
     <div className={`bg-surface border rounded-lg p-4 ${pendiente ? "border-gold-soft" : "border-border"}`}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <p className="font-medium truncate">{lote.lotName || "Lote sin nombre"}</p>
+          <p className="font-medium truncate">
+            {lote.lotName || "Lote sin nombre"}
+            {desarmado && <span className="ml-2 text-xs font-normal text-ink-muted">(desarmado)</span>}
+          </p>
           <p className="text-xs text-ink-muted">
             {lote.seller.name} · {fechaCorta(lote.date)}
           </p>
@@ -1566,8 +1635,22 @@ function LoteCard({
           + Cargar cartas
         </button>
         <button
+          onClick={() => onDesarmar(!desarmado)}
+          disabled={!desarmado && !sePuedeDesarmar}
+          className="border border-border rounded-md px-3 py-1.5 text-xs hover:border-ink/40 disabled:opacity-40"
+          title={
+            desarmado
+              ? "Volver a manejarlo como lote"
+              : sePuedeDesarmar
+                ? "Las cartas pasan a venderse sueltas y el lote deja de aparecer acá"
+                : "Primero cargá todas sus cartas (o marcá las que no llegaron)"
+          }
+        >
+          {desarmado ? "Volver a armar" : "Desarmar lote"}
+        </button>
+        <button
           onClick={onVender}
-          disabled={vendibles.length === 0}
+          disabled={desarmado || vendibles.length === 0}
           className="border border-border rounded-md px-3 py-1.5 text-xs hover:border-ink/40 disabled:opacity-40"
           title={
             vendibles.length === 0
@@ -1577,6 +1660,23 @@ function LoteCard({
         >
           Vender lote{vendibles.length > 0 ? ` (${vendibles.length})` : ""}
         </button>
+        <div className="flex sm:ml-auto" title="Llegada del lote entero (las cartas ya vendidas no se tocan)">
+          {LLEGADAS_LOTE.map((l, i) => (
+            <button
+              key={l.value}
+              type="button"
+              disabled={marcando}
+              onClick={() => onEstado(l.value)}
+              className={`text-xs px-2.5 py-1 border whitespace-nowrap transition-colors disabled:opacity-50 ${
+                i === 0 ? "rounded-l-md" : "-ml-px"
+              } ${i === LLEGADAS_LOTE.length - 1 ? "rounded-r-md" : ""} ${
+                lote.status === l.value ? `${l.activo} font-medium` : "bg-surface text-ink-muted border-border hover:text-ink"
+              }`}
+            >
+              {marcando && lote.status !== l.value ? "…" : l.label}
+            </button>
+          ))}
+        </div>
       </div>
     </div>
   );

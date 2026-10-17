@@ -4,7 +4,7 @@ import { asyncHandler, httpError } from "../middleware/errorHandler";
 import { toUsd, round4 } from "../services/currency.service";
 import { ExpenseCategory, Prisma } from "@prisma/client";
 import { divisorLote, repartirGasto, seleccionDeGasto } from "../services/lots.service";
-import { ESTADOS_LLEGADA, esEstadoDeLlegada, marcarCompra, marcarItem } from "../services/status.service";
+import { ESTADOS_LLEGADA, TX_MARCAR, esEstadoDeLlegada, marcarCompra, marcarItem } from "../services/status.service";
 import { ES_MARITIMO, repartirEnvioMaritimo } from "../services/maritimo.service";
 
 export const expensesRouter = Router();
@@ -429,7 +429,7 @@ expensesRouter.put(
       for (const l of cambiosLotes) {
         await marcarCompra(tx, l.purchaseId, l.status as any, "Llegada marcada desde Gastos");
       }
-    });
+    }, TX_MARCAR);
 
     const cuenta = (status: string) =>
       cambios.filter((c) => c.status === status).length + cambiosLotes.filter((l) => l.status === status).length;

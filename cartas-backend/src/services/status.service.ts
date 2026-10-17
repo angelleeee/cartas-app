@@ -3,6 +3,11 @@ import { syncProductFromPurchase } from "./inventory-sync.service";
 
 type Tx = Prisma.TransactionClient;
 
+// Marcar un lote entero recorre carta por carta (historial + inventario): con
+// 50 o más cartas se pasa de los 5 s que Prisma da por defecto a una
+// transacción, y se cancelaba sin cambiar nada.
+export const TX_MARCAR = { timeout: 60_000, maxWait: 10_000 };
+
 /**
  * Estados de llegada de un envío de Card Hobby. Se marcan desde
  * Gastos -> Llegadas, que es donde se ve el envío completo de un vendedor:
@@ -30,7 +35,8 @@ export async function marcarItem(tx: Tx, itemId: string, status: PurchaseItemSta
 
 /**
  * Cambia el estado de una compra entera (un lote sin detalle o una tanda) y
- * el de todas sus cartas: viajaron juntas en el mismo envío.
+ * el de todas sus cartas: viajaron juntas en el mismo envío. Las ya vendidas
+ * no se tocan: su estado lo maneja la venta.
  */
 export async function marcarCompra(
   tx: Tx,
@@ -39,7 +45,10 @@ export async function marcarCompra(
   detail: string | null = null
 ) {
   await tx.purchase.update({ where: { id: purchaseId }, data: { status } });
-  const items = await tx.purchaseItem.findMany({ where: { purchaseId }, select: { id: true } });
+  const items = await tx.purchaseItem.findMany({
+    where: { purchaseId, status: { not: PurchaseItemStatus.VENDIDO } },
+    select: { id: true },
+  });
   for (const item of items) await marcarItem(tx, item.id, status, detail);
   return items.length;
 }

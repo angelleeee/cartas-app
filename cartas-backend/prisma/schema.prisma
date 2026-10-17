@@ -234,6 +234,9 @@ model Purchase {
   lotQuantity      Int? // cantidad de cartas compradas en el lote
   lotMissingQty    Int      @default(0) // cartas del lote que no llegaron (su parte del precio se pierde)
   lotShipping      ExpenseLot? // envío de Card Hobby que cubre al lote
+  // Lote desarmado: sus cartas se venden sueltas y deja de mostrarse en la
+  // sección de Lotes. Sigue siendo lote para los costos (precio y envíos).
+  lotDisassembledAt DateTime?
 
   createdAt    DateTime           @default(now())
 

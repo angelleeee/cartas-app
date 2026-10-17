@@ -6,7 +6,7 @@ import { Currency, PurchaseItemStatus, Prisma } from "@prisma/client";
 import { guardarChecklistDelSet, registerCardChecklist } from "../services/checklist.service";
 import { removeIfOrphan, syncProductFromPurchase } from "../services/inventory-sync.service";
 import { actualizarEnviosDeCompra, repartirGasto, repartirLote, seleccionDeGasto } from "../services/lots.service";
-import { marcarCompra, marcarItem } from "../services/status.service";
+import { TX_MARCAR, marcarCompra, marcarItem } from "../services/status.service";
 import { ES_MARITIMO, repartirEnvioMaritimo } from "../services/maritimo.service";
 
 export const purchasesRouter = Router();
@@ -408,6 +408,35 @@ purchasesRouter.post(
 );
 
 /**
+ * PUT /purchases/lots/:id/disassemble
+ * body: { disassembled: boolean }
+ * Desarma el lote (sus cartas pasan a venderse sueltas y deja de aparecer en
+ * la sección de Lotes) o lo vuelve a armar. Solo cuando no le quedan cartas
+ * por cargar: si no, esos lugares quedarían sin poder completarse.
+ */
+purchasesRouter.put(
+  "/lots/:id/disassemble",
+  asyncHandler(async (req, res) => {
+    const desarmar = !!req.body?.disassembled;
+    const actual = await prisma.purchase.findUniqueOrThrow({
+      where: { id: req.params.id },
+      include: { _count: { select: { items: true } } },
+    });
+    if (!actual.isLot) throw httpError(400, "Esta compra no es un lote.");
+    const lugar = actual.lotQuantity != null ? actual.lotQuantity - actual._count.items - actual.lotMissingQty : 0;
+    if (desarmar && lugar > 0) {
+      throw httpError(400, `Al lote le faltan ${lugar} carta(s) por cargar: cargalas (o marcalas como que no llegaron) antes de desarmarlo.`);
+    }
+    const lote = await prisma.purchase.update({
+      where: { id: actual.id },
+      data: { lotDisassembledAt: desarmar ? new Date() : null },
+      select: { id: true, lotDisassembledAt: true },
+    });
+    res.json(lote);
+  })
+);
+
+/**
  * PUT /purchases/lots/:id -> corrige los datos del lote (precio, cantidad,
  * nombre, vendedor, fecha, tasa) y vuelve a repartir el precio y el envío que
  * lo cubre (si cambia la cantidad, cambia el divisor).
@@ -664,5 +693,5 @@ async function tx_updateStatus(purchaseId: string, status: PurchaseItemStatus) {
   return prisma.$transaction(async (tx) => {
     await marcarCompra(tx, purchaseId, status);
     return tx.purchase.findUniqueOrThrow({ where: { id: purchaseId }, include: { items: true } });
-  });
+  }, TX_MARCAR);
 }
