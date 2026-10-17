@@ -342,6 +342,9 @@ model Expense {
   // Código de seguimiento del envío. Suele llegar después de pagarlo, así que
   // es opcional y se completa (o se corrige) desde la lista de Gastos.
   trackingCode  String?
+  // Cuándo se dio por terminado el envío de Card Hobby desde "Llegadas"
+  // (botón Completado). Vacío = todavía se están marcando llegadas.
+  arrivalsCompletedAt DateTime?
   receiptUrl    String?
   notes         String?
   createdAt     DateTime        @default(now())

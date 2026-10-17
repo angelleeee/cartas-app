@@ -233,3 +233,6 @@ export function unirContacto(codigo: string, numero: string): string {
  */
 export const linkWhatsapp = (telefono: string, mensaje: string) =>
   `whatsapp://send?phone=${telefono.replace(/\D/g, "")}&text=${encodeURIComponent(mensaje)}`;
+
+/** Igual que linkWhatsapp pero sin chat: WhatsApp pregunta a quién mandarlo. */
+export const linkWhatsappSinChat = (mensaje: string) => `whatsapp://send?text=${encodeURIComponent(mensaje)}`;

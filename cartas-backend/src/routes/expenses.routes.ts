@@ -372,6 +372,7 @@ expensesRouter.get(
     res.json({
       expense: {
         id: expense.id,
+        arrivalsCompletedAt: expense.arrivalsCompletedAt,
         date: expense.date,
         amount: Number(expense.amount),
         currency: expense.currency,
@@ -438,6 +439,23 @@ expensesRouter.put(
       noLlegaron: cuenta("NO_LLEGADO"),
       enCamino: cuenta("ENVIADO_DEPOSITO"),
     });
+  })
+);
+
+/**
+ * PUT /expenses/:id/arrivals/completed
+ * body: { completed: boolean }
+ * Da por terminado (o vuelve a abrir) el envío desde la ventana de Llegadas.
+ */
+expensesRouter.put(
+  "/:id/arrivals/completed",
+  asyncHandler(async (req, res) => {
+    const expense = await prisma.expense.update({
+      where: { id: req.params.id },
+      data: { arrivalsCompletedAt: req.body?.completed ? new Date() : null },
+      select: { id: true, arrivalsCompletedAt: true },
+    });
+    res.json(expense);
   })
 );
 

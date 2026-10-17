@@ -4,6 +4,7 @@ import type { Currency, Seller } from "../api/types";
 import { TopBar } from "../components/TopBar";
 import { Modal } from "../components/Modal";
 import { Link } from "react-router-dom";
+import { linkWhatsappSinChat } from "../aviso";
 
 interface ExpenseRow {
   id: string;
@@ -25,6 +26,8 @@ interface ExpenseRow {
   distributions: { productId: string; assignedCostUsd: number }[];
   // Lotes sin detalle que cubre el envío (cuentan por su cantidad).
   lots: { purchase: { lotName: string | null; lotQuantity: number | null; _count: { items: number } } }[];
+  // Cuándo se dio por terminado el envío desde Llegadas (botón Completado).
+  arrivalsCompletedAt: string | null;
 }
 
 // Una fila de "gastos adicionales" del envío: descripción + monto.
@@ -346,7 +349,11 @@ export function Gastos() {
               </tr>
             )}
             {expenses.map((e) => (
-              <tr key={e.id} className="border-b border-border last:border-0">
+              <tr
+                key={e.id}
+                className={`border-b border-border last:border-0 ${e.arrivalsCompletedAt ? "bg-positive-soft" : ""}`}
+                title={e.arrivalsCompletedAt ? "Envío completado desde Llegadas" : undefined}
+              >
                 <td className="px-4 py-2.5 whitespace-nowrap">{new Date(e.date).toLocaleDateString("es-AR", { timeZone: "UTC" })}</td>
                 <td className="px-4 py-2.5">
                   {tipoLabel(e.category)}
@@ -395,10 +402,14 @@ export function Gastos() {
                       <>
                         <button
                           onClick={() => setLlegadas(e)}
-                          className="text-xs border border-border rounded-md px-2 py-1 text-ink-muted hover:text-ink"
+                          className={`text-xs border rounded-md px-2 py-1 ${
+                            e.arrivalsCompletedAt
+                              ? "border-positive/30 text-positive font-medium"
+                              : "border-border text-ink-muted hover:text-ink"
+                          }`}
                           title="Marcar qué cartas de este envío llegaron y cuáles no"
                         >
-                          Llegadas
+                          {e.arrivalsCompletedAt ? "✓ Llegadas" : "Llegadas"}
                         </button>
                         <button
                           onClick={() => setRecalcular(e)}
@@ -1101,6 +1112,7 @@ interface ArrivalLote {
 interface ArrivalsResponse {
   expense: {
     id: string;
+    arrivalsCompletedAt: string | null;
     date: string;
     amount: number;
     currency: Currency;
@@ -1155,7 +1167,10 @@ function LlegadasModal({
 }) {
   const [data, setData] = useState<ArrivalsResponse | null>(null);
   const [estados, setEstados] = useState<Record<string, EstadoLlegada>>({});
-  const [saving, setSaving] = useState(false);
+  // Lo que ya está guardado en la base, para mandar solo lo que cambia.
+  const guardados = useRef<Record<string, string>>({});
+  const [guardando, setGuardando] = useState(0);
+  const [completando, setCompletando] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   useEffect(() => {
@@ -1165,6 +1180,10 @@ function LlegadasModal({
       .then((r) => {
         if (!vigente) return;
         setData(r);
+        guardados.current = {
+          ...Object.fromEntries(r.cards.map((c) => [c.itemId, c.status])),
+          ...Object.fromEntries(r.lotes.map((l) => [l.purchaseId, l.status])),
+        };
         setEstados({
           ...Object.fromEntries(r.cards.map((c) => [c.itemId, estadoInicial(c.status)])),
           ...Object.fromEntries(r.lotes.map((l) => [l.purchaseId, estadoInicial(l.status)])),
@@ -1184,52 +1203,105 @@ function LlegadasModal({
     }),
     [data]
   );
+  const esLote = useMemo(() => new Set(editables.lotes.map((l) => l.purchaseId)), [editables]);
+
+  /**
+   * Cada cambio se guarda en el momento: se muestra enseguida y, si el
+   * servidor lo rechaza, vuelve a como estaba.
+   */
+  async function marcar(nuevos: Record<string, EstadoLlegada>) {
+    const ids = Object.keys(nuevos).filter((id) => guardados.current[id] !== nuevos[id]);
+    const anteriores = Object.fromEntries(Object.keys(nuevos).map((id) => [id, estados[id]]));
+    setEstados((prev) => ({ ...prev, ...nuevos }));
+    if (ids.length === 0) return;
+    setErr(null);
+    setGuardando((n) => n + 1);
+    try {
+      await api.put(`/expenses/${expenseId}/arrivals`, {
+        cards: ids.filter((id) => !esLote.has(id)).map((itemId) => ({ itemId, status: nuevos[itemId] })),
+        lotes: ids.filter((id) => esLote.has(id)).map((purchaseId) => ({ purchaseId, status: nuevos[purchaseId] })),
+      });
+      for (const id of ids) guardados.current[id] = nuevos[id];
+    } catch (e: any) {
+      setErr(`No se pudo guardar: ${e.message}`);
+      setEstados((prev) => ({ ...prev, ...anteriores }));
+    } finally {
+      setGuardando((n) => n - 1);
+    }
+  }
 
   const marcarTodo = (v: EstadoLlegada) =>
-    setEstados((prev) => {
-      const next = { ...prev };
-      for (const c of editables.cards) next[c.itemId] = v;
-      for (const l of editables.lotes) next[l.purchaseId] = v;
-      return next;
-    });
+    marcar(
+      Object.fromEntries([...editables.cards.map((c) => c.itemId), ...editables.lotes.map((l) => l.purchaseId)].map((id) => [id, v]))
+    );
 
   const cuenta = (v: EstadoLlegada) =>
     editables.cards.filter((c) => estados[c.itemId] === v).length +
     editables.lotes.filter((l) => estados[l.purchaseId] === v).length;
 
-  // Solo se manda lo que cambió respecto de lo guardado.
-  const cambios = useMemo(() => {
-    const cards = editables.cards
-      .filter((c) => estados[c.itemId] && estados[c.itemId] !== c.status)
-      .map((c) => ({ itemId: c.itemId, status: estados[c.itemId] }));
-    const lotes = editables.lotes
-      .filter((l) => estados[l.purchaseId] && estados[l.purchaseId] !== l.status)
-      .map((l) => ({ purchaseId: l.purchaseId, status: estados[l.purchaseId] }));
-    return { cards, lotes };
-  }, [editables, estados]);
+  const completado = !!data?.expense.arrivalsCompletedAt;
 
-  async function guardar() {
-    if (cambios.cards.length + cambios.lotes.length === 0) return onDone("No había nada que cambiar");
-    setSaving(true);
+  // "Completado" da por terminado el envío (la fila queda en verde en Gastos);
+  // si ya lo estaba, lo vuelve a abrir.
+  async function completar() {
+    const enCamino = cuenta("ENVIADO_DEPOSITO");
+    if (
+      !completado &&
+      enCamino > 0 &&
+      !confirm(`Quedan ${enCamino} carta(s) «En camino». ¿Dar el envío por completado igual?`)
+    )
+      return;
+    setCompletando(true);
     setErr(null);
     try {
-      const r = await api.put<{ llegaron: number; noLlegaron: number; actualizados: number }>(
-        `/expenses/${expenseId}/arrivals`,
-        cambios
-      );
-      const partes = [
-        r.llegaron > 0 ? `${r.llegaron} llegada(s)` : null,
-        r.noLlegaron > 0 ? `${r.noLlegaron} sin llegar` : null,
-      ].filter(Boolean);
-      onDone(partes.length > 0 ? `Estados actualizados: ${partes.join(" · ")}` : "Estados actualizados");
+      await api.put(`/expenses/${expenseId}/arrivals/completed`, { completed: !completado });
+      onDone(completado ? "El envío volvió a quedar abierto" : "Envío completado");
     } catch (e: any) {
       setErr(e.message);
-      setSaving(false);
+      setCompletando(false);
     }
   }
 
   const detalle = (c: ArrivalCard) => [c.sport, c.set, c.insertName, c.parallel].filter(Boolean).join(" · ") || "—";
   const vacio = !!data && data.cards.length === 0 && data.lotes.length === 0;
+
+  /**
+   * El listado del envío para mandar por WhatsApp, agrupado por estado con lo
+   * que está marcado en pantalla (aunque todavía no se haya guardado).
+   */
+  function mensajeWhatsapp() {
+    if (!data) return "";
+    const grupos: { titulo: string; lineas: string[] }[] = [
+      { titulo: "Llegaron", lineas: [] },
+      { titulo: "No llegaron", lineas: [] },
+      { titulo: "En camino", lineas: [] },
+      { titulo: "Vendidas", lineas: [] },
+    ];
+    const grupo = (status: string, estado: EstadoLlegada | undefined) =>
+      status === "VENDIDO"
+        ? grupos[3]
+        : estado === "RECIBIDO_DEPOSITO"
+          ? grupos[0]
+          : estado === "NO_LLEGADO"
+            ? grupos[1]
+            : grupos[2];
+
+    for (const l of data.lotes) {
+      grupo(l.status, estados[l.purchaseId]).lineas.push(`• Lote «${l.name}» (${l.cantidad} cartas)`);
+    }
+    for (const c of data.cards) {
+      const extra = [c.set, c.insertName, c.parallel].filter(Boolean).join(" · ");
+      grupo(c.status, estados[c.itemId]).lineas.push(
+        `• ${c.player || c.name}${extra ? ` — ${extra}` : ""}${c.quantity > 1 ? ` x${c.quantity}` : ""}`
+      );
+    }
+
+    const encabezado = `Envío de ${data.expense.seller?.name ?? "Card Hobby"} del ${fechaCorta(data.expense.date)}`;
+    const cuerpo = grupos
+      .filter((g) => g.lineas.length > 0)
+      .map((g) => `*${g.titulo} (${g.lineas.length})*\n${g.lineas.join("\n")}`);
+    return [encabezado, ...cuerpo].join("\n\n");
+  }
 
   return (
     <Modal title="Llegadas del envío" onClose={onClose}>
@@ -1237,7 +1309,7 @@ function LlegadasModal({
         <p className="text-xs text-ink-muted">
           Cartas y lotes que cubre este envío de <b>{data?.expense.seller?.name ?? "—"}</b>
           {data ? ` del ${fechaCorta(data.expense.date)}` : ""}. Marcá cuáles llegaron: lo que está en un envío
-          pagado se muestra «En camino» hasta que digas lo contrario.
+          pagado se muestra «En camino» hasta que digas lo contrario. Cuando terminaste, tocá <b>Completado</b>.
         </p>
 
         {err && <p className="text-negative text-sm">{err}</p>}
@@ -1266,6 +1338,14 @@ function LlegadasModal({
               >
                 Volver a «en camino»
               </button>
+              <button
+                type="button"
+                onClick={() => (window.location.href = linkWhatsappSinChat(mensajeWhatsapp()))}
+                className="text-xs px-2.5 py-1 rounded-md border border-positive/30 text-positive hover:bg-positive-soft sm:ml-auto"
+                title="Abre WhatsApp con el listado de cartas del envío; elegís a quién mandarlo"
+              >
+                Enviar por WhatsApp
+              </button>
             </div>
 
             <div className="border border-border rounded-md max-h-72 overflow-y-auto">
@@ -1293,7 +1373,7 @@ function LlegadasModal({
                         ) : (
                           <SelectorLlegada
                             value={estados[l.purchaseId] ?? "ENVIADO_DEPOSITO"}
-                            onChange={(v) => setEstados((p) => ({ ...p, [l.purchaseId]: v }))}
+                            onChange={(v) => marcar({ [l.purchaseId]: v })}
                           />
                         )}
                       </td>
@@ -1315,7 +1395,7 @@ function LlegadasModal({
                         ) : (
                           <SelectorLlegada
                             value={estados[c.itemId] ?? "ENVIADO_DEPOSITO"}
-                            onChange={(v) => setEstados((p) => ({ ...p, [c.itemId]: v }))}
+                            onChange={(v) => marcar({ [c.itemId]: v })}
                           />
                         )}
                       </td>
@@ -1331,17 +1411,29 @@ function LlegadasModal({
           <span className="text-sm text-ink-muted">
             {cuenta("RECIBIDO_DEPOSITO")} llegada(s) · {cuenta("NO_LLEGADO")} sin llegar ·{" "}
             {cuenta("ENVIADO_DEPOSITO")} en camino
+            <span className="block text-xs">
+              {guardando > 0 ? "Guardando..." : "Cada cambio se guarda solo."}
+            </span>
           </span>
           <div className="flex gap-2">
             <button onClick={onClose} className="text-sm px-4 py-2 rounded-md border border-border hover:bg-paper">
-              Cancelar
+              Cerrar
             </button>
             <button
-              onClick={guardar}
-              disabled={saving || !data || vacio}
-              className="text-sm px-4 py-2 rounded-md bg-ink text-white font-medium hover:bg-ink-soft disabled:opacity-50"
+              onClick={completar}
+              disabled={completando || guardando > 0 || !data || vacio}
+              className={`text-sm px-4 py-2 rounded-md font-medium disabled:opacity-50 ${
+                completado
+                  ? "border border-positive/30 text-positive hover:bg-positive-soft"
+                  : "bg-ink text-white hover:bg-ink-soft"
+              }`}
+              title={
+                completado
+                  ? "El envío está completado; tocá para volver a abrirlo"
+                  : "Da por terminado este envío: la fila queda en verde en Gastos"
+              }
             >
-              {saving ? "Guardando..." : "Guardar"}
+              {completando ? "Guardando..." : completado ? "✓ Completado · reabrir" : "Completado"}
             </button>
           </div>
         </div>
