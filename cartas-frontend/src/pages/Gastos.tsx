@@ -156,7 +156,7 @@ export function Gastos() {
         category: form.isPersonal ? "USO_PERSONAL" : form.category,
         sellerId: mostrarVendedor ? form.sellerId : undefined,
         description: form.description,
-        trackingCode: form.trackingCode,
+        trackingCode: mostrarSeguimiento ? form.trackingCode : undefined,
         amount: Number(form.amount),
         extras: mostrarAdicionales
           ? extras
@@ -176,6 +176,12 @@ export function Gastos() {
       setError(err.message);
     }
   }
+
+  // Los envíos de China a Argentina van en su propia tabla: no llevan
+  // seguimiento ni reparto entre cartas.
+  const chinaArgentina = expenses.filter((e) => e.category === "ENVIO_CHINA_ARGENTINA");
+  const generales = expenses.filter((e) => e.category !== "ENVIO_CHINA_ARGENTINA");
+  const mostrarSeguimiento = form.isPersonal || form.category !== "ENVIO_CHINA_ARGENTINA";
 
   const totalNegocio = expenses.filter((e) => !e.isPersonal).reduce((a, e) => a + Number(e.amountUsd), 0);
   const inputCls =
@@ -222,13 +228,15 @@ export function Gastos() {
             onChange={(e) => patch({ description: e.target.value })}
             className={`${inputCls} ${mostrarVendedor ? "md:col-span-1" : "md:col-span-2"}`}
           />
-          <input
-            placeholder="Seguimiento (opcional)"
-            value={form.trackingCode}
-            onChange={(e) => patch({ trackingCode: e.target.value })}
-            className={inputCls}
-            title="Código de seguimiento del envío; se puede completar después"
-          />
+          {mostrarSeguimiento && (
+            <input
+              placeholder="Seguimiento (opcional)"
+              value={form.trackingCode}
+              onChange={(e) => patch({ trackingCode: e.target.value })}
+              className={inputCls}
+              title="Código de seguimiento del envío; se puede completar después"
+            />
+          )}
         </div>
 
         <div className="grid grid-cols-2 md:grid-cols-6 gap-3 items-center">
@@ -341,14 +349,14 @@ export function Gastos() {
             </tr>
           </thead>
           <tbody>
-            {expenses.length === 0 && (
+            {generales.length === 0 && (
               <tr>
                 <td colSpan={7} className="px-4 py-8 text-center text-ink-muted">
                   Todavía no registraste gastos.
                 </td>
               </tr>
             )}
-            {expenses.map((e) => (
+            {generales.map((e) => (
               <tr
                 key={e.id}
                 className={`border-b border-border last:border-0 ${e.arrivalsCompletedAt ? "bg-positive-soft" : ""}`}
@@ -365,31 +373,7 @@ export function Gastos() {
                     </Link>
                   )}
                 </td>
-                <td className="px-4 py-2.5 text-ink-muted">
-                  <div>{e.description ?? "—"}</div>
-                  {e.extras.length > 0 && (
-                    <ul className="text-xs mt-0.5">
-                      {e.extras.map((x) => (
-                        <li key={x.id}>
-                          + {x.description ?? "adicional"}: {CURRENCY_SYMBOL[e.currency]}{" "}
-                          {Number(x.amount).toFixed(2)}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </td>
-                <td className="px-4 py-2.5 whitespace-nowrap">
-                  {CURRENCY_SYMBOL[e.currency]} {Number(e.amount).toFixed(2)}
-                  {e.extras.length > 0 && (
-                    <span className="text-ink-muted">
-                      {" "}
-                      + {e.extras.reduce((a, x) => a + Number(x.amount), 0).toFixed(2)}
-                    </span>
-                  )}
-                  {e.currency !== "USD" && (
-                    <div className="text-xs text-ink-muted">≈ US$ {Number(e.amountUsd).toFixed(2)}</div>
-                  )}
-                </td>
+                <DescripcionYMonto expense={e} />
                 <td className="px-4 py-2.5">
                   <Seguimiento expense={e} onSaved={(msg) => { load(); avisar(msg); }} onError={setError} />
                 </td>
@@ -442,6 +426,67 @@ export function Gastos() {
         </table>
       </div>
 
+      {chinaArgentina.length > 0 && (
+        <section className="mt-6">
+          <h2 className="font-medium mb-2">
+            Envíos de China a Argentina
+            <span className="text-sm text-ink-muted font-normal">
+              {" "}
+              · US$ {chinaArgentina.reduce((a, e) => a + Number(e.amountUsd), 0).toFixed(2)}
+            </span>
+          </h2>
+          <div className="bg-surface border border-border rounded-lg overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-paper border-b border-border text-left text-ink-muted">
+                <tr>
+                  <th className="px-4 py-2.5 font-medium">Fecha</th>
+                  <th className="px-4 py-2.5 font-medium">Descripción</th>
+                  <th className="px-4 py-2.5 font-medium">Monto</th>
+                  <th className="px-4 py-2.5 font-medium">Envío marítimo</th>
+                  <th className="px-4 py-2.5 font-medium text-right">Acciones</th>
+                </tr>
+              </thead>
+              <tbody>
+                {chinaArgentina.map((e) => (
+                  <tr key={e.id} className="border-b border-border last:border-0">
+                    <td className="px-4 py-2.5 whitespace-nowrap">
+                      {new Date(e.date).toLocaleDateString("es-AR", { timeZone: "UTC" })}
+                      {e.isPersonal && <span className="ml-2 text-xs text-ink-muted">(personal)</span>}
+                    </td>
+                    <DescripcionYMonto expense={e} />
+                    <td className="px-4 py-2.5">
+                      {e.shipment ? (
+                        <Link to={`/envios?id=${e.shipment.id}`} className="text-xs text-gold-dark hover:underline">
+                          🚢 {e.shipment.name}
+                        </Link>
+                      ) : (
+                        <span className="text-ink-muted">—</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                      <button
+                        onClick={() => setEditar(e)}
+                        className="text-ink-muted hover:text-ink px-1"
+                        title="Editar monto, descripción o fecha"
+                      >
+                        ✎
+                      </button>
+                      <button
+                        onClick={() => eliminar(e)}
+                        className="text-ink-muted hover:text-negative px-1"
+                        title="Eliminar gasto"
+                      >
+                        ✕
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
       {editar && (
         <EditarGastoModal
           expense={editar}
@@ -478,6 +523,39 @@ export function Gastos() {
         />
       )}
     </div>
+  );
+}
+
+/** Celdas de descripción (con los adicionales) y monto de un gasto. */
+function DescripcionYMonto({ expense: e }: { expense: ExpenseRow }) {
+  return (
+    <>
+      <td className="px-4 py-2.5 text-ink-muted">
+        <div>{e.description ?? "—"}</div>
+        {e.extras.length > 0 && (
+          <ul className="text-xs mt-0.5">
+            {e.extras.map((x) => (
+              <li key={x.id}>
+                + {x.description ?? "adicional"}: {CURRENCY_SYMBOL[e.currency]}{" "}
+                {Number(x.amount).toFixed(2)}
+              </li>
+            ))}
+          </ul>
+        )}
+      </td>
+      <td className="px-4 py-2.5 whitespace-nowrap">
+        {CURRENCY_SYMBOL[e.currency]} {Number(e.amount).toFixed(2)}
+        {e.extras.length > 0 && (
+          <span className="text-ink-muted">
+            {" "}
+            + {e.extras.reduce((a, x) => a + Number(x.amount), 0).toFixed(2)}
+          </span>
+        )}
+        {e.currency !== "USD" && (
+          <div className="text-xs text-ink-muted">≈ US$ {Number(e.amountUsd).toFixed(2)}</div>
+        )}
+      </td>
+    </>
   );
 }
 
@@ -570,15 +648,17 @@ function EditarGastoModal({
           />
         </label>
 
-        <label className="block text-sm">
-          <span className="text-ink-muted">Código de seguimiento</span>
-          <input
-            value={trackingCode}
-            onChange={(e) => setTrackingCode(e.target.value)}
-            placeholder="Opcional: se completa cuando llega"
-            className={`${modalInputCls} mt-1 font-mono`}
-          />
-        </label>
+        {expense.category !== "ENVIO_CHINA_ARGENTINA" && (
+          <label className="block text-sm">
+            <span className="text-ink-muted">Código de seguimiento</span>
+            <input
+              value={trackingCode}
+              onChange={(e) => setTrackingCode(e.target.value)}
+              placeholder="Opcional: se completa cuando llega"
+              className={`${modalInputCls} mt-1 font-mono`}
+            />
+          </label>
+        )}
 
         <label className="block text-sm">
           <span className="text-ink-muted">Fecha</span>
