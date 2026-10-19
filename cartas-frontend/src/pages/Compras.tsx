@@ -56,6 +56,7 @@ interface PurchaseRow {
       sport?: string | null;
       set?: string | null;
       cardNumber?: string | null;
+      language?: string | null;
       insertName?: string | null;
       parallel?: string | null;
       player?: string | null;
@@ -145,6 +146,8 @@ interface CardValues {
   player: string;
   set: string;
   cardNumber: string;
+  // Idioma de la edición: solo se pide para Pokémon.
+  language: string;
   insertName: string;
   parallel: string;
   sport: string;
@@ -170,6 +173,23 @@ interface ChecklistOpts {
  * nombre, así que cambian solo los carteles del formulario.
  */
 const esPokemon = (sport: string) => sport.trim().toLowerCase().startsWith("pok");
+const esMarvel = (sport: string) => sport.trim().toLowerCase() === "marvel";
+
+// Idiomas en los que sale una carta de Pokémon.
+const IDIOMAS_POKEMON = [
+  "Inglés",
+  "Japonés",
+  "Chino simplificado",
+  "Chino tradicional",
+  "Coreano",
+  "Español",
+  "Francés",
+  "Alemán",
+  "Italiano",
+  "Portugués",
+  "Indonesio",
+  "Tailandés",
+];
 
 const etiquetasDe = (sport: string) =>
   esPokemon(sport)
@@ -184,7 +204,8 @@ const etiquetasDe = (sport: string) =>
         ayudaParalela: "Variante: Reverse Holo, Holo, Poké Ball... (opcional)",
       }
     : {
-        player: "Nombre jugador",
+        // En Marvel no hay jugador sino personaje; el resto es igual.
+        player: esMarvel(sport) ? "Personaje" : "Nombre jugador",
         set: "Colección",
         cardNumber: "",
         insertName: "Insert (vacío = Base)",
@@ -199,6 +220,7 @@ const newCard = (base?: Partial<CardValues>): CardDraft => ({
   player: "",
   set: "",
   cardNumber: "",
+  language: "",
   insertName: "",
   parallel: "",
   sport: "",
@@ -728,6 +750,7 @@ export function Compras() {
               sport: c.sport || null,
               set: c.set.trim() || null,
               cardNumber: c.cardNumber.trim() || null,
+              language: esPokemon(c.sport) ? c.language || null : null,
               insertName,
               parallel: c.parallel.trim() || null,
               player: c.player.trim() || null,
@@ -1076,7 +1099,7 @@ export function Compras() {
                 {cards.length > 1 && (
                   <span className="text-xs text-ink-muted w-5 shrink-0 text-right">{i + 1}.</span>
                 )}
-                <div className={`grid grid-cols-2 ${esPokemon(card.sport) ? "md:grid-cols-6" : "md:grid-cols-5"} gap-3 flex-1`}>
+                <div className={`grid grid-cols-2 ${esPokemon(card.sport) ? "md:grid-cols-7" : "md:grid-cols-5"} gap-3 flex-1`}>
                   <CardFields card={card} onChange={(p) => patchCard(i, p)} opts={checklist} cls={inputCls} />
                 </div>
                 {cards.length > 1 && (
@@ -1356,6 +1379,7 @@ export function Compras() {
                         : [
                             item.product.set,
                             item.product.cardNumber && `#${item.product.cardNumber}`,
+                            item.product.language,
                             item.product.insertName,
                             item.product.parallel,
                           ]
@@ -1514,6 +1538,16 @@ function CardFields({
       <ComboBox value={card.set} onChange={(v) => onChange({ set: v })} options={opts.setOptionsFor(card.sport)} placeholder={et.set} className={cls} />
       {esPokemon(card.sport) && (
         <input value={card.cardNumber} onChange={(e) => onChange({ cardNumber: e.target.value })} placeholder={et.cardNumber} title={et.ayudaNumero} className={cls} />
+      )}
+      {esPokemon(card.sport) && (
+        <select value={card.language} onChange={(e) => onChange({ language: e.target.value })} title="Idioma de la carta" className={cls}>
+          <option value="">Idioma...</option>
+          {IDIOMAS_POKEMON.map((l) => (
+            <option key={l} value={l}>
+              {l}
+            </option>
+          ))}
+        </select>
       )}
       <ComboBox value={card.insertName} onChange={(v) => onChange({ insertName: v })} options={ms ? ms.inserts : opts.allInserts} placeholder={et.insertName} title={et.ayudaInsert} className={cls} />
       <ComboBox value={card.parallel} onChange={(v) => onChange({ parallel: v })} options={ms ? ms.parallels : opts.allParallels} placeholder={et.parallel} title={et.ayudaParalela} className={cls} />
@@ -1966,7 +2000,7 @@ function CargarLoteModal({
             {cards.map((card, i) => (
               <div key={card.uid} className="flex items-start gap-2">
                 <span className="text-xs text-ink-muted w-7 shrink-0 text-right pt-2.5">{cargadas + i + 1}.</span>
-                <div className={`grid grid-cols-2 ${esPokemon(card.sport) ? "md:grid-cols-6" : "md:grid-cols-5"} gap-2 flex-1`}>
+                <div className={`grid grid-cols-2 ${esPokemon(card.sport) ? "md:grid-cols-7" : "md:grid-cols-5"} gap-2 flex-1`}>
                   <CardFields card={card} onChange={(p) => patchCard(i, p)} opts={opts} cls={modalInputCls} />
                 </div>
                 {lote.lotQuantity != null ? (
@@ -2146,6 +2180,7 @@ function EditarItemModal({
     player: item.product.player ?? item.product.name,
     set: item.product.set ?? "",
     cardNumber: item.product.cardNumber ?? "",
+    language: item.product.language ?? "",
     insertName: item.product.insertName ?? "",
     parallel: item.product.parallel ?? "",
     sport: item.product.sport ?? "",
@@ -2162,7 +2197,7 @@ function EditarItemModal({
     setSaving(true);
     try {
       await api.put(`/purchases/items/${item.id}`, {
-        ...(esAccesorio ? { name, description } : card),
+        ...(esAccesorio ? { name, description } : { ...card, language: esPokemon(card.sport) ? card.language : "" }),
         ...(purchase.isLot ? {} : { unitPriceOriginal: Number(price) }),
       });
       onDone(esAccesorio ? "Producto actualizado" : "Carta actualizada");

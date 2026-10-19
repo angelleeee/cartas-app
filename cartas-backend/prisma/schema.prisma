@@ -168,6 +168,7 @@ model Product {
   player         String?
   team           String?
   cardNumber     String?
+  language       String? // idioma de la edición (Pokémon: Inglés, Japonés, Chino...)
   insertName     String?
   parallel       String?
   serialNumber   String?

@@ -28,7 +28,7 @@ export type SaleChannel = "INSTAGRAM" | "WHATSAPP" | "MERCADO_LIBRE" | "PRESENCI
 // carta ("por pedido") o al mes en que pasó cada cosa.
 export type StatsVista = "compra" | "caja";
 
-export const CARD_CATEGORIES = ["Fútbol", "Básquet", "Pokémon", "Tenis", "Fórmula 1", "Otros"] as const;
+export const CARD_CATEGORIES = ["Fútbol", "Básquet", "Pokémon", "Tenis", "Fórmula 1", "Marvel", "Otros"] as const;
 export type CardCategory = (typeof CARD_CATEGORIES)[number];
 
 // Venta asociada a una carta del inventario (reserva pendiente o ya cobrada).
@@ -56,6 +56,7 @@ export interface Product {
   player?: string | null;
   set?: string | null;
   cardNumber?: string | null;
+  language?: string | null;
   insertName?: string | null;
   parallel?: string | null;
   year?: string | null;

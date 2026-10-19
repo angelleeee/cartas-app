@@ -298,7 +298,7 @@ export function Inventario() {
                   <td className="px-4 py-2.5 text-ink-muted">
                     {p.type === "ACCESORIO"
                       ? p.description || "Accesorio"
-                      : [p.player, p.set, p.cardNumber && `#${p.cardNumber}`, p.insertName, p.parallel]
+                      : [p.player, p.set, p.cardNumber && `#${p.cardNumber}`, p.language, p.insertName, p.parallel]
                           .filter(Boolean)
                           .join(" · ") || "—"}
                     {buscadaPor.has(p.id) && (
