@@ -138,6 +138,8 @@ export function Ventas() {
   const [sales, setSales] = useState<SaleRow[]>([]);
   const [vista, setVista] = useState<"PENDIENTES" | "CONCRETADAS">("PENDIENTES");
   const [tasas, setTasas] = useState<Partial<Record<Currency, number | null>>>({});
+  // Monedas cuya tasa viene sola de dolarhoy (ARS: blue venta), sin cargarla a mano.
+  const [deDolarhoy, setDeDolarhoy] = useState<Partial<Record<Currency, boolean>>>({});
   const [error, setError] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const [payFor, setPayFor] = useState<{ saleId: string; card: string; buyer: string } | null>(null);
@@ -156,8 +158,11 @@ export function Ventas() {
     load();
     for (const moneda of MONEDAS_CONVERTIBLES) {
       api
-        .get<{ unitsPerUsd: number | null }>(`/exchange-rate?from=${moneda}`)
-        .then((r) => setTasas((t) => ({ ...t, [moneda]: r.unitsPerUsd })))
+        .get<{ unitsPerUsd: number | null; source?: string }>(`/exchange-rate?from=${moneda}`)
+        .then((r) => {
+          setTasas((t) => ({ ...t, [moneda]: r.unitsPerUsd }));
+          setDeDolarhoy((d) => ({ ...d, [moneda]: r.source === "dolarhoy" }));
+        })
         .catch(() => undefined);
     }
   }, []);
@@ -288,7 +293,16 @@ export function Ventas() {
       {vista === "PENDIENTES" && monedasAConvertir.length > 0 && (
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 mb-3 text-xs text-ink-muted">
           <span>Tasa para ver los precios en USD:</span>
-          {monedasAConvertir.map((moneda) => (
+          {monedasAConvertir.map((moneda) =>
+            deDolarhoy[moneda] ? (
+              <span key={moneda}>
+                1 USD = <span className="text-ink font-medium">${tasas[moneda]?.toLocaleString("es-AR")}</span> {moneda} ·
+                dólar blue venta de{" "}
+                <a href="https://dolarhoy.com/" target="_blank" rel="noreferrer" className="text-gold-dark hover:underline">
+                  dolarhoy
+                </a>
+              </span>
+            ) : (
             <TasaInput
               key={`${moneda}-${tasas[moneda] ?? ""}`}
               currency={moneda}
@@ -298,7 +312,8 @@ export function Ventas() {
                 avisar(`Tasa guardada: 1 USD = ${v} ${moneda}`);
               }}
             />
-          ))}
+            )
+          )}
         </div>
       )}
 

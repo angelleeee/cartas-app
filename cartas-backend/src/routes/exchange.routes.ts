@@ -23,11 +23,54 @@ export const exchangeRouter = Router();
 // (si no hay ninguna cargada se devuelve unitsPerUsd = null).
 const DEFAULT_UNITS_PER_USD: Partial<Record<Currency, number>> = { CNY: 6.7 };
 
-// GET /exchange-rate?from=CNY -> última tasa cargada (o el default si hay uno)
+// ARS se toma del dólar blue (venta) que publica dolarhoy.com. Se guarda unos
+// minutos para no pedirle la página en cada formulario que se abre.
+const DOLARHOY_URL = "https://dolarhoy.com/";
+const DOLARHOY_CACHE_MS = 10 * 60_000;
+let blueCache: { venta: number; at: number } | null = null;
+
+async function dolarBlueVenta(): Promise<number | null> {
+  if (blueCache && Date.now() - blueCache.at < DOLARHOY_CACHE_MS) return blueCache.venta;
+  try {
+    const resp = await fetch(DOLARHOY_URL, {
+      headers: { "User-Agent": "Mozilla/5.0" },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!resp.ok) return blueCache?.venta ?? null;
+    const html = await resp.text();
+    // <a ...>Dólar blue</a><div class="values">...<div class="venta">...<div class="val">$1.575</div>
+    const m = html.match(/D[oó]lar blue<\/a>[\s\S]{0,800}?class="venta"[\s\S]{0,200}?class="val">\$\s*([\d.,]+)/i);
+    if (!m) return blueCache?.venta ?? null;
+    const venta = Number(m[1].replace(/\./g, "").replace(",", "."));
+    if (!(venta > 0)) return blueCache?.venta ?? null;
+    blueCache = { venta, at: Date.now() };
+    return venta;
+  } catch {
+    return blueCache?.venta ?? null;
+  }
+}
+
+// GET /exchange-rate?from=CNY -> última tasa cargada (o el default si hay uno).
+// Para ARS manda el blue venta de dolarhoy; si la página no responde, la
+// última tasa cargada a mano.
 exchangeRouter.get(
   "/",
   asyncHandler(async (req, res) => {
     const from = ((req.query.from as string) ?? "CNY") as Currency;
+    if (from === "ARS") {
+      const venta = await dolarBlueVenta();
+      if (venta) {
+        return res.json({
+          fromCurrency: from,
+          toCurrency: "USD",
+          unitsPerUsd: venta,
+          usdPerUnit: 1 / venta,
+          date: new Date(blueCache!.at),
+          isDefault: false,
+          source: "dolarhoy",
+        });
+      }
+    }
     const latest = await prisma.exchangeRate.findFirst({
       where: { fromCurrency: from, toCurrency: "USD" },
       orderBy: { date: "desc" },

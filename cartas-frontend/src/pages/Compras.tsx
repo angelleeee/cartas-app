@@ -439,6 +439,16 @@ export function Compras() {
   }
 
   const patch = (p: Partial<ReturnType<typeof emptyForm>>) => setForm((f) => ({ ...f, ...p }));
+
+  // Al cambiar de moneda se trae su tasa vigente (ARS: blue venta de dolarhoy).
+  function cambiarMoneda(currency: Currency) {
+    patch({ currency });
+    if (currency === "USD") return;
+    api
+      .get<{ unitsPerUsd: number | null }>(`/exchange-rate?from=${currency}`)
+      .then((r) => r.unitsPerUsd && setForm((f) => (f.currency === currency ? { ...f, unitsPerUsd: String(r.unitsPerUsd) } : f)))
+      .catch(() => undefined);
+  }
   const esAccesorio = form.tipo === "ACCESORIO";
   const esLote = form.tipo === "LOTE";
   const esLoteCompleto = form.tipo === "LOTE_COMPLETO";
@@ -581,8 +591,8 @@ export function Compras() {
     setSavingRate(true);
     setError(null);
     try {
-      await api.post("/exchange-rate", { from: "CNY", unitsPerUsd: units });
-      setFlash(`Tasa guardada: 1 USD = ${units} CNY`);
+      await api.post("/exchange-rate", { from: form.currency, unitsPerUsd: units });
+      setFlash(`Tasa guardada: 1 USD = ${units} ${form.currency}`);
       setTimeout(() => setFlash(null), 2500);
     } catch (err: any) {
       setError(err.message);
@@ -1180,7 +1190,7 @@ export function Compras() {
           />
           <select
             value={form.currency}
-            onChange={(e) => patch({ currency: e.target.value as Currency })}
+            onChange={(e) => cambiarMoneda(e.target.value as Currency)}
             className={inputCls}
           >
             <option value="CNY">CNY (¥)</option>
@@ -1195,7 +1205,7 @@ export function Compras() {
               value={form.unitsPerUsd}
               onChange={(e) => patch({ unitsPerUsd: e.target.value })}
               className={`${inputCls} w-full`}
-              title="Cuántos CNY equivalen a 1 USD"
+              title={`Cuántos ${form.currency} equivalen a 1 USD`}
               disabled={form.currency === "USD"}
             />
             <span className="text-xs text-ink-muted">{form.currency}</span>

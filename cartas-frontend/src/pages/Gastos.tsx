@@ -113,6 +113,16 @@ export function Gastos() {
   }, []);
 
   const patch = (p: Partial<typeof EMPTY>) => setForm((f) => ({ ...f, ...p }));
+
+  // Al cambiar de moneda se trae su tasa vigente (ARS: blue venta de dolarhoy).
+  function cambiarMoneda(currency: Currency) {
+    patch({ currency });
+    if (currency === "USD") return;
+    api
+      .get<{ unitsPerUsd: number | null }>(`/exchange-rate?from=${currency}`)
+      .then((r) => r.unitsPerUsd && setForm((f) => (f.currency === currency ? { ...f, unitsPerUsd: String(r.unitsPerUsd) } : f)))
+      .catch(() => undefined);
+  }
   const avisar = (msg: string) => {
     setFlash(msg);
     setTimeout(() => setFlash(null), 3000);
@@ -255,7 +265,7 @@ export function Gastos() {
             onChange={(e) => patch({ amount: e.target.value })}
             className={inputCls}
           />
-          <select value={form.currency} onChange={(e) => patch({ currency: e.target.value as Currency })} className={inputCls}>
+          <select value={form.currency} onChange={(e) => cambiarMoneda(e.target.value as Currency)} className={inputCls}>
             <option value="CNY">CNY (¥)</option>
             <option value="USD">USD</option>
             <option value="ARS">ARS</option>

@@ -477,6 +477,16 @@ function GastosDelEnvio({
   const [sueltos, setSueltos] = useState<GastoDelEnvio[]>([]);
   const patch = (p: Partial<typeof GASTO_VACIO>) => setForm((f) => ({ ...f, ...p }));
 
+  // Al cambiar de moneda se trae su tasa vigente (ARS: blue venta de dolarhoy).
+  function cambiarMoneda(currency: Currency) {
+    patch({ currency });
+    if (currency === "USD") return;
+    api
+      .get<{ unitsPerUsd: number | null }>(`/exchange-rate?from=${currency}`)
+      .then((r) => r.unitsPerUsd && setForm((f) => (f.currency === currency ? { ...f, unitsPerUsd: String(r.unitsPerUsd) } : f)))
+      .catch(() => undefined);
+  }
+
   function loadSueltos() {
     api
       .get<(GastoDelEnvio & { shipment: unknown; isPersonal: boolean })[]>("/expenses")
@@ -582,7 +592,7 @@ function GastosDelEnvio({
           />
           <select
             value={form.currency}
-            onChange={(e) => patch({ currency: e.target.value as Currency })}
+            onChange={(e) => cambiarMoneda(e.target.value as Currency)}
             className={inputCls}
           >
             <option value="CNY">CNY (¥)</option>
