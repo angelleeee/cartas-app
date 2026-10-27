@@ -23,6 +23,21 @@ const cartasOfrecibles = () =>
     orderBy: { createdAt: "desc" },
   });
 
+// Varias copias de la misma carta (mismo jugador, colección, número, insert y
+// paralela) se ofrecen una sola vez: al cliente le alcanza con saber que hay.
+type CampoCarta = "player" | "set" | "year" | "cardNumber" | "insertName" | "parallel";
+function sinRepetidas<T extends Record<CampoCarta, string | null>>(cartas: T[]) {
+  const vistas = new Set<string>();
+  return cartas.filter((c) => {
+    const clave = [c.player, c.set, c.year, c.cardNumber, c.insertName, c.parallel]
+      .map((v) => (v ?? "").trim().toLowerCase())
+      .join("|");
+    if (vistas.has(clave)) return false;
+    vistas.add(clave);
+    return true;
+  });
+}
+
 // Los deseos de clientes bloqueados no cuentan: no se les ofrece nada.
 const deseosActivos = () =>
   prisma.customerWish.findMany({
@@ -77,7 +92,7 @@ wishesRouter.get(
         .map(({ customer, ...wish }) => ({
           wish,
           customer,
-          products: cartas.filter((c) => coincide(wish, c)),
+          products: sinRepetidas(cartas.filter((c) => coincide(wish, c))),
         }))
         .filter((m) => m.products.length > 0)
     );
