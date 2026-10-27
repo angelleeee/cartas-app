@@ -57,6 +57,8 @@ export interface Product {
   set?: string | null;
   cardNumber?: string | null;
   language?: string | null;
+  // Envío de Card Hobby en el que vino (su grupo en Gastos).
+  envio?: { id: string; date: string; seller: { name: string } | null } | null;
   insertName?: string | null;
   parallel?: string | null;
   year?: string | null;

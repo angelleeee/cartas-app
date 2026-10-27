@@ -6,6 +6,8 @@ import { PURCHASE_STATUS_FOR, removeIfOrphan, syncProductFromPurchase } from "..
 
 export const productsRouter = Router();
 
+const ENVIO_SELECT = { id: true, date: true, seller: { select: { name: true } } } as const;
+
 // GET /products?type=CARTA&status=DISPONIBLE&search=lebron
 productsRouter.get(
   "/",
@@ -49,10 +51,28 @@ productsRouter.get(
             },
           },
         },
+        // El envío de Card Hobby en el que vino la carta (su grupo en Gastos):
+        // por el reparto o, si es de un lote, por el envío que cubre al lote.
+        expenseDistributions: {
+          where: { expense: { category: "CARDHOBBY" } },
+          select: { expense: { select: ENVIO_SELECT } },
+          take: 1,
+        },
+        purchaseItems: {
+          select: { purchase: { select: { lotShipping: { select: { expense: { select: ENVIO_SELECT } } } } } },
+        },
       },
       orderBy: { createdAt: "desc" },
     });
-    res.json(products);
+    res.json(
+      products.map(({ expenseDistributions, purchaseItems, ...p }) => ({
+        ...p,
+        envio:
+          expenseDistributions[0]?.expense ??
+          purchaseItems.find((i) => i.purchase.lotShipping)?.purchase.lotShipping?.expense ??
+          null,
+      }))
+    );
   })
 );
 

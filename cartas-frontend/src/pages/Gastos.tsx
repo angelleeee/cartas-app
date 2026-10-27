@@ -3,7 +3,7 @@ import { api } from "../api/client";
 import type { Currency, Seller } from "../api/types";
 import { TopBar } from "../components/TopBar";
 import { Modal } from "../components/Modal";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { linkWhatsappSinChat } from "../aviso";
 
 interface ExpenseRow {
@@ -89,6 +89,13 @@ export function Gastos() {
   const [recalcular, setRecalcular] = useState<ExpenseRow | null>(null);
   const [llegadas, setLlegadas] = useState<ExpenseRow | null>(null);
   const [editar, setEditar] = useState<ExpenseRow | null>(null);
+  // Envío a resaltar al llegar desde Inventario (botón «Ver envío»).
+  const [params] = useSearchParams();
+  const resaltado = params.get("envio");
+  const filaResaltada = useRef<HTMLTableRowElement | null>(null);
+  useEffect(() => {
+    filaResaltada.current?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [resaltado, expenses]);
 
   function load() {
     api
@@ -359,7 +366,10 @@ export function Gastos() {
             {generales.map((e) => (
               <tr
                 key={e.id}
-                className={`border-b border-border last:border-0 ${e.arrivalsCompletedAt ? "bg-positive-soft" : ""}`}
+                ref={e.id === resaltado ? filaResaltada : undefined}
+                className={`border-b border-border last:border-0 ${e.arrivalsCompletedAt ? "bg-positive-soft" : ""} ${
+                  e.id === resaltado ? "outline outline-2 -outline-offset-2 outline-gold" : ""
+                }`}
                 title={e.arrivalsCompletedAt ? "Envío completado desde Llegadas" : undefined}
               >
                 <td className="px-4 py-2.5 whitespace-nowrap">{new Date(e.date).toLocaleDateString("es-AR", { timeZone: "UTC" })}</td>

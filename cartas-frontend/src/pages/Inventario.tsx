@@ -16,6 +16,7 @@ import { SellModal } from "../components/SellModal";
 import { PayModal } from "../components/PayModal";
 import { ExportSheetsModal } from "../components/ExportSheetsModal";
 import { montoExacto } from "../format";
+import { Link } from "react-router-dom";
 
 const STATUS_LABEL: Record<ProductStatus, string> = {
   EN_TRANSITO_DEPOSITO: "En tránsito al depósito",
@@ -286,6 +287,7 @@ export function Inventario() {
               <th className="px-4 py-2.5 font-medium">Cantidad</th>
               <th className="px-4 py-2.5 font-medium">Estado</th>
               <th className="px-4 py-2.5 font-medium">Venta</th>
+              <th className="px-4 py-2.5 font-medium">Envío</th>
             </tr>
           </thead>
           <tbody>
@@ -327,12 +329,27 @@ export function Inventario() {
                       onCancel={() => venta && cancelarVenta(venta.sale.id)}
                     />
                   </td>
+                  <td className="px-4 py-2.5 whitespace-nowrap">
+                    {p.envio ? (
+                      <Link
+                        to={`/gastos?envio=${p.envio.id}`}
+                        className="text-xs border border-border rounded-md px-2 py-1 text-ink-muted hover:text-ink hover:border-ink/40"
+                        title={`Ver en Gastos el envío de ${p.envio.seller?.name ?? "Card Hobby"} del ${new Date(p.envio.date).toLocaleDateString("es-AR", { timeZone: "UTC" })}`}
+                      >
+                        Ver envío →
+                      </Link>
+                    ) : (
+                      <span className="text-xs text-ink-muted" title="Todavía no está en ningún envío de Card Hobby">
+                        —
+                      </span>
+                    )}
+                  </td>
                 </tr>
               );
             })}
             {!loading && products.length === 0 && (
               <tr>
-                <td colSpan={5} className="px-4 py-8 text-center text-ink-muted">
+                <td colSpan={6} className="px-4 py-8 text-center text-ink-muted">
                   No hay productos que coincidan con la búsqueda.
                 </td>
               </tr>
