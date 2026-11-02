@@ -11,6 +11,7 @@ import type {
   WishMatch,
 } from "../api/types";
 import { TopBar } from "../components/TopBar";
+import { BotonDetalles } from "../components/BotonDetalles";
 import { ComboBox } from "../components/ComboBox";
 import { SellModal } from "../components/SellModal";
 import { PayModal } from "../components/PayModal";
@@ -284,6 +285,7 @@ export function Inventario() {
             <tr>
               <th className="px-4 py-2.5 font-medium">Producto</th>
               <th className="px-4 py-2.5 font-medium">Jugador / detalle</th>
+              <th className="px-4 py-2.5 font-medium">Detalles</th>
               <th className="px-4 py-2.5 font-medium">Cantidad</th>
               <th className="px-4 py-2.5 font-medium">Estado</th>
               <th className="px-4 py-2.5 font-medium">Venta</th>
@@ -310,6 +312,20 @@ export function Inventario() {
                       >
                         🔔 la busca {buscadaPor.get(p.id)!.join(", ")}
                       </span>
+                    )}
+                  </td>
+                  <td className="px-4 py-2.5 whitespace-nowrap">
+                    {p.type === "CARTA" ? (
+                      <BotonDetalles
+                        productId={p.id}
+                        value={!!p.hasDetails}
+                        onChange={(hasDetails) =>
+                          setProducts((ps) => ps.map((x) => (x.id === p.id ? { ...x, hasDetails } : x)))
+                        }
+                        onError={(msg) => setError(msg)}
+                      />
+                    ) : (
+                      <span className="text-xs text-ink-muted">—</span>
                     )}
                   </td>
                   <td className="px-4 py-2.5">{p.quantity}</td>

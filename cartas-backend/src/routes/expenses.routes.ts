@@ -297,7 +297,7 @@ async function contenidoDelEnvio(expense: {
           },
           include: {
             product: {
-              select: { name: true, player: true, sport: true, set: true, insertName: true, parallel: true },
+              select: { name: true, player: true, sport: true, set: true, insertName: true, parallel: true, hasDetails: true },
             },
             purchase: { select: { date: true } },
           },
@@ -323,6 +323,7 @@ async function contenidoDelEnvio(expense: {
         set: i.product.set,
         insertName: i.product.insertName,
         parallel: i.product.parallel,
+        hasDetails: i.product.hasDetails,
         quantity: i.quantity,
         purchaseDate: i.purchase.date,
         status: i.status,

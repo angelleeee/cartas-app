@@ -177,6 +177,7 @@ model Product {
   gradingCompany String?
   grade          String?
   condition      String?
+  hasDetails     Boolean @default(false) // la carta tiene algún detalle (golpe, marca...)
 
   // --- Campos específicos de ACCESORIO ---
   accessoryType String?
