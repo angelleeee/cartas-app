@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { Currency, Seller } from "../api/types";
 import { TopBar } from "../components/TopBar";
-import { BotonDetalles } from "../components/BotonDetalles";
 import { Modal } from "../components/Modal";
 import { Link, useSearchParams } from "react-router-dom";
 import { linkWhatsappSinChat } from "../aviso";
@@ -1194,7 +1193,6 @@ interface ArrivalCard {
   set: string | null;
   insertName: string | null;
   parallel: string | null;
-  hasDetails: boolean;
   quantity: number;
   purchaseDate: string;
   status: string;
@@ -1394,7 +1392,7 @@ function LlegadasModal({
     for (const c of data.cards) {
       const extra = [c.set, c.insertName, c.parallel].filter(Boolean).join(" · ");
       grupo(c.status, estados[c.itemId]).lineas.push(
-        `• ${c.player || c.name}${extra ? ` — ${extra}` : ""}${c.quantity > 1 ? ` x${c.quantity}` : ""}${c.hasDetails ? " (con detalles)" : ""}`
+        `• ${c.player || c.name}${extra ? ` — ${extra}` : ""}${c.quantity > 1 ? ` x${c.quantity}` : ""}`
       );
     }
 
@@ -1491,18 +1489,7 @@ function LlegadasModal({
                         <div className="text-xs text-ink-muted">{detalle(c)}</div>
                         <div className="text-[11px] text-ink-muted">{fechaCorta(c.purchaseDate)}</div>
                       </td>
-                      <td className="px-3 py-2 text-right whitespace-nowrap">
-                        <BotonDetalles
-                          productId={c.productId}
-                          value={c.hasDetails}
-                          onChange={(hasDetails) =>
-                            setData((d) =>
-                              d && { ...d, cards: d.cards.map((x) => (x.itemId === c.itemId ? { ...x, hasDetails } : x)) }
-                            )
-                          }
-                          onError={(msg) => setErr(`No se pudo guardar: ${msg}`)}
-                          className="mr-2"
-                        />
+                      <td className="px-3 py-2 text-right">
                         {c.status === "VENDIDO" ? (
                           <span className="text-xs text-ink-muted">Vendido</span>
                         ) : (

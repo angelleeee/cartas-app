@@ -3,6 +3,7 @@ import { api } from "../api/client";
 import { CARD_CATEGORIES } from "../api/types";
 import type { Currency, PurchaseItemStatus, Seller, WishAlert } from "../api/types";
 import { TopBar } from "../components/TopBar";
+import { BotonDetalles } from "../components/BotonDetalles";
 import { ComboBox } from "../components/ComboBox";
 import { Modal } from "../components/Modal";
 
@@ -57,6 +58,7 @@ interface PurchaseRow {
       set?: string | null;
       cardNumber?: string | null;
       language?: string | null;
+      hasDetails?: boolean;
       insertName?: string | null;
       parallel?: string | null;
       player?: string | null;
@@ -1396,6 +1398,25 @@ export function Compras() {
                             .filter(Boolean)
                             .join(" · ") || "—"}
                     </div>
+                    {item.product.type === "CARTA" && (
+                      <div className="mt-1">
+                        <BotonDetalles
+                          productId={item.product.id}
+                          value={!!item.product.hasDetails}
+                          onChange={(hasDetails) =>
+                            setPurchases((ps) =>
+                              ps.map((x) => ({
+                                ...x,
+                                items: x.items.map((i) =>
+                                  i.product.id === item.product.id ? { ...i, product: { ...i.product, hasDetails } } : i
+                                ),
+                              }))
+                            )
+                          }
+                          onError={(msg) => setError(msg)}
+                        />
+                      </div>
+                    )}
                     {p.isLot && (
                       <button
                         onClick={() => setEditarLote(p)}

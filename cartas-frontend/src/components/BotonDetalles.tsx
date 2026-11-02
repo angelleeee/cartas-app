@@ -3,20 +3,18 @@ import { api } from "../api/client";
 
 /**
  * Marca si una carta tiene detalles (golpe, marca...). El dato es de la carta:
- * se guarda al tocar y se ve igual desde Inventario y desde Gastos.
+ * se guarda al tocar.
  */
 export function BotonDetalles({
   productId,
   value,
   onChange,
   onError,
-  className = "",
 }: {
   productId: string;
   value: boolean;
   onChange: (hasDetails: boolean) => void;
   onError: (msg: string) => void;
-  className?: string;
 }) {
   const [guardando, setGuardando] = useState(false);
 
@@ -43,7 +41,7 @@ export function BotonDetalles({
         value
           ? "border-negative/40 text-negative bg-negative-soft font-medium"
           : "border-border text-ink-muted hover:text-ink hover:border-ink/40"
-      } ${className}`}
+      }`}
     >
       {value ? "⚠ Con detalles" : "Sin detalles"}
     </button>
