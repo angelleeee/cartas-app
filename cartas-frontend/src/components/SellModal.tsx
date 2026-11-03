@@ -37,7 +37,7 @@ export function SellModal({
   const [buyerContact, setBuyerContact] = useState("");
   const [customerId, setCustomerId] = useState<string | null>(null);
   const [amount, setAmount] = useState("");
-  const [currency, setCurrency] = useState<Currency>("USD");
+  const [currency, setCurrency] = useState<Currency>("ARS");
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -145,8 +145,8 @@ export function SellModal({
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
           <input className={`${cls} col-span-1`} type="number" step="any" placeholder="Monto" value={amount} onChange={(e) => setAmount(e.target.value)} />
           <select className={cls} value={currency} onChange={(e) => setCurrency(e.target.value as Currency)}>
-            <option value="USD">USD</option>
             <option value="ARS">ARS</option>
+            <option value="USD">USD</option>
           </select>
           <input className={`${cls} col-span-2 sm:col-span-1`} type="date" value={date} onChange={(e) => setDate(e.target.value)} />
         </div>

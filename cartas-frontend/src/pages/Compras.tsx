@@ -1771,7 +1771,7 @@ function VenderLoteModal({
   const [buyerName, setBuyerName] = useState("");
   const [buyerContact, setBuyerContact] = useState("");
   const [amount, setAmount] = useState("");
-  const [currency, setCurrency] = useState<Currency>("USD");
+  const [currency, setCurrency] = useState<Currency>("ARS");
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -1842,8 +1842,8 @@ function VenderLoteModal({
               value={currency}
               onChange={(e) => setCurrency(e.target.value as Currency)}
             >
-              <option value="USD">USD</option>
               <option value="ARS">ARS</option>
+              <option value="USD">USD</option>
             </select>
           </div>
           <input className={cls} type="date" value={date} onChange={(e) => setDate(e.target.value)} />
