@@ -3,7 +3,7 @@ import { api } from "../api/client";
 import type { Currency, Customer, Product } from "../api/types";
 import { Modal } from "./Modal";
 import { CamposComprador, useComprador } from "./CamposComprador";
-import { CURRENCY_SYMBOL } from "../format";
+import { CURRENCY_SYMBOL, montoExacto } from "../format";
 
 /**
  * Vender varias cartas a un mismo cliente: comprador, moneda y fecha son los
@@ -127,7 +127,7 @@ export function VenderVariasModal({
         </ul>
 
         <div className="text-sm text-right">
-          Total: <b>{CURRENCY_SYMBOL[currency]} {total.toFixed(2)}</b>
+          Total: <b>{CURRENCY_SYMBOL[currency]} {montoExacto(total)}</b>
         </div>
 
         {err && <p className="text-negative text-sm">{err}</p>}

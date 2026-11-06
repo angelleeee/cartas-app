@@ -1855,7 +1855,7 @@ function VenderLoteModal({
           </div>
           {monto > 0 && (
             <div>
-              Precio: {CURRENCY_SYMBOL[currency]} {monto.toFixed(2)} ·{" "}
+              Precio: {CURRENCY_SYMBOL[currency]} {montoExacto(monto)} ·{" "}
               {CURRENCY_SYMBOL[currency]} {porCarta.toFixed(2)} por carta
               {gananciaUsd != null && (
                 <>

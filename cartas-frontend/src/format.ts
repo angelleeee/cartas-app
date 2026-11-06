@@ -1,12 +1,13 @@
 /**
- * Muestra un monto tal como se cargó, sin redondearlo: si el precio tiene
- * centavos (o más decimales) se ven todos. Dos decimales como mínimo, para que
- * un precio redondo igual se lea como plata, y cuatro como máximo, que es
- * hasta donde lo guarda la base.
+ * Muestra un monto tal como se cargó, sin redondearlo. Un precio redondo va sin
+ * decimales ("13500", no "13500.00", que al cliente le puede confundir); si
+ * tiene centavos se ven con dos decimales como mínimo y cuatro como máximo,
+ * que es hasta donde lo guarda la base.
  */
 export function montoExacto(n: number | string): string {
   const v = Number(n);
-  if (!Number.isFinite(v)) return "0.00";
+  if (!Number.isFinite(v)) return "0";
+  if (Number.isInteger(v)) return String(v);
   const decimales = (String(v).split(".")[1] ?? "").length;
   return v.toFixed(Math.min(Math.max(decimales, 2), 4));
 }
