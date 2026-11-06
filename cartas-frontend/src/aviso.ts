@@ -33,10 +33,16 @@ export function totalesPorMoneda(lineas: LineaAviso[]): [Currency, number][] {
 export const conMoneda = (monto: number, moneda: Currency) =>
   `${CURRENCY_SYMBOL[moneda]} ${montoExacto(monto)}`;
 
-export const saludoPara = (cliente: string) =>
-  `¡Hola${cliente ? ` ${cliente}` : ""}! Te paso el detalle de tu pedido:`;
+/** Buenos días hasta el mediodía, buenas tardes hasta las 8 de la noche. */
+export function saludoDelMomento(ahora = new Date()): string {
+  const hora = ahora.getHours();
+  if (hora >= 6 && hora < 13) return "Buenos días";
+  if (hora >= 13 && hora < 20) return "Buenas tardes";
+  return "Buenas noches";
+}
 
-export const SALUDO_DEFAULT = saludoPara("");
+export const saludoPara = (cliente: string, ahora = new Date()) =>
+  `¡${saludoDelMomento(ahora)}${cliente ? ` ${cliente}` : ""}! Te paso el detalle de tu pedido:`;
 export const ENTREGA_DEFAULT = "Franco Delucchi";
 export const CIERRE_DEFAULT = "¡Gracias por la compra!";
 
