@@ -5,9 +5,53 @@ import { cancelarVenta, crearVenta, repartirProporcional, resolverCliente } from
 import { bloquearCliente } from "../services/customers.service";
 import { calcularCostoReal } from "../services/distribution.service";
 import { round2, round4 } from "../services/currency.service";
-import { ProductStatus, Currency, SaleChannel, PurchaseItemStatus } from "@prisma/client";
+import { TX_MARCAR } from "../services/status.service";
+import { Prisma, ProductStatus, Currency, SaleChannel, PurchaseItemStatus } from "@prisma/client";
 
 export const salesRouter = Router();
+
+// Una carta vendida a alguien: venta PENDIENTE de pago y la carta RESERVADA.
+async function reservarCarta(
+  tx: Prisma.TransactionClient,
+  venta: {
+    productId: string;
+    amountOriginal: number;
+    costoUnitarioUsd: number;
+    comprador: { customerId: string | null; name: string | null; contact: string | null };
+    currency: Currency;
+    date?: string;
+  }
+) {
+  const { productId, comprador } = venta;
+  const created = await tx.sale.create({
+    data: {
+      date: venta.date ? new Date(venta.date) : new Date(),
+      customerId: comprador.customerId,
+      buyerName: comprador.name,
+      buyerContact: comprador.contact,
+      currency: venta.currency,
+      channel: SaleChannel.WHATSAPP,
+      status: "PENDIENTE",
+      items: {
+        create: {
+          productId,
+          quantity: 1,
+          unitPriceOriginal: venta.amountOriginal,
+          unitPriceUsd: 0, // se completa al cobrar
+          costRealUsdSnapshot: venta.costoUnitarioUsd,
+          profitUsd: 0,
+          marginPct: 0,
+        },
+      },
+    },
+    include: { items: true },
+  });
+  await tx.product.update({ where: { id: productId }, data: { status: ProductStatus.RESERVADO } });
+  await tx.productHistory.create({
+    data: { productId, event: "RESERVADO", detail: `Vendida a ${comprador.name} (pendiente de pago)` },
+  });
+  return created;
+}
 
 /**
  * POST /sales/quick -> "Se la vendí a alguien": anota comprador + monto
@@ -37,43 +81,80 @@ salesRouter.post(
       // A quién se le vendió: el cliente elegido, uno que ya exista con ese
       // nombre, o uno nuevo. El nombre/contacto queda también en la venta
       // (snapshot) para mostrarlo al lado de la carta.
-      const { customerId, name, contact } = await resolverCliente(tx, {
+      const comprador = await resolverCliente(tx, {
         customerId: bodyCustomerId,
         buyerName,
         buyerContact,
       });
 
-      const created = await tx.sale.create({
-        data: {
-          date: date ? new Date(date) : new Date(),
-          customerId,
-          buyerName: name,
-          buyerContact: contact,
-          currency,
-          channel: SaleChannel.WHATSAPP,
-          status: "PENDIENTE",
-          items: {
-            create: {
-              productId,
-              quantity: 1,
-              unitPriceOriginal: amountOriginal,
-              unitPriceUsd: 0, // se completa al cobrar
-              costRealUsdSnapshot: costo.costoRealUnitarioUsd,
-              profitUsd: 0,
-              marginPct: 0,
-            },
-          },
-        },
-        include: { items: true },
+      return reservarCarta(tx, {
+        productId,
+        amountOriginal,
+        costoUnitarioUsd: costo.costoRealUnitarioUsd,
+        comprador,
+        currency,
+        date,
       });
-      await tx.product.update({ where: { id: productId }, data: { status: ProductStatus.RESERVADO } });
-      await tx.productHistory.create({
-        data: { productId, event: "RESERVADO", detail: `Vendida a ${buyerName} (pendiente de pago)` },
-      });
-      return created;
     });
 
     res.status(201).json(sale);
+  })
+);
+
+/**
+ * POST /sales/quick-batch -> varias cartas al mismo comprador, cada una con su
+ * precio. Cada carta queda en su propia venta pendiente, así se cobra o se
+ * cancela por separado como cualquier otra. Se anotan todas o ninguna.
+ * body: { cards: [{ productId, amountOriginal }], customerId?, buyerName?, buyerContact?, currency, date? }
+ */
+salesRouter.post(
+  "/quick-batch",
+  asyncHandler(async (req, res) => {
+    const { cards = [], customerId: bodyCustomerId, buyerName, buyerContact, currency, date } = req.body as {
+      cards?: { productId: string; amountOriginal: number }[];
+      customerId?: string;
+      buyerName?: string;
+      buyerContact?: string;
+      currency: Currency;
+      date?: string;
+    };
+
+    if (currency === "CNY") throw httpError(400, "Las ventas solo pueden ser en USD o ARS.");
+    if (cards.length === 0) throw httpError(400, "Elegí al menos una carta.");
+    const ids = cards.map((c) => c.productId);
+    if (new Set(ids).size !== ids.length) throw httpError(400, "Hay una carta repetida en la venta.");
+    if (cards.some((c) => !(Number(c.amountOriginal) > 0))) throw httpError(400, "Cada carta necesita su precio.");
+
+    const costos = await Promise.all(ids.map((id) => calcularCostoReal(id)));
+
+    const ventas = await prisma.$transaction(async (tx) => {
+      const productos = await tx.product.findMany({
+        where: { id: { in: ids } },
+        select: { id: true, name: true, player: true, quantity: true, saleItems: { select: { id: true } } },
+      });
+      if (productos.length !== ids.length) throw httpError(404, "Una de las cartas ya no está en el inventario.");
+      const ocupada = productos.find((p) => p.saleItems.length > 0 || p.quantity <= 0);
+      if (ocupada) throw httpError(409, `${ocupada.player || ocupada.name} ya no está disponible para vender.`);
+
+      const comprador = await resolverCliente(tx, { customerId: bodyCustomerId, buyerName, buyerContact });
+
+      const creadas = [];
+      for (const [idx, c] of cards.entries()) {
+        creadas.push(
+          await reservarCarta(tx, {
+            productId: c.productId,
+            amountOriginal: Number(c.amountOriginal),
+            costoUnitarioUsd: costos[idx].costoRealUnitarioUsd,
+            comprador,
+            currency,
+            date,
+          })
+        );
+      }
+      return creadas;
+    }, TX_MARCAR);
+
+    res.status(201).json(ventas);
   })
 );
 

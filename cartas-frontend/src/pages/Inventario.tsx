@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState, type RefObject } from "react";
 import { api } from "../api/client";
 import { CARD_CATEGORIES } from "../api/types";
 import type {
@@ -14,6 +14,7 @@ import { TopBar } from "../components/TopBar";
 import { BotonDetalles } from "../components/BotonDetalles";
 import { ComboBox } from "../components/ComboBox";
 import { SellModal } from "../components/SellModal";
+import { VenderVariasModal } from "../components/VenderVariasModal";
 import { PayModal } from "../components/PayModal";
 import { ExportSheetsModal } from "../components/ExportSheetsModal";
 import { montoExacto } from "../format";
@@ -40,6 +41,9 @@ const CURRENCY_SYMBOL: Record<Currency, string> = { CNY: "¥", USD: "US$", ARS: 
 
 // La venta activa de una carta: la reserva pendiente, o la venta cobrada.
 const ventaDe = (p: Product) => p.saleItems?.[0];
+const sePuedeVender = (p: Product) => !ventaDe(p) && p.quantity > 0;
+// Cuántas filas se dibujan de entrada y con cada "Ver más".
+const TANDA_FILAS = 100;
 
 export function Inventario() {
   const [products, setProducts] = useState<Product[]>([]);
@@ -59,6 +63,11 @@ export function Inventario() {
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [sellFor, setSellFor] = useState<{ productId: string; card: string } | null>(null);
   const [payFor, setPayFor] = useState<{ saleId: string; buyer: string; card: string } | null>(null);
+  // Cartas elegidas para vender juntas. Se guardan enteras para que la selección
+  // siga en pie aunque un filtro las saque de la tabla.
+  const [seleccion, setSeleccion] = useState<Map<string, Product>>(new Map());
+  const [vendiendoVarias, setVendiendoVarias] = useState(false);
+  const [limite, setLimite] = useState(TANDA_FILAS);
   const [flash, setFlash] = useState<string | null>(null);
   const [exportando, setExportando] = useState(false);
   // Quién busca cada carta (lista de deseos de Clientes).
@@ -78,7 +87,17 @@ export function Inventario() {
     setError(null);
     api
       .get<Product[]>(`/products?${params.toString()}`)
-      .then(setProducts)
+      .then((lista) => {
+        setProducts(lista);
+        // Una carta que ya se vendió mientras tanto deja de estar elegida.
+        const yaNoSeVende = lista.filter((p) => !sePuedeVender(p));
+        setSeleccion((sel) => {
+          if (!yaNoSeVende.some((p) => sel.has(p.id))) return sel;
+          const nueva = new Map(sel);
+          for (const p of yaNoSeVende) nueva.delete(p.id);
+          return nueva;
+        });
+      })
       .catch((err) => setError(err instanceof Error ? err.message : "No se pudo cargar el inventario."))
       .finally(() => setLoading(false));
   }
@@ -106,6 +125,29 @@ export function Inventario() {
     api.get<Customer[]>("/customers").then(setCustomers).catch(() => undefined);
   }
 
+  function alternarSeleccion(p: Product) {
+    setSeleccion((sel) => {
+      const nueva = new Map(sel);
+      if (!nueva.delete(p.id)) nueva.set(p.id, p);
+      return nueva;
+    });
+  }
+
+  const visibles = products.slice(0, limite);
+  const vendiblesVisibles = visibles.filter(sePuedeVender);
+  const todasElegidas = vendiblesVisibles.length > 0 && vendiblesVisibles.every((p) => seleccion.has(p.id));
+
+  function alternarTodas() {
+    setSeleccion((sel) => {
+      const nueva = new Map(sel);
+      for (const p of vendiblesVisibles) {
+        if (todasElegidas) nueva.delete(p.id);
+        else nueva.set(p.id, p);
+      }
+      return nueva;
+    });
+  }
+
   const avisar = (msg: string) => {
     setFlash(msg);
     setTimeout(() => setFlash(null), 3000);
@@ -124,10 +166,24 @@ export function Inventario() {
   }
 
   useEffect(() => {
+    setLimite(TANDA_FILAS);
     const t = setTimeout(load, 250); // debounce de la búsqueda
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search, type, status, player, sport, set, insertName, parallel]);
+
+  // Las filas reciben siempre esta misma referencia, así tipear o elegir una
+  // carta solo vuelve a dibujar la fila que cambió y no toda la tabla.
+  const acciones = useRef<AccionesFila>(null!);
+  acciones.current = {
+    alternarSeleccion,
+    cancelarVenta,
+    marcarDetalles: (id, hasDetails) =>
+      setProducts((ps) => ps.map((x) => (x.id === id ? { ...x, hasDetails } : x))),
+    setError,
+    setSellFor,
+    setPayFor,
+  };
 
   const limpiarFiltros = () => {
     setPlayer("");
@@ -279,10 +335,35 @@ export function Inventario() {
         </div>
       )}
 
+      {seleccion.size > 0 && (
+        <div className="sticky top-2 z-10 mb-3 flex flex-wrap items-center gap-3 bg-ink text-white rounded-lg px-4 py-2.5 text-sm shadow-md">
+          <span>{seleccion.size} carta(s) elegida(s)</span>
+          <button onClick={() => setSeleccion(new Map())} className="text-xs text-white/70 hover:text-white underline">
+            Limpiar
+          </button>
+          <button
+            onClick={() => setVendiendoVarias(true)}
+            className="ml-auto text-xs font-medium bg-surface text-ink rounded-md px-3 py-1.5 hover:bg-paper"
+          >
+            Vender a un cliente
+          </button>
+        </div>
+      )}
+
       <div className="bg-surface border border-border rounded-lg overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-paper border-b border-border text-left text-ink-muted">
             <tr>
+              <th className="pl-4 py-2.5 w-px">
+                <input
+                  type="checkbox"
+                  checked={todasElegidas}
+                  disabled={vendiblesVisibles.length === 0}
+                  onChange={alternarTodas}
+                  aria-label="Elegir todas las cartas disponibles de la tabla"
+                  title="Elegir todas las cartas disponibles de la tabla"
+                />
+              </th>
               <th className="px-4 py-2.5 font-medium">Producto</th>
               <th className="px-4 py-2.5 font-medium">Jugador / detalle</th>
               <th className="px-4 py-2.5 font-medium">Detalles</th>
@@ -293,79 +374,18 @@ export function Inventario() {
             </tr>
           </thead>
           <tbody>
-            {products.map((p) => {
-              const venta = ventaDe(p);
-              const cardName = p.player || p.name;
-              return (
-                <tr key={p.id} className="border-b border-border last:border-0 hover:bg-paper/60">
-                  <td className="px-4 py-2.5">{p.name}</td>
-                  <td className="px-4 py-2.5 text-ink-muted">
-                    {p.type === "ACCESORIO"
-                      ? p.description || "Accesorio"
-                      : [p.player, p.set, p.cardNumber && `#${p.cardNumber}`, p.language, p.insertName, p.parallel]
-                          .filter(Boolean)
-                          .join(" · ") || "—"}
-                    {buscadaPor.has(p.id) && (
-                      <span
-                        className="ml-2 text-xs bg-gold-soft text-gold-dark px-1.5 py-0.5 rounded whitespace-nowrap"
-                        title="Está en la lista de deseos: ofrecésela desde Clientes"
-                      >
-                        🔔 la busca {buscadaPor.get(p.id)!.join(", ")}
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-4 py-2.5 whitespace-nowrap">
-                    {p.type === "CARTA" ? (
-                      <BotonDetalles
-                        productId={p.id}
-                        value={!!p.hasDetails}
-                        onChange={(hasDetails) =>
-                          setProducts((ps) => ps.map((x) => (x.id === p.id ? { ...x, hasDetails } : x)))
-                        }
-                        onError={(msg) => setError(msg)}
-                      />
-                    ) : (
-                      <span className="text-xs text-ink-muted">—</span>
-                    )}
-                  </td>
-                  <td className="px-4 py-2.5">{p.quantity}</td>
-                  <td className="px-4 py-2.5">
-                    <span className="text-xs bg-gold-soft text-gold-dark px-2 py-1 rounded">
-                      {STATUS_LABEL[p.status]}
-                    </span>
-                  </td>
-                  <td className="px-4 py-2.5">
-                    <SaleCell
-                      venta={venta}
-                      onSell={() => setSellFor({ productId: p.id, card: cardName })}
-                      onPay={() =>
-                        venta &&
-                        setPayFor({ saleId: venta.sale.id, buyer: venta.sale.buyerName ?? "", card: cardName })
-                      }
-                      onCancel={() => venta && cancelarVenta(venta.sale.id)}
-                    />
-                  </td>
-                  <td className="px-4 py-2.5 whitespace-nowrap">
-                    {p.envio ? (
-                      <Link
-                        to={`/gastos?envio=${p.envio.id}`}
-                        className="text-xs border border-border rounded-md px-2 py-1 text-ink-muted hover:text-ink hover:border-ink/40"
-                        title={`Ver en Gastos el envío de ${p.envio.seller?.name ?? "Card Hobby"} del ${new Date(p.envio.date).toLocaleDateString("es-AR", { timeZone: "UTC" })}`}
-                      >
-                        Ver envío →
-                      </Link>
-                    ) : (
-                      <span className="text-xs text-ink-muted" title="Todavía no está en ningún envío de Card Hobby">
-                        —
-                      </span>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
+            {visibles.map((p) => (
+              <FilaProducto
+                key={p.id}
+                p={p}
+                elegida={seleccion.has(p.id)}
+                buscadores={buscadaPor.get(p.id)}
+                acciones={acciones}
+              />
+            ))}
             {!loading && products.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-4 py-8 text-center text-ink-muted">
+                <td colSpan={8} className="px-4 py-8 text-center text-ink-muted">
                   No hay productos que coincidan con la búsqueda.
                 </td>
               </tr>
@@ -373,6 +393,23 @@ export function Inventario() {
           </tbody>
         </table>
       </div>
+
+      {products.length > limite && (
+        <div className="flex flex-wrap items-center justify-center gap-3 mt-3 text-sm text-ink-muted">
+          <span>
+            Mostrando {limite} de {products.length}
+          </span>
+          <button
+            onClick={() => setLimite((l) => l + TANDA_FILAS)}
+            className="text-xs border border-border rounded-md px-3 py-1.5 hover:bg-paper hover:text-ink"
+          >
+            Ver {Math.min(TANDA_FILAS, products.length - limite)} más
+          </button>
+          <button onClick={() => setLimite(products.length)} className="text-xs hover:text-ink underline">
+            Ver todas
+          </button>
+        </div>
+      )}
 
       {sellFor && (
         <SellModal
@@ -385,6 +422,27 @@ export function Inventario() {
             load();
             loadCustomers();
             avisar("Venta anotada (pendiente de pago)");
+          }}
+        />
+      )}
+
+      {vendiendoVarias && (
+        <VenderVariasModal
+          cards={[...seleccion.values()]}
+          customers={customers}
+          onQuitar={(id) => {
+            const nueva = new Map(seleccion);
+            nueva.delete(id);
+            setSeleccion(nueva);
+            if (nueva.size === 0) setVendiendoVarias(false);
+          }}
+          onClose={() => setVendiendoVarias(false)}
+          onDone={(cartas, comprador) => {
+            setVendiendoVarias(false);
+            setSeleccion(new Map());
+            load();
+            loadCustomers();
+            avisar(`${cartas} carta(s) anotada(s) a ${comprador} (pendiente de pago)`);
           }}
         />
       )}
@@ -407,6 +465,106 @@ export function Inventario() {
     </div>
   );
 }
+
+interface AccionesFila {
+  alternarSeleccion: (p: Product) => void;
+  cancelarVenta: (saleId: string) => void;
+  marcarDetalles: (productId: string, hasDetails: boolean) => void;
+  setError: (msg: string) => void;
+  setSellFor: (v: { productId: string; card: string }) => void;
+  setPayFor: (v: { saleId: string; buyer: string; card: string }) => void;
+}
+
+const FilaProducto = memo(function FilaProducto({
+  p,
+  elegida,
+  buscadores,
+  acciones,
+}: {
+  p: Product;
+  elegida: boolean;
+  buscadores: string[] | undefined;
+  acciones: RefObject<AccionesFila>;
+}) {
+  const venta = ventaDe(p);
+  const cardName = p.player || p.name;
+  return (
+    <tr
+      className={`border-b border-border last:border-0 ${elegida ? "bg-gold-soft/30" : "hover:bg-paper/60"}`}
+    >
+      <td className="pl-4 py-2.5">
+        {sePuedeVender(p) && (
+          <input
+            type="checkbox"
+            checked={elegida}
+            onChange={() => acciones.current.alternarSeleccion(p)}
+            aria-label={`Elegir ${cardName}`}
+          />
+        )}
+      </td>
+      <td className="px-4 py-2.5">{p.name}</td>
+      <td className="px-4 py-2.5 text-ink-muted">
+        {p.type === "ACCESORIO"
+          ? p.description || "Accesorio"
+          : [p.player, p.set, p.cardNumber && `#${p.cardNumber}`, p.language, p.insertName, p.parallel]
+              .filter(Boolean)
+              .join(" · ") || "—"}
+        {buscadores && (
+          <span
+            className="ml-2 text-xs bg-gold-soft text-gold-dark px-1.5 py-0.5 rounded whitespace-nowrap"
+            title="Está en la lista de deseos: ofrecésela desde Clientes"
+          >
+            🔔 la busca {buscadores.join(", ")}
+          </span>
+        )}
+      </td>
+      <td className="px-4 py-2.5 whitespace-nowrap">
+        {p.type === "CARTA" ? (
+          <BotonDetalles
+            productId={p.id}
+            value={!!p.hasDetails}
+            onChange={(hasDetails) => acciones.current.marcarDetalles(p.id, hasDetails)}
+            onError={(msg) => acciones.current.setError(msg)}
+          />
+        ) : (
+          <span className="text-xs text-ink-muted">—</span>
+        )}
+      </td>
+      <td className="px-4 py-2.5">{p.quantity}</td>
+      <td className="px-4 py-2.5">
+        <span className="text-xs bg-gold-soft text-gold-dark px-2 py-1 rounded">
+          {STATUS_LABEL[p.status]}
+        </span>
+      </td>
+      <td className="px-4 py-2.5">
+        <SaleCell
+          venta={venta}
+          onSell={() => acciones.current.setSellFor({ productId: p.id, card: cardName })}
+          onPay={() =>
+            venta &&
+            acciones.current.setPayFor({ saleId: venta.sale.id, buyer: venta.sale.buyerName ?? "", card: cardName })
+          }
+          onCancel={() => venta && acciones.current.cancelarVenta(venta.sale.id)}
+        />
+      </td>
+      <td className="px-4 py-2.5 whitespace-nowrap">
+        {p.envio ? (
+          <Link
+            to={`/gastos?envio=${p.envio.id}`}
+            className="text-xs border border-border rounded-md px-2 py-1 text-ink-muted hover:text-ink hover:border-ink/40"
+            title={`Ver en Gastos el envío de ${p.envio.seller?.name ?? "Card Hobby"} del ${new Date(p.envio.date).toLocaleDateString("es-AR", { timeZone: "UTC" })}`}
+          >
+            Ver envío →
+          </Link>
+        ) : (
+          <span className="text-xs text-ink-muted" title="Todavía no está en ningún envío de Card Hobby">
+            —
+          </span>
+        )}
+      </td>
+    </tr>
+  );
+});
 
 /**
  * Estado de venta de una carta: se puede vender, está reservada esperando el

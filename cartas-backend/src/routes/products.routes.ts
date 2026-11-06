@@ -34,11 +34,28 @@ productsRouter.get(
             }
           : {}),
       },
-      // La venta viaja con la carta: Inventario es donde se gestiona qué pasa
-      // con ella después de comprada (disponible / reservada / vendida).
-      include: {
+      // Solo lo que muestra Inventario: la lista trae todas las cartas.
+      select: {
+        id: true,
+        type: true,
+        name: true,
+        quantity: true,
+        status: true,
+        player: true,
+        set: true,
+        cardNumber: true,
+        language: true,
+        hasDetails: true,
+        insertName: true,
+        parallel: true,
+        description: true,
+        // La venta viaja con la carta: Inventario es donde se gestiona qué pasa
+        // con ella después de comprada (disponible / reservada / vendida).
         saleItems: {
-          include: {
+          select: {
+            id: true,
+            unitPriceOriginal: true,
+            unitPriceUsd: true,
             sale: {
               select: {
                 id: true,

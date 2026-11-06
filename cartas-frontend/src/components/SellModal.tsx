@@ -2,9 +2,8 @@ import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import type { Currency, Customer } from "../api/types";
 import { Modal } from "./Modal";
-import { ComboBox } from "./ComboBox";
 import { CURRENCY_SYMBOL } from "../format";
-import { CampoContacto } from "./CampoContacto";
+import { CamposComprador, useComprador } from "./CamposComprador";
 
 // Lo necesario para mostrar a qué precio se compró la carta.
 interface ProductDetail {
@@ -33,9 +32,8 @@ export function SellModal({
   onClose: () => void;
   onDone: () => void;
 }) {
-  const [buyerName, setBuyerName] = useState("");
-  const [buyerContact, setBuyerContact] = useState("");
-  const [customerId, setCustomerId] = useState<string | null>(null);
+  const comprador = useComprador(customers);
+  const { buyerName, buyerContact, customerId } = comprador;
   const [amount, setAmount] = useState("");
   const [currency, setCurrency] = useState<Currency>("ARS");
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
@@ -59,18 +57,6 @@ export function SellModal({
   const compra = detalle?.purchaseItems?.[0];
   const costoUsd = detalle ? Number(detalle.costo.costoRealTotalUsd) : 0;
   const envioUsd = detalle ? Number(detalle.costo.envioUsd) : 0;
-
-  function pickBuyer(name: string) {
-    setBuyerName(name);
-    const match = customers.find((c) => c.name.toLowerCase() === name.trim().toLowerCase());
-    setCustomerId(match?.id ?? null);
-    // autocompletar contacto si el cliente ya existe y no escribiste otro
-    if (match && (!buyerContact || customerId)) setBuyerContact(match.contact ?? "");
-    if (!match && customerId) setBuyerContact("");
-  }
-
-  const elegido = customers.find((c) => c.name.toLowerCase() === buyerName.trim().toLowerCase());
-  const isNew = buyerName.trim() !== "" && !elegido;
 
   async function submit() {
     if (!buyerName.trim()) return setErr("Elegí o escribí el comprador.");
@@ -119,29 +105,7 @@ export function SellModal({
             </div>
           </div>
         )}
-        <div>
-          <ComboBox
-            value={buyerName}
-            onChange={pickBuyer}
-            options={customers.map((c) => c.name)}
-            placeholder="Comprador (elegí o escribí uno nuevo)"
-            className={cls}
-          />
-          {buyerName.trim() !== "" && (
-            <p className={`text-xs mt-1 ${elegido?.blocked ? "text-negative" : "text-ink-muted"}`}>
-              {elegido?.blocked
-                ? "Este cliente está bloqueado: desbloquealo desde Clientes para venderle."
-                : isNew
-                  ? "Cliente nuevo: se agregará a tu lista."
-                  : "Cliente existente."}
-            </p>
-          )}
-        </div>
-        <CampoContacto
-          valor={buyerContact}
-          onChange={setBuyerContact}
-          placeholder="WhatsApp / contacto (opcional)"
-        />
+        <CamposComprador comprador={comprador} customers={customers} cls={cls} />
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
           <input className={`${cls} col-span-1`} type="number" step="any" placeholder="Monto" value={amount} onChange={(e) => setAmount(e.target.value)} />
           <select className={cls} value={currency} onChange={(e) => setCurrency(e.target.value as Currency)}>

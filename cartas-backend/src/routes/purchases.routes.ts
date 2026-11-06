@@ -57,7 +57,7 @@ purchasesRouter.get(
           include: {
             product: {
               include: {
-                saleItems: { include: { sale: true }, orderBy: { id: "desc" } },
+                saleItems: { select: { id: true } },
                 // Envío repartido sobre esta carta: desde un gasto de Card
                 // Hobby (Gastos -> Recalcular) o desde un envío viejo.
                 expenseDistributions: { select: { assignedCostUsd: true } },

@@ -64,7 +64,7 @@ interface PurchaseRow {
       player?: string | null;
       // Venta (reserva o cobrada) de esta carta: si tiene, ya no se puede
       // vender de nuevo con el lote.
-      saleItems?: { sale: { status: string } }[];
+      saleItems?: { id: string }[];
     };
   }[];
 }
