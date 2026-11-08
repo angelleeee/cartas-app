@@ -343,6 +343,19 @@ salesRouter.get(
   })
 );
 
+// GET /sales/:id -> moneda y precios acordados, para cobrarla.
+salesRouter.get(
+  "/:id",
+  asyncHandler(async (req, res) => {
+    res.json(
+      await prisma.sale.findUniqueOrThrow({
+        where: { id: req.params.id },
+        select: { id: true, currency: true, status: true, items: { select: { quantity: true, unitPriceOriginal: true } } },
+      })
+    );
+  })
+);
+
 // POST /sales -> ver CrearVentaInput en sales.service.ts
 salesRouter.post(
   "/",

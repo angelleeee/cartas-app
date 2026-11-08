@@ -620,7 +620,7 @@ function SaleCell({
   return (
     <div className="flex items-center gap-1.5">
       <span className="text-xs text-positive">
-        ✓ {sale.buyerName ?? "Vendida"} · US$ {Number(venta.unitPriceUsd).toFixed(2)}
+        ✓ {sale.buyerName ?? "Vendida"} · US$ {montoExacto(venta.unitPriceUsd)}
       </span>
       <button onClick={onCancel} className="text-xs text-ink-muted hover:text-negative" title="Anular venta">
         ✕
