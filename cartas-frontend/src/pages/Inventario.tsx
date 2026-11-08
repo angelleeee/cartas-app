@@ -547,8 +547,8 @@ const FilaProducto = memo(function FilaProducto({
         )}
       </td>
       <td className="px-4 py-2.5">{p.quantity}</td>
-      <td className="px-4 py-2.5">
-        <span className="text-xs bg-gold-soft text-gold-dark px-2 py-1 rounded">
+      <td className="px-4 py-2.5 whitespace-nowrap">
+        <span className="text-xs whitespace-nowrap inline-block bg-gold-soft text-gold-dark px-2 py-1 rounded">
           {STATUS_LABEL[p.status]}
         </span>
       </td>
