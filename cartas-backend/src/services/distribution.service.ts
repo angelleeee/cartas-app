@@ -161,3 +161,50 @@ export async function calcularCostoReal(productId: string) {
     costoRealUnitarioUsd: round4(costoRealTotalUsd / quantity),
   };
 }
+
+/**
+ * Lo mismo que calcularCostoReal pero para muchas cartas de una: cuatro
+ * consultas en total en vez de cuatro por carta (Inventario las trae todas).
+ */
+export async function costosReales(productIds: string[]) {
+  const where = { productId: { in: productIds } };
+  const [purchaseItems, distributions, expenseDistributions, expenses] = await Promise.all([
+    prisma.purchaseItem.findMany({ where, select: { productId: true, quantity: true, unitPriceUsd: true } }),
+    prisma.shipmentDistribution.groupBy({ by: ["productId"], where, _sum: { assignedCostUsd: true } }),
+    prisma.expenseDistribution.groupBy({ by: ["productId"], where, _sum: { assignedCostUsd: true } }),
+    prisma.expense.groupBy({
+      by: ["productId"],
+      where: { ...where, isPersonal: false },
+      _sum: { amountUsd: true },
+    }),
+  ]);
+
+  const compra = new Map<string, { usd: number; cantidad: number }>();
+  for (const i of purchaseItems) {
+    const c = compra.get(i.productId) ?? { usd: 0, cantidad: 0 };
+    c.usd += i.quantity * Number(i.unitPriceUsd);
+    c.cantidad += i.quantity;
+    compra.set(i.productId, c);
+  }
+  const envio = new Map<string, number>();
+  for (const d of [...distributions, ...expenseDistributions]) {
+    envio.set(d.productId, (envio.get(d.productId) ?? 0) + Number(d._sum.assignedCostUsd ?? 0));
+  }
+  const gastos = new Map<string, number>();
+  for (const e of expenses) if (e.productId) gastos.set(e.productId, Number(e._sum.amountUsd ?? 0));
+
+  const res = new Map<string, { compraUsd: number; envioUsd: number; gastosUsd: number; costoRealUnitarioUsd: number }>();
+  for (const id of productIds) {
+    const c = compra.get(id);
+    const envioUsd = envio.get(id) ?? 0;
+    const gastosUsd = gastos.get(id) ?? 0;
+    const total = (c?.usd ?? 0) + envioUsd + gastosUsd;
+    res.set(id, {
+      compraUsd: round4(c?.usd ?? 0),
+      envioUsd: round4(envioUsd),
+      gastosUsd: round4(gastosUsd),
+      costoRealUnitarioUsd: round4(total / (c?.cantidad || 1)),
+    });
+  }
+  return res;
+}

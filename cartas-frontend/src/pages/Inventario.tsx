@@ -369,6 +369,7 @@ export function Inventario() {
               <th className="px-4 py-2.5 font-medium">Detalles</th>
               <th className="px-4 py-2.5 font-medium">Cantidad</th>
               <th className="px-4 py-2.5 font-medium">Estado</th>
+              <th className="px-4 py-2.5 font-medium whitespace-nowrap">Costo</th>
               <th className="px-4 py-2.5 font-medium">Venta</th>
               <th className="px-4 py-2.5 font-medium">Envío</th>
             </tr>
@@ -385,7 +386,7 @@ export function Inventario() {
             ))}
             {!loading && products.length === 0 && (
               <tr>
-                <td colSpan={8} className="px-4 py-8 text-center text-ink-muted">
+                <td colSpan={9} className="px-4 py-8 text-center text-ink-muted">
                   No hay productos que coincidan con la búsqueda.
                 </td>
               </tr>
@@ -466,6 +467,21 @@ export function Inventario() {
   );
 }
 
+const usd2 = (v: number) => montoExacto(Math.round(v * 100) / 100);
+
+/** Costo de una unidad: compra + envío repartido (+ gastos propios de la carta). */
+function CeldaCosto({ costo }: { costo: Product["costo"] }) {
+  if (!costo || costo.costoRealUnitarioUsd <= 0) return <span className="text-xs text-ink-muted">—</span>;
+  const partes = [`Compra US$ ${usd2(costo.compraUsd)}`, `envío US$ ${usd2(costo.envioUsd)}`];
+  if (costo.gastosUsd > 0) partes.push(`otros gastos US$ ${usd2(costo.gastosUsd)}`);
+  return (
+    <span title={partes.join(" + ")}>
+      US$ {usd2(costo.costoRealUnitarioUsd)}
+      {costo.envioUsd <= 0 && <span className="block text-xs text-ink-muted">sin envío aún</span>}
+    </span>
+  );
+}
+
 interface AccionesFila {
   alternarSeleccion: (p: Product) => void;
   cancelarVenta: (saleId: string) => void;
@@ -535,6 +551,9 @@ const FilaProducto = memo(function FilaProducto({
         <span className="text-xs bg-gold-soft text-gold-dark px-2 py-1 rounded">
           {STATUS_LABEL[p.status]}
         </span>
+      </td>
+      <td className="px-4 py-2.5 whitespace-nowrap">
+        <CeldaCosto costo={p.costo} />
       </td>
       <td className="px-4 py-2.5">
         <SaleCell

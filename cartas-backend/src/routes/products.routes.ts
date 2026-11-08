@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { prisma } from "../lib/prisma";
 import { asyncHandler, httpError } from "../middleware/errorHandler";
-import { calcularCostoReal } from "../services/distribution.service";
+import { calcularCostoReal, costosReales } from "../services/distribution.service";
 import { PURCHASE_STATUS_FOR, removeIfOrphan, syncProductFromPurchase } from "../services/inventory-sync.service";
 
 export const productsRouter = Router();
@@ -81,9 +81,12 @@ productsRouter.get(
       },
       orderBy: { createdAt: "desc" },
     });
+    // Lo que costó cada carta con el envío ya repartido, vendida o no.
+    const costos = await costosReales(products.map((p) => p.id));
     res.json(
       products.map(({ expenseDistributions, purchaseItems, ...p }) => ({
         ...p,
+        costo: costos.get(p.id),
         envio:
           expenseDistributions[0]?.expense ??
           purchaseItems.find((i) => i.purchase.lotShipping)?.purchase.lotShipping?.expense ??
