@@ -1,11 +1,8 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import type { Currency } from "../api/types";
-import { CURRENCY_SYMBOL, montoExacto } from "../format";
+import { CURRENCY_SYMBOL, montoExacto, pesosAUsd } from "../format";
 import { Modal } from "./Modal";
-
-// A lo sumo 3 decimales: más que eso no dice nada de un pago en dólares.
-const aUsd = (pesos: number, pesosPorDolar: number) => Math.round((pesos / pesosPorDolar) * 1000) / 1000;
 
 /**
  * "Me pagó": cierra una venta pendiente. Viene completo con lo acordado; si fue
@@ -56,7 +53,7 @@ export function PayModal({
 
   const valor = Number(monto);
   const amountUsd =
-    moneda === "USD" ? valor : tasa?.pesosPorDolar && valor > 0 ? aUsd(valor, tasa.pesosPorDolar) : null;
+    moneda === "USD" ? valor : tasa?.pesosPorDolar && valor > 0 ? pesosAUsd(valor, tasa.pesosPorDolar) : null;
 
   async function submit() {
     if (!(valor > 0)) return setErr(`Poné el monto recibido en ${moneda === "USD" ? "dólares" : "pesos"}.`);

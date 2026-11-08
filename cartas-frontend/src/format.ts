@@ -12,6 +12,10 @@ export function montoExacto(n: number | string): string {
   return v.toFixed(Math.min(Math.max(decimales, 2), 4));
 }
 
+/** Pesos a dólares con la cotización del día, a lo sumo con 3 decimales. */
+export const pesosAUsd = (pesos: number, pesosPorDolar: number) =>
+  Math.round((pesos / pesosPorDolar) * 1000) / 1000;
+
 // Las ventas se cobran en dólares o pesos; el yuan aparece solo en compras y envíos.
 export const CURRENCY_SYMBOL: Record<"CNY" | "USD" | "ARS", string> = {
   CNY: "¥",

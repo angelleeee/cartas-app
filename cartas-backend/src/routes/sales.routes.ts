@@ -159,6 +159,65 @@ salesRouter.post(
 );
 
 /**
+ * Cobra una venta: reparte el monto entre sus cartas, congela el costo, calcula
+ * la ganancia y deja las cartas VENDIDAS.
+ */
+async function cobrarVenta(tx: Prisma.TransactionClient, saleId: string, amountUsd: number, paidDate?: string) {
+  const items = await tx.saleItem.findMany({ where: { saleId }, orderBy: { id: "asc" } });
+  // El costo se congela ACÁ, al cobrar, no al reservar: entre la reserva y
+  // el pago puede haberse repartido el envío sobre la carta, y esa plata
+  // también es costo. Después de cobrada ya no se recalcula.
+  const costos = await Promise.all(items.map((i) => calcularCostoReal(i.productId)));
+  // Una venta de una carta se lleva todo el monto; la de un lote lo
+  // reparte entre sus cartas, en proporción a lo que costó cada una.
+  const partes = repartirProporcional(
+    costos.map((c) => c.costoRealUnitarioUsd),
+    amountUsd
+  );
+
+  for (const [idx, item] of items.entries()) {
+    const costRealUsd = costos[idx].costoRealUnitarioUsd;
+    const parteUsd = partes[idx];
+    const profitUsd = round4(parteUsd - costRealUsd);
+    const marginPct = parteUsd > 0 ? round2((profitUsd / parteUsd) * 100) : 0;
+    await tx.saleItem.update({
+      where: { id: item.id },
+      data: { unitPriceUsd: parteUsd, costRealUsdSnapshot: costRealUsd, profitUsd, marginPct },
+    });
+    const product = await tx.product.findUniqueOrThrow({ where: { id: item.productId } });
+    const remaining = product.quantity - item.quantity;
+    await tx.product.update({
+      where: { id: item.productId },
+      data: {
+        quantity: Math.max(remaining, 0),
+        // Solo queda VENDIDO si no sobró stock de esa carta.
+        status: remaining <= 0 ? ProductStatus.VENDIDO : product.status,
+      },
+    });
+    // El estado de la carta pasa automáticamente a VENDIDO al cobrar
+    // (salvo que haya quedado stock de esa misma carta).
+    if (remaining <= 0) {
+      await tx.purchaseItem.updateMany({
+        where: { productId: item.productId },
+        data: { status: PurchaseItemStatus.VENDIDO },
+      });
+    }
+    await tx.productHistory.create({
+      data: {
+        productId: item.productId,
+        event: "VENDIDO",
+        detail: `Cobrada: US$ ${parteUsd}${items.length > 1 ? ` (parte de US$ ${amountUsd} por ${items.length} cartas)` : ""} (ganancia US$ ${profitUsd})`,
+      },
+    });
+  }
+  return tx.sale.update({
+    where: { id: saleId },
+    data: { status: "PAGADO", paidDate: paidDate ? new Date(paidDate) : new Date() },
+    include: { items: true },
+  });
+}
+
+/**
  * PUT /sales/:id/pay -> "Me pagó": registra el monto recibido en USD, calcula
  * la ganancia (USD − costo real) y marca la venta PAGADO. Recién acá cuenta
  * como ingreso. La carta pasa a VENDIDO.
@@ -169,62 +228,39 @@ salesRouter.put(
   asyncHandler(async (req, res) => {
     const { amountUsd, paidDate } = req.body as { amountUsd: number; paidDate?: string };
 
-    const sale = await prisma.$transaction(async (tx) => {
-      const items = await tx.saleItem.findMany({ where: { saleId: req.params.id }, orderBy: { id: "asc" } });
-      // El costo se congela ACÁ, al cobrar, no al reservar: entre la reserva y
-      // el pago puede haberse repartido el envío sobre la carta, y esa plata
-      // también es costo. Después de cobrada ya no se recalcula.
-      const costos = await Promise.all(items.map((i) => calcularCostoReal(i.productId)));
-      // Una venta de una carta se lleva todo el monto; la de un lote lo
-      // reparte entre sus cartas, en proporción a lo que costó cada una.
-      const partes = repartirProporcional(
-        costos.map((c) => c.costoRealUnitarioUsd),
-        amountUsd
-      );
-
-      for (const [idx, item] of items.entries()) {
-        const costRealUsd = costos[idx].costoRealUnitarioUsd;
-        const parteUsd = partes[idx];
-        const profitUsd = round4(parteUsd - costRealUsd);
-        const marginPct = parteUsd > 0 ? round2((profitUsd / parteUsd) * 100) : 0;
-        await tx.saleItem.update({
-          where: { id: item.id },
-          data: { unitPriceUsd: parteUsd, costRealUsdSnapshot: costRealUsd, profitUsd, marginPct },
-        });
-        const product = await tx.product.findUniqueOrThrow({ where: { id: item.productId } });
-        const remaining = product.quantity - item.quantity;
-        await tx.product.update({
-          where: { id: item.productId },
-          data: {
-            quantity: Math.max(remaining, 0),
-            // Solo queda VENDIDO si no sobró stock de esa carta.
-            status: remaining <= 0 ? ProductStatus.VENDIDO : product.status,
-          },
-        });
-        // El estado de la carta pasa automáticamente a VENDIDO al cobrar
-        // (salvo que haya quedado stock de esa misma carta).
-        if (remaining <= 0) {
-          await tx.purchaseItem.updateMany({
-            where: { productId: item.productId },
-            data: { status: PurchaseItemStatus.VENDIDO },
-          });
-        }
-        await tx.productHistory.create({
-          data: {
-            productId: item.productId,
-            event: "VENDIDO",
-            detail: `Cobrada: US$ ${parteUsd}${items.length > 1 ? ` (parte de US$ ${amountUsd} por ${items.length} cartas)` : ""} (ganancia US$ ${profitUsd})`,
-          },
-        });
-      }
-      return tx.sale.update({
-        where: { id: req.params.id },
-        data: { status: "PAGADO", paidDate: paidDate ? new Date(paidDate) : new Date() },
-        include: { items: true },
-      });
-    });
+    const sale = await prisma.$transaction((tx) => cobrarVenta(tx, req.params.id, amountUsd, paidDate));
 
     res.json(sale);
+  })
+);
+
+/**
+ * POST /sales/pay-batch -> "Me pagó todo": cobra juntas varias ventas de un
+ * cliente, cada una con su monto en USD. Se cobran todas o ninguna.
+ * body: { pagos: [{ saleId, amountUsd }], paidDate? }
+ */
+salesRouter.post(
+  "/pay-batch",
+  asyncHandler(async (req, res) => {
+    const { pagos = [], paidDate } = req.body as {
+      pagos?: { saleId: string; amountUsd: number }[];
+      paidDate?: string;
+    };
+    if (pagos.length === 0) throw httpError(400, "No hay ventas para cobrar.");
+    if (pagos.some((p) => !(Number(p.amountUsd) > 0))) throw httpError(400, "Cada venta necesita su monto en USD.");
+
+    const cobradas = await prisma.$transaction(async (tx) => {
+      const ventas = await tx.sale.findMany({
+        where: { id: { in: pagos.map((p) => p.saleId) } },
+        select: { id: true, status: true },
+      });
+      if (ventas.length !== pagos.length) throw httpError(404, "Una de las ventas ya no existe.");
+      if (ventas.some((v) => v.status !== "PENDIENTE")) throw httpError(409, "Una de las ventas ya estaba cobrada.");
+      for (const p of pagos) await cobrarVenta(tx, p.saleId, Number(p.amountUsd), paidDate);
+      return pagos.length;
+    }, TX_MARCAR);
+
+    res.json({ cobradas });
   })
 );
 
