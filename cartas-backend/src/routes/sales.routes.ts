@@ -227,6 +227,8 @@ salesRouter.put(
   "/:id/pay",
   asyncHandler(async (req, res) => {
     const { amountUsd, paidDate } = req.body as { amountUsd: number; paidDate?: string };
+    // 0 vale (carta regalada); negativo o vacío no.
+    if (!(Number(amountUsd) >= 0)) throw httpError(400, "Poné el monto recibido en USD.");
 
     const sale = await prisma.$transaction((tx) => cobrarVenta(tx, req.params.id, amountUsd, paidDate));
 
@@ -247,7 +249,7 @@ salesRouter.post(
       paidDate?: string;
     };
     if (pagos.length === 0) throw httpError(400, "No hay ventas para cobrar.");
-    if (pagos.some((p) => !(Number(p.amountUsd) > 0))) throw httpError(400, "Cada venta necesita su monto en USD.");
+    if (pagos.some((p) => !(Number(p.amountUsd) >= 0))) throw httpError(400, "Cada venta necesita su monto en USD.");
 
     const cobradas = await prisma.$transaction(async (tx) => {
       const ventas = await tx.sale.findMany({

@@ -51,12 +51,13 @@ export function PayModal({
     };
   }, [saleId]);
 
-  const valor = Number(monto);
+  // 0 vale: una carta regalada o que no se cobró igual cierra la venta.
+  const valor = monto.trim() === "" ? NaN : Number(monto);
   const amountUsd =
-    moneda === "USD" ? valor : tasa?.pesosPorDolar && valor > 0 ? pesosAUsd(valor, tasa.pesosPorDolar) : null;
+    moneda === "USD" ? valor : tasa?.pesosPorDolar && valor >= 0 ? pesosAUsd(valor, tasa.pesosPorDolar) : null;
 
   async function submit() {
-    if (!(valor > 0)) return setErr(`Poné el monto recibido en ${moneda === "USD" ? "dólares" : "pesos"}.`);
+    if (!(valor >= 0)) return setErr(`Poné el monto recibido en ${moneda === "USD" ? "dólares" : "pesos"}.`);
     if (amountUsd == null) return setErr("No hay cotización del dólar para pasar los pesos a USD.");
     setSaving(true);
     setErr(null);
@@ -82,6 +83,7 @@ export function PayModal({
             className={cls}
             type="number"
             step="any"
+            min="0"
             placeholder={`Monto recibido (${CURRENCY_SYMBOL[moneda]})`}
             value={monto}
             onChange={(e) => setMonto(e.target.value)}

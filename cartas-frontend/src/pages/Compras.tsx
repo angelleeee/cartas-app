@@ -6,6 +6,7 @@ import { TopBar } from "../components/TopBar";
 import { BotonDetalles } from "../components/BotonDetalles";
 import { ComboBox } from "../components/ComboBox";
 import { Modal } from "../components/Modal";
+import { montoExacto } from "../format";
 
 // Qué se compró: una carta (con colección/insert/paralela) o un accesorio
 // (toploaders, sobres, cajas...), que se carga mucho más simple.
