@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { prisma } from "../lib/prisma";
 import { asyncHandler, httpError } from "../middleware/errorHandler";
-import { calcularCostoReal, costosReales } from "../services/distribution.service";
+import { calcularCostoReal, costoVacio, costosReales } from "../services/distribution.service";
 import { PURCHASE_STATUS_FOR, removeIfOrphan, syncProductFromPurchase } from "../services/inventory-sync.service";
 
 export const productsRouter = Router();
@@ -49,48 +49,61 @@ productsRouter.get(
         insertName: true,
         parallel: true,
         description: true,
-        // La venta viaja con la carta: Inventario es donde se gestiona qué pasa
-        // con ella después de comprada (disponible / reservada / vendida).
-        saleItems: {
-          select: {
-            id: true,
-            unitPriceOriginal: true,
-            unitPriceUsd: true,
-            sale: {
-              select: {
-                id: true,
-                status: true,
-                buyerName: true,
-                buyerContact: true,
-                currency: true,
-                paidDate: true,
-              },
-            },
-          },
-        },
-        // El envío de Card Hobby en el que vino la carta (su grupo en Gastos):
-        // por el reparto o, si es de un lote, por el envío que cubre al lote.
-        expenseDistributions: {
-          where: { expense: { category: "CARDHOBBY" } },
-          select: { expense: { select: ENVIO_SELECT } },
-          take: 1,
-        },
-        purchaseItems: {
-          select: { purchase: { select: { lotShipping: { select: { expense: { select: ENVIO_SELECT } } } } } },
-        },
       },
       orderBy: { createdAt: "desc" },
     });
-    // Lo que costó cada carta con el envío ya repartido, vendida o no.
-    const costos = await costosReales(products.map((p) => p.id));
+
+    // Lo que cuelga de cada carta se trae aparte, tabla por tabla y sin filtrar
+    // por id: con cientos de cartas, pedirlo "por estas ids" (como hace Prisma
+    // con las relaciones) tardaba ~60 ms por tabla; así son ~8 ms.
+    const [saleItems, enviosRepartidos, enviosDeLote, costos] = await Promise.all([
+      // La venta viaja con la carta: Inventario es donde se gestiona qué pasa
+      // con ella después de comprada (disponible / reservada / vendida).
+      prisma.saleItem.findMany({
+        select: {
+          productId: true,
+          id: true,
+          unitPriceOriginal: true,
+          unitPriceUsd: true,
+          sale: {
+            select: { id: true, status: true, buyerName: true, buyerContact: true, currency: true, paidDate: true },
+          },
+        },
+      }),
+      // El envío de Card Hobby en el que vino la carta (su grupo en Gastos):
+      // por el reparto o, si es de un lote, por el envío que cubre al lote.
+      prisma.expenseDistribution.findMany({
+        where: { expense: { category: "CARDHOBBY" } },
+        select: { productId: true, expense: { select: ENVIO_SELECT } },
+      }),
+      prisma.purchaseItem.findMany({
+        where: { purchase: { lotShipping: { isNot: null } } },
+        select: { productId: true, purchase: { select: { lotShipping: { select: { expense: { select: ENVIO_SELECT } } } } } },
+      }),
+      // Lo que costó cada carta con el envío ya repartido, vendida o no.
+      costosReales(),
+    ]);
+
+    const ventasDe = new Map<string, Omit<(typeof saleItems)[number], "productId">[]>();
+    for (const { productId, ...item } of saleItems) {
+      const lista = ventasDe.get(productId);
+      if (lista) lista.push(item);
+      else ventasDe.set(productId, [item]);
+    }
+    type Envio = (typeof enviosRepartidos)[number]["expense"];
+    const envioDe = new Map<string, Envio>();
+    for (const d of enviosRepartidos) if (!envioDe.has(d.productId)) envioDe.set(d.productId, d.expense);
+    for (const i of enviosDeLote) {
+      const envio = i.purchase.lotShipping?.expense;
+      if (envio && !envioDe.has(i.productId)) envioDe.set(i.productId, envio);
+    }
+
     res.json(
-      products.map(({ expenseDistributions, purchaseItems, ...p }) => ({
+      products.map((p) => ({
         ...p,
-        costo: costos.get(p.id),
-        envio:
-          expenseDistributions[0]?.expense ??
-          purchaseItems.find((i) => i.purchase.lotShipping)?.purchase.lotShipping?.expense ??
-          null,
+        saleItems: ventasDe.get(p.id) ?? [],
+        costo: costos.get(p.id) ?? costoVacio,
+        envio: envioDe.get(p.id) ?? null,
       }))
     );
   })

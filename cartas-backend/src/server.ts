@@ -1,6 +1,7 @@
 import "dotenv/config";
 import express from "express";
 import cors from "cors";
+import compression from "compression";
 import { errorHandler } from "./middleware/errorHandler";
 
 import { productsRouter } from "./routes/products.routes";
@@ -20,6 +21,8 @@ import { wishesRouter } from "./routes/wishes.routes";
 
 const app = express();
 app.use(cors());
+// Las listas (sobre todo Inventario) viajan comprimidas: ~10 veces menos datos.
+app.use(compression());
 app.use(express.json());
 
 app.use("/products", productsRouter);

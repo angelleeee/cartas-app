@@ -73,7 +73,12 @@ export function Inventario() {
   // Quién busca cada carta (lista de deseos de Clientes).
   const [buscadaPor, setBuscadaPor] = useState<Map<string, string[]>>(new Map());
 
+  // Cada carga lleva su número: si mientras tanto se cambió un filtro, la
+  // respuesta vieja que llega tarde no pisa a la nueva.
+  const ultimaCarga = useRef(0);
+
   function load() {
+    const nro = ++ultimaCarga.current;
     const params = new URLSearchParams();
     if (search) params.set("search", search);
     if (type) params.set("type", type);
@@ -88,6 +93,7 @@ export function Inventario() {
     api
       .get<Product[]>(`/products?${params.toString()}`)
       .then((lista) => {
+        if (nro !== ultimaCarga.current) return;
         setProducts(lista);
         // Una carta que ya se vendió mientras tanto deja de estar elegida.
         const yaNoSeVende = lista.filter((p) => !sePuedeVender(p));
@@ -98,8 +104,12 @@ export function Inventario() {
           return nueva;
         });
       })
-      .catch((err) => setError(err instanceof Error ? err.message : "No se pudo cargar el inventario."))
-      .finally(() => setLoading(false));
+      .catch((err) => {
+        if (nro === ultimaCarga.current) setError(err instanceof Error ? err.message : "No se pudo cargar el inventario.");
+      })
+      .finally(() => {
+        if (nro === ultimaCarga.current) setLoading(false);
+      });
   }
 
   useEffect(() => {
