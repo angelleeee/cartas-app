@@ -186,13 +186,16 @@ export function Inventario() {
   };
 
   const limpiarFiltros = () => {
+    setSearch("");
+    setType("");
+    setStatus("");
     setPlayer("");
     setSport("");
     setSet("");
     setInsertName("");
     setParallel("");
   };
-  const hayFiltrosDeCarta = player || sport || set || insertName || parallel;
+  const hayFiltros = !!(search || type || status || player || sport || set || insertName || parallel);
 
   // Alinea estado y cantidad de las cartas con lo cargado en Compras (para
   // datos viejos; lo nuevo ya se sincroniza solo).
@@ -308,14 +311,14 @@ export function Inventario() {
           placeholder="Paralela"
           className="border border-border rounded-md px-3 py-2 text-sm bg-surface w-full sm:w-40 focus:outline-none focus:ring-2 focus:ring-gold/40"
         />
-        {hayFiltrosDeCarta && (
-          <button
-            onClick={limpiarFiltros}
-            className="text-xs text-ink-muted hover:text-ink px-2"
-          >
-            Limpiar filtros de carta
-          </button>
-        )}
+        <button
+          onClick={limpiarFiltros}
+          disabled={!hayFiltros}
+          className="text-sm border border-border rounded-md px-3 py-2 bg-surface text-ink hover:bg-paper disabled:opacity-40 disabled:cursor-default disabled:hover:bg-surface"
+          title="Saca la búsqueda y todos los filtros"
+        >
+          ✕ Limpiar filtros
+        </button>
         <button
           onClick={sincronizar}
           disabled={syncing}
