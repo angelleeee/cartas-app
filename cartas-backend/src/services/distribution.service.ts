@@ -165,19 +165,22 @@ export async function calcularCostoReal(productId: string) {
 export const costoVacio = { compraUsd: 0, envioUsd: 0, gastosUsd: 0, costoRealUnitarioUsd: 0 };
 
 /**
- * Lo mismo que calcularCostoReal pero para todas las cartas de una: cuatro
- * consultas en total en vez de cuatro por carta (Inventario las trae todas).
- * Sin filtrar por id a propósito: con cientos de ids la consulta es más lenta
- * que traer la tabla entera.
+ * Lo mismo que calcularCostoReal pero para muchas cartas de una: cuatro
+ * consultas en total en vez de cuatro por carta.
+ *
+ * Con `productIds` (una venta de varias cartas, un lote) trae solo esas; sin
+ * nada trae todas (Inventario): con cientos de ids, filtrar por id es más lento
+ * que traer la tabla entera. Toda carta pedida tiene su costo en el resultado.
  */
-export async function costosReales() {
+export async function costosReales(productIds?: string[]) {
+  const where = productIds ? { productId: { in: productIds } } : {};
   const [purchaseItems, distributions, expenseDistributions, expenses] = await Promise.all([
-    prisma.purchaseItem.findMany({ select: { productId: true, quantity: true, unitPriceUsd: true } }),
-    prisma.shipmentDistribution.groupBy({ by: ["productId"], _sum: { assignedCostUsd: true } }),
-    prisma.expenseDistribution.groupBy({ by: ["productId"], _sum: { assignedCostUsd: true } }),
+    prisma.purchaseItem.findMany({ where, select: { productId: true, quantity: true, unitPriceUsd: true } }),
+    prisma.shipmentDistribution.groupBy({ by: ["productId"], where, _sum: { assignedCostUsd: true } }),
+    prisma.expenseDistribution.groupBy({ by: ["productId"], where, _sum: { assignedCostUsd: true } }),
     prisma.expense.groupBy({
       by: ["productId"],
-      where: { productId: { not: null }, isPersonal: false },
+      where: { productId: productIds ? { in: productIds } : { not: null }, isPersonal: false },
       _sum: { amountUsd: true },
     }),
   ]);
@@ -197,7 +200,7 @@ export async function costosReales() {
   for (const e of expenses) if (e.productId) gastos.set(e.productId, Number(e._sum.amountUsd ?? 0));
 
   const res = new Map<string, typeof costoVacio>();
-  for (const id of new Set([...compra.keys(), ...envio.keys(), ...gastos.keys()])) {
+  for (const id of productIds ?? new Set([...compra.keys(), ...envio.keys(), ...gastos.keys()])) {
     const c = compra.get(id);
     const envioUsd = envio.get(id) ?? 0;
     const gastosUsd = gastos.get(id) ?? 0;
@@ -210,4 +213,10 @@ export async function costosReales() {
     });
   }
   return res;
+}
+
+/** El costo real por unidad de cada carta, en el mismo orden en que se pidieron. */
+export async function costosUnitarios(productIds: string[]): Promise<number[]> {
+  const costos = await costosReales(productIds);
+  return productIds.map((id) => costos.get(id)!.costoRealUnitarioUsd);
 }

@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { api } from "../api/client";
+import { useAviso } from "../useAviso";
+import { traerTasa } from "../api/tasas";
 import { CARD_CATEGORIES } from "../api/types";
 import type { Currency, PurchaseItemStatus, Seller, WishAlert } from "../api/types";
 import { TopBar } from "../components/TopBar";
 import { BotonDetalles } from "../components/BotonDetalles";
 import { ComboBox } from "../components/ComboBox";
 import { Modal } from "../components/Modal";
-import { montoExacto } from "../format";
+import { montoExacto, CURRENCY_SYMBOL, fechaCorta, montoCorto } from "../format";
 
 // Qué se compró: una carta (con colección/insert/paralela) o un accesorio
 // (toploaders, sobres, cajas...), que se carga mucho más simple.
@@ -84,12 +86,6 @@ interface CardSetRef {
   cardCounts?: Record<string, number>;
 }
 
-interface RateInfo {
-  usdPerUnit: number;
-  unitsPerUsd: number;
-  isDefault?: boolean;
-}
-
 // Estado del envío de cada carta. Acá solo se muestra (para filtrar la
 // tabla): la llegada se marca desde Gastos -> Llegadas, envío por envío, y
 // "Vendido" lo pone sola la venta cuando se cobra.
@@ -109,7 +105,6 @@ const STATUS_LABELS: Record<PurchaseItemStatus, string> = {
 // Los 4 estados que se manejan a mano (los que ofrece el filtro).
 const STATUS_MANUALES: PurchaseItemStatus[] = ["COMPRADO", "ENVIADO_DEPOSITO", "RECIBIDO_DEPOSITO", "NO_LLEGADO"];
 
-const CURRENCY_SYMBOL: Record<Currency, string> = { CNY: "¥", USD: "US$", ARS: "$" };
 
 // Estados de llegada que se pueden marcar sobre un lote entero.
 type EstadoLlegadaLote = "ENVIADO_DEPOSITO" | "RECIBIDO_DEPOSITO" | "NO_LLEGADO";
@@ -237,19 +232,46 @@ const MAX_CARTAS_LOTE = 50;
 // La lista de un set se pega tal cual viene del checklist: un jugador por
 // línea, a veces con el número adelante ("12 - Messi", "#12 Messi", "12. Messi").
 // Se separa el número del nombre y se descartan las líneas vacías.
+//
+// Un set puede traer varios inserts (ej: el team set de Argentina, 50 cartas
+// entre bases e inserts). Cada uno arranca con una línea con su nombre,
+// terminada en ":" o entre corchetes ("Golazo:" o "[Golazo]"), y los jugadores
+// que siguen son de ese insert. Los de antes del primero son del insert elegido
+// arriba (o Base).
 const NUMERO_Y_JUGADOR = /^#?\s*(\d{1,5})\s*(?:[-–—.:)]|\s)\s*(.+)$/;
+const TITULO_INSERT = /^\[(.*)\]$|^(\D.*?):$/;
 
-function parsearJugadores(texto: string): { player: string; number: string }[] {
-  return texto
-    .split(/\r?\n/)
-    .map((linea) => linea.trim())
-    .filter(Boolean)
-    .map((linea) => {
-      const m = NUMERO_Y_JUGADOR.exec(linea);
-      // Un nombre que arranca con número y nada más (raro) queda como nombre.
-      if (m && m[2].trim()) return { number: m[1], player: m[2].trim() };
-      return { number: "", player: linea };
-    });
+type JugadorLote = { player: string; number: string; insertName: string };
+
+function parsearJugadores(texto: string, insertInicial: string): JugadorLote[] {
+  let insertName = insertInicial;
+  const jugadores: JugadorLote[] = [];
+  for (const linea of texto.split(/\r?\n/).map((l) => l.trim())) {
+    if (!linea) continue;
+    const titulo = TITULO_INSERT.exec(linea);
+    if (titulo) {
+      insertName = (titulo[1] ?? titulo[2]).trim() || "Base";
+      continue;
+    }
+    const m = NUMERO_Y_JUGADOR.exec(linea);
+    // Un nombre que arranca con número y nada más (raro) queda como nombre.
+    if (m && m[2].trim()) jugadores.push({ number: m[1], player: m[2].trim(), insertName });
+    else jugadores.push({ number: "", player: linea, insertName });
+  }
+  return jugadores;
+}
+
+/** El insert de un lote completo; si sus cartas son de varios, todos ("Base + Golazo"). */
+function insertsDeLote(lote: PurchaseRow): string | null {
+  const deLasCartas = [...new Set(lote.items.map((i) => i.product.insertName || "Base"))];
+  return deLasCartas.length > 1 ? deLasCartas.join(" + ") : lote.lotInsert;
+}
+
+/** Cuántas cartas trae la lista de cada insert, en el orden en que aparecen. */
+function cartasPorInsert(jugadores: JugadorLote[]): [string, number][] {
+  const conteo = new Map<string, number>();
+  for (const j of jugadores) conteo.set(j.insertName, (conteo.get(j.insertName) ?? 0) + 1);
+  return [...conteo];
 }
 
 // ---- Borrador del formulario ----
@@ -333,7 +355,296 @@ const lotePendiente = (p: PurchaseRow) =>
 // Un lote desarmado ya no se maneja como lote: sus cartas se venden sueltas.
 const loteActivo = (p: PurchaseRow) =>
   !p.lotDisassembledAt && (lotePendiente(p) || cartasVendibles(p).length > 0);
-const fechaCorta = (d: string) => new Date(d).toLocaleDateString("es-AR", { timeZone: "UTC" });
+
+const inputCls =
+  "border border-border rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gold/40";
+
+type ItemCompra = PurchaseRow["items"][number];
+
+interface AccionesListado {
+  eliminar: (purchaseId: string, esLoteSinDetalle?: boolean) => void;
+  quitarItem: (p: PurchaseRow, item: ItemCompra) => void;
+  marcarLlegadaLote: (lote: PurchaseRow, status: EstadoLlegadaLote) => void;
+  desarmarLote: (lote: PurchaseRow, desarmar: boolean) => void;
+  setCargarLote: (lote: PurchaseRow) => void;
+  setEditarLote: (lote: PurchaseRow) => void;
+  setVenderLote: (lote: PurchaseRow) => void;
+  setEditarItem: (v: { p: PurchaseRow; item: ItemCompra }) => void;
+  marcarDetalles: (productId: string, hasDetails: boolean) => void;
+  setError: (msg: string) => void;
+}
+
+/**
+ * Lo que está debajo del formulario: los lotes, los filtros y la tabla del mes.
+ * Va aparte y memorizado para que tipear en el formulario no lo redibuje.
+ */
+const ListadoCompras = memo(function ListadoCompras({
+  lotes,
+  purchases,
+  verLotesCompletos,
+  setVerLotesCompletos,
+  monthFilter,
+  setMonthFilter,
+  statusFilter,
+  setStatusFilter,
+  marcandoLote,
+  acciones,
+}: {
+  lotes: PurchaseRow[];
+  purchases: PurchaseRow[];
+  verLotesCompletos: boolean;
+  setVerLotesCompletos: (v: boolean) => void;
+  monthFilter: string;
+  setMonthFilter: (v: string) => void;
+  statusFilter: PurchaseItemStatus | "TODOS";
+  setStatusFilter: (v: PurchaseItemStatus | "TODOS") => void;
+  marcandoLote: string | null;
+  acciones: RefObject<AccionesListado>;
+}) {
+  const lotesVisibles = verLotesCompletos ? lotes : lotes.filter(loteActivo);
+
+  // Aplanar a filas por carta y aplicar el filtro de estado (el mes ya viene
+  // filtrado del servidor).
+  const rows = useMemo(() => {
+    return purchases
+      .flatMap((p) => p.items.map((item) => ({ p, item })))
+      .filter(({ item }) => statusFilter === "TODOS" || item.status === statusFilter);
+  }, [purchases, statusFilter]);
+
+  // Conteo por estado (del mes filtrado) para las chips
+  const statusCounts = useMemo(() => {
+    const counts: Partial<Record<PurchaseItemStatus, number>> = {};
+    purchases.forEach((p) => p.items.forEach((i) => (counts[i.status] = (counts[i.status] ?? 0) + i.quantity)));
+    return counts;
+  }, [purchases]);
+
+  // Lotes del mes con cartas por cargar: la parte de su precio que todavía no
+  // está en ninguna carta no aparece en la tabla, pero la plata ya se gastó,
+  // así que cuenta en los totales (en la moneda de la compra).
+  const restoLotesMes = useMemo(
+    () =>
+      purchases
+        .filter((p) => p.isLot && (statusFilter === "TODOS" || p.status === statusFilter))
+        .map((p) => ({
+          p,
+          resto: Math.max(totalLote(p) - p.items.reduce((a, i) => a + Number(i.unitPriceOriginal) * i.quantity, 0), 0),
+        }))
+        .filter((x) => x.resto > 0.001),
+    [purchases, statusFilter]
+  );
+
+  // Totales del mes con el envío repartido incluido, para que coincidan con lo
+  // que muestra cada fila.
+  const totalMesCny = useMemo(
+    () =>
+      rows.reduce((acc, { p, item }) => {
+        if (p.currency !== "CNY") return acc;
+        const tasa = Number(p.exchangeRate) || 1;
+        return acc + item.unitPriceOriginal * item.quantity + Number(item.envioUsd ?? 0) / tasa;
+      }, 0) +
+      restoLotesMes.filter(({ p }) => p.currency === "CNY").reduce((acc, x) => acc + x.resto, 0),
+    [rows, restoLotesMes]
+  );
+  const totalMesUsd = useMemo(
+    () =>
+      rows.reduce(
+        (acc, { item }) => acc + Number(item.unitPriceUsd) * item.quantity + Number(item.envioUsd ?? 0),
+        0
+      ) + restoLotesMes.reduce((acc, { p, resto }) => acc + aUsd(p, resto), 0),
+    [rows, restoLotesMes]
+  );
+
+  return (
+    <>
+    {/* ---------- Lotes sin detalle ---------- */}
+    {lotes.length > 0 && (
+      <section className="mb-6">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <h2 className="font-medium">
+            Lotes
+            <span className="text-sm text-ink-muted font-normal"> · {lotes.filter(lotePendiente).length} por cargar</span>
+          </h2>
+          <label
+            className="flex items-center gap-1.5 text-xs text-ink-muted"
+            title="Los lotes que ya no tienen cartas por cargar ni por vender"
+          >
+            <input type="checkbox" checked={verLotesCompletos} onChange={(e) => setVerLotesCompletos(e.target.checked)} />
+            Mostrar también los terminados
+          </label>
+        </div>
+        {lotesVisibles.length === 0 ? (
+          <p className="text-sm text-ink-muted">No hay lotes con cartas por cargar ni por vender.</p>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-3">
+            {lotesVisibles.map((p) => (
+              <LoteCard
+                key={p.id}
+                lote={p}
+                onCargar={() => acciones.current.setCargarLote(p)}
+                onEditar={() => acciones.current.setEditarLote(p)}
+                onEliminar={() => acciones.current.eliminar(p.id, true)}
+                onVender={() => acciones.current.setVenderLote(p)}
+                onEstado={(status) => acciones.current.marcarLlegadaLote(p, status)}
+                marcando={marcandoLote === p.id}
+                onDesarmar={(desarmar) => acciones.current.desarmarLote(p, desarmar)}
+              />
+            ))}
+          </div>
+        )}
+      </section>
+    )}
+
+    {/* ---------- Filtros ---------- */}
+    <div className="flex flex-wrap items-center gap-3 mb-3">
+      <input
+        type="month"
+        value={monthFilter}
+        onChange={(e) => setMonthFilter(e.target.value)}
+        className={inputCls}
+      />
+      <div className="flex flex-wrap gap-1.5">
+        <Chip active={statusFilter === "TODOS"} onClick={() => setStatusFilter("TODOS")}>
+          Todas
+        </Chip>
+        {[...STATUS_MANUALES, "VENDIDO" as PurchaseItemStatus].map((s) => (
+          <Chip key={s} active={statusFilter === s} onClick={() => setStatusFilter(s)}>
+            {STATUS_LABELS[s]} · {statusCounts[s] ?? 0}
+          </Chip>
+        ))}
+      </div>
+      <div className="w-full sm:w-auto sm:ml-auto flex items-center gap-4 text-sm text-ink-muted">
+        <span>
+          Mes (c/envío): <b className="text-ink">¥ {montoCorto(totalMesCny)}</b> ·{" "}
+          <b className="text-ink">US$ {montoCorto(totalMesUsd)}</b>
+        </span>
+      </div>
+    </div>
+
+    {/* ---------- Tabla ---------- */}
+    <div className="bg-surface border border-border rounded-lg overflow-x-auto">
+      <table className="w-full text-sm">
+        <thead className="bg-paper border-b border-border text-left text-ink-muted">
+          <tr>
+            <th className="px-3 py-2.5 font-medium">Fecha</th>
+            <th className="px-3 py-2.5 font-medium">Vendedor</th>
+            <th className="px-3 py-2.5 font-medium">Deporte</th>
+            <th className="px-3 py-2.5 font-medium">Carta</th>
+            <th className="px-3 py-2.5 font-medium">Costo c/envío</th>
+            <th className="px-3 py-2.5 font-medium">USD c/envío</th>
+            <th className="px-3 py-2.5 font-medium text-right"></th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.length === 0 && (
+            <tr>
+              <td colSpan={7} className="px-3 py-6 text-center text-ink-muted">
+                No hay cartas cargadas para este mes/estado.
+              </td>
+            </tr>
+          )}
+          {rows.map(({ p, item }, idx) => {
+            const cardName = item.product.player || item.product.name;
+            // Costo de la carta = lo pagado al vendedor + la parte del envío
+            // que se le repartió desde Gastos.
+            const compraOriginal = item.unitPriceOriginal * item.quantity;
+            const compraUsd = Number(item.unitPriceUsd) * item.quantity;
+            const envioUsd = Number(item.envioUsd ?? 0);
+            const tasa = Number(p.exchangeRate) || 1; // USD por 1 unidad de la moneda
+            const envioOriginal = envioUsd / tasa;
+            return (
+              <tr key={`${p.id}-${idx}`} className="border-b border-border last:border-0">
+                <td className="px-3 py-2.5 whitespace-nowrap">{fechaCorta(p.date)}</td>
+                <td className="px-3 py-2.5">
+                  {p.seller.name}
+                  {p.shipment && <div className="text-xs text-ink-muted">🚢 {p.shipment.name}</div>}
+                </td>
+                <td className="px-3 py-2.5">
+                  {item.product.type === "ACCESORIO" ? (
+                    <span className="text-xs text-ink-muted">Accesorio</span>
+                  ) : (
+                    item.product.sport ?? "—"
+                  )}
+                </td>
+                <td className="px-3 py-2.5">
+                  <div>
+                    {cardName}
+                    {item.quantity > 1 && <span className="text-ink-muted"> · x{item.quantity}</span>}
+                  </div>
+                  <div className="text-xs text-ink-muted">
+                    {item.product.type === "ACCESORIO"
+                      ? item.product.description || "—"
+                      : [
+                          item.product.set,
+                          item.product.cardNumber && `#${item.product.cardNumber}`,
+                          item.product.language,
+                          item.product.insertName,
+                          item.product.parallel,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ") || "—"}
+                  </div>
+                  {item.product.type === "CARTA" && (
+                    <div className="mt-1">
+                      <BotonDetalles
+                        productId={item.product.id}
+                        value={!!item.product.hasDetails}
+                        onChange={(hasDetails) => acciones.current.marcarDetalles(item.product.id, hasDetails)}
+                        onError={(msg) => acciones.current.setError(msg)}
+                      />
+                    </div>
+                  )}
+                  {p.isLot && (
+                    <button
+                      onClick={() => acciones.current.setEditarLote(p)}
+                      className="mt-0.5 text-[11px] text-gold-dark hover:underline"
+                      title="Ver o corregir el lote"
+                    >
+                      Lote{p.lotName ? ` «${p.lotName}»` : ""} · {p.items.length} carta(s)
+                    </button>
+                  )}
+                </td>
+                <td className="px-3 py-2.5 whitespace-nowrap">
+                  {CURRENCY_SYMBOL[p.currency]} {montoCorto(compraOriginal + envioOriginal)}
+                  {envioUsd > 0 && (
+                    <div className="text-xs text-ink-muted">
+                      {montoCorto(compraOriginal)} + {montoCorto(envioOriginal)} envío
+                    </div>
+                  )}
+                </td>
+                <td className="px-3 py-2.5 whitespace-nowrap">
+                  US$ {montoCorto(compraUsd + envioUsd)}
+                  {envioUsd > 0 && (
+                    <div className="text-xs text-ink-muted">
+                      {montoCorto(compraUsd)} + {montoCorto(envioUsd)} envío
+                    </div>
+                  )}
+                </td>
+                <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                  <button
+                    onClick={() => acciones.current.setEditarItem({ p, item })}
+                    className="text-ink-muted hover:text-ink mr-3"
+                    title={item.product.type === "ACCESORIO" ? "Editar producto" : "Editar carta"}
+                  >
+                    ✎
+                  </button>
+                  <button
+                    onClick={() => acciones.current.quitarItem(p, item)}
+                    className="text-ink-muted hover:text-negative"
+                    title={p.isLot ? "Quitar esta carta del lote" : "Quitar esta carta"}
+                  >
+                    ✕
+                  </button>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+
+    </>
+  );
+});
 
 export function Compras() {
   // Solo las compras del mes que se está mirando (el servidor las filtra).
@@ -357,7 +668,7 @@ export function Compras() {
   const [saving, setSaving] = useState(false);
   const [savingRate, setSavingRate] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [flash, setFlash] = useState<string | null>(null);
+  const [flash, avisar] = useAviso();
   const [pedidos, setPedidos] = useState<WishAlert[]>([]);
   const [importOpen, setImportOpen] = useState(false);
   // Lotes sin detalle
@@ -403,10 +714,9 @@ export function Compras() {
     loadLotes();
     loadPlayers();
     loadSets();
-    api
-      .get<RateInfo>("/exchange-rate?from=CNY")
-      .then((r) => {
-        const units = String(r.unitsPerUsd);
+    traerTasa("CNY")
+      .then(({ unidadesPorDolar }) => {
+        const units = String(unidadesPorDolar);
         // Si el borrador traía una tasa escrita a mano, no se pisa.
         setForm((f) => (f.unitsPerUsd ? f : { ...f, unitsPerUsd: units }));
       })
@@ -447,9 +757,8 @@ export function Compras() {
   function cambiarMoneda(currency: Currency) {
     patch({ currency });
     if (currency === "USD") return;
-    api
-      .get<{ unitsPerUsd: number | null }>(`/exchange-rate?from=${currency}`)
-      .then((r) => r.unitsPerUsd && setForm((f) => (f.currency === currency ? { ...f, unitsPerUsd: String(r.unitsPerUsd) } : f)))
+    traerTasa(currency)
+      .then(({ unidadesPorDolar: u }) => u && setForm((f) => (f.currency === currency ? { ...f, unitsPerUsd: String(u) } : f)))
       .catch(() => undefined);
   }
   const esAccesorio = form.tipo === "ACCESORIO";
@@ -457,7 +766,11 @@ export function Compras() {
   const esLoteCompleto = form.tipo === "LOTE_COMPLETO";
   const esCarta = form.tipo === "CARTA";
   // Jugadores del lote completo: se parsean de la lista pegada.
-  const jugadoresDelLote = useMemo(() => parsearJugadores(form.lotPlayers), [form.lotPlayers]);
+  const jugadoresDelLote = useMemo(
+    () => parsearJugadores(form.lotPlayers, form.lotInsert.trim() || "Base"),
+    [form.lotPlayers, form.lotInsert]
+  );
+  const insertsDelLote = useMemo(() => cartasPorInsert(jugadoresDelLote), [jugadoresDelLote]);
   // Unidades sobre las que se reparte el monto pagado: cartas del lote, la
   // cantidad del accesorio, o la cantidad comprada del lote sin detalle.
   const unidades = esAccesorio
@@ -595,8 +908,7 @@ export function Compras() {
     setError(null);
     try {
       await api.post("/exchange-rate", { from: form.currency, unitsPerUsd: units });
-      setFlash(`Tasa guardada: 1 USD = ${units} ${form.currency}`);
-      setTimeout(() => setFlash(null), 2500);
+      avisar(`Tasa guardada: 1 USD = ${units} ${form.currency}`);
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -631,7 +943,9 @@ export function Compras() {
           date: form.date,
           currency: form.currency,
           exchangeRate,
-          name: form.lotName.trim() || `${form.lotSet.trim()} · ${insertDelLote}`,
+          name:
+            form.lotName.trim() ||
+            `${form.lotSet.trim()} · ${insertsDelLote.length > 1 ? insertsDelLote.map(([i]) => i).join(" + ") : insertDelLote}`,
           totalPrice: Number(form.price),
           quantity: unidades,
           sport: form.lotSport,
@@ -715,8 +1029,7 @@ export function Compras() {
         });
         setForm((f) => ({ ...f, price: "", accName: "", accDescription: "" }));
         setQtyText("1");
-        setFlash(`Producto agregado: ${form.accName.trim()}`);
-        setTimeout(() => setFlash(null), 2000);
+        avisar(`Producto agregado: ${form.accName.trim()}`);
         loadPurchases();
       } catch (err: any) {
         setError(err.message);
@@ -779,8 +1092,7 @@ export function Compras() {
       setQtyText("1");
       setActiveIdx(0);
       setForm((f) => ({ ...f, price: "" }));
-      setFlash(quantity > 1 ? `${quantity} cartas agregadas` : `Carta agregada: ${first.player.trim()}`);
-      setTimeout(() => setFlash(null), 2000);
+      avisar(quantity > 1 ? `${quantity} cartas agregadas` : `Carta agregada: ${first.player.trim()}`);
       // ¿Alguien de la lista de deseos busca alguna de estas cartas?
       api
         .post<WishAlert[]>("/wishes/check", { cards: cards.map((c) => ({ player: c.player, set: c.set })) })
@@ -829,11 +1141,6 @@ export function Compras() {
     }
   }
 
-  function avisar(msg: string) {
-    setFlash(msg);
-    setTimeout(() => setFlash(null), 2500);
-  }
-
   // Llegada de un lote entero. Los que viajan en un envío de Card Hobby
   // también se marcan desde Gastos -> Llegadas; los que no (por ejemplo,
   // compras de Página amarilla) solo se pueden marcar desde acá.
@@ -844,8 +1151,7 @@ export function Compras() {
     try {
       await api.put(`/purchases/${lote.id}/status`, { status });
       loadPurchases();
-      setFlash(`«${lote.lotName || "Lote"}»: ${STATUS_LABELS[status].toLowerCase()}`);
-      setTimeout(() => setFlash(null), 2500);
+      avisar(`«${lote.lotName || "Lote"}»: ${STATUS_LABELS[status].toLowerCase()}`);
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -867,68 +1173,33 @@ export function Compras() {
     try {
       await api.put(`/purchases/lots/${lote.id}/disassemble`, { disassembled: desarmar });
       loadPurchases();
-      setFlash(desarmar ? `«${nombre}» desarmado: sus cartas se venden sueltas` : `«${nombre}» volvió a ser lote`);
-      setTimeout(() => setFlash(null), 2500);
+      avisar(desarmar ? `«${nombre}» desarmado: sus cartas se venden sueltas` : `«${nombre}» volvió a ser lote`);
     } catch (err: any) {
       setError(err.message);
     }
   }
 
-  const lotesVisibles = verLotesCompletos ? lotes : lotes.filter(loteActivo);
-
-  // Aplanar a filas por carta y aplicar el filtro de estado (el mes ya viene
-  // filtrado del servidor).
-  const rows = useMemo(() => {
-    return purchases
-      .flatMap((p) => p.items.map((item) => ({ p, item })))
-      .filter(({ item }) => statusFilter === "TODOS" || item.status === statusFilter);
-  }, [purchases, statusFilter]);
-
-  // Conteo por estado (del mes filtrado) para las chips
-  const statusCounts = useMemo(() => {
-    const counts: Partial<Record<PurchaseItemStatus, number>> = {};
-    purchases.forEach((p) => p.items.forEach((i) => (counts[i.status] = (counts[i.status] ?? 0) + i.quantity)));
-    return counts;
-  }, [purchases]);
-
-  // Lotes del mes con cartas por cargar: la parte de su precio que todavía no
-  // está en ninguna carta no aparece en la tabla, pero la plata ya se gastó,
-  // así que cuenta en los totales (en la moneda de la compra).
-  const restoLotesMes = useMemo(
-    () =>
-      purchases
-        .filter((p) => p.isLot && (statusFilter === "TODOS" || p.status === statusFilter))
-        .map((p) => ({
-          p,
-          resto: Math.max(totalLote(p) - p.items.reduce((a, i) => a + Number(i.unitPriceOriginal) * i.quantity, 0), 0),
+  // El listado recibe siempre esta misma referencia: tipear en el formulario
+  // no lo vuelve a dibujar (con un mes cargado se notaba en cada tecla).
+  const acciones = useRef<AccionesListado>(null!);
+  acciones.current = {
+    eliminar,
+    quitarItem,
+    marcarLlegadaLote,
+    desarmarLote,
+    setCargarLote,
+    setEditarLote,
+    setVenderLote,
+    setEditarItem,
+    marcarDetalles: (productId, hasDetails) =>
+      setPurchases((ps) =>
+        ps.map((x) => ({
+          ...x,
+          items: x.items.map((i) => (i.product.id === productId ? { ...i, product: { ...i.product, hasDetails } } : i)),
         }))
-        .filter((x) => x.resto > 0.001),
-    [purchases, statusFilter]
-  );
-
-  // Totales del mes con el envío repartido incluido, para que coincidan con lo
-  // que muestra cada fila.
-  const totalMesCny = useMemo(
-    () =>
-      rows.reduce((acc, { p, item }) => {
-        if (p.currency !== "CNY") return acc;
-        const tasa = Number(p.exchangeRate) || 1;
-        return acc + item.unitPriceOriginal * item.quantity + Number(item.envioUsd ?? 0) / tasa;
-      }, 0) +
-      restoLotesMes.filter(({ p }) => p.currency === "CNY").reduce((acc, x) => acc + x.resto, 0),
-    [rows, restoLotesMes]
-  );
-  const totalMesUsd = useMemo(
-    () =>
-      rows.reduce(
-        (acc, { item }) => acc + Number(item.unitPriceUsd) * item.quantity + Number(item.envioUsd ?? 0),
-        0
-      ) + restoLotesMes.reduce((acc, { p, resto }) => acc + aUsd(p, resto), 0),
-    [rows, restoLotesMes]
-  );
-
-  const inputCls =
-    "border border-border rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gold/40";
+      ),
+    setError,
+  };
 
   return (
     <div>
@@ -1069,10 +1340,14 @@ export function Compras() {
             </div>
 
             <textarea
-              placeholder={"Jugadores del set, uno por línea (opcional)\nEj: 12 - Lionel Messi"}
+              placeholder={
+                "Jugadores del set, uno por línea (opcional). Ej: 12 - Lionel Messi\n\n" +
+                "Si el set trae varios inserts, escribí el nombre de cada uno en su propia línea terminada en «:» y abajo sus jugadores:\n" +
+                "Golazo:\n21 - Lionel Messi"
+              }
               value={form.lotPlayers}
               onChange={(e) => patch({ lotPlayers: e.target.value })}
-              rows={jugadoresDelLote.length > 0 ? 6 : 3}
+              rows={jugadoresDelLote.length > 0 ? 8 : 5}
               className={`${inputCls} w-full font-mono text-xs`}
             />
 
@@ -1080,6 +1355,9 @@ export function Compras() {
               {jugadoresDelLote.length > 0 ? (
                 <span className="text-ink">
                   {jugadoresDelLote.length} jugador(es) en la lista: se cargan como cartas al guardar
+                  {insertsDelLote.length > 1 && (
+                    <b> · {insertsDelLote.map(([insert, n]) => `${insert} ${n}`).join(" · ")}</b>
+                  )}
                 </span>
               ) : (
                 <span>Sin lista, el lote queda con sus lugares y cargás las cartas cuando lleguen.</span>
@@ -1225,9 +1503,9 @@ export function Compras() {
           <div className="text-sm text-ink-muted text-right">
             {usdPreview != null && (
               <span>
-                ≈ US$ {usdPreview.toFixed(2)}
+                ≈ US$ {montoCorto(usdPreview)}
                 {unidades > 1 && (
-                  <span className="block text-xs">US$ {(usdPreview / unidades).toFixed(2)} c/u</span>
+                  <span className="block text-xs">US$ {montoCorto(usdPreview / unidades)} c/u</span>
                 )}
               </span>
             )}
@@ -1272,200 +1550,18 @@ export function Compras() {
         )}
       </form>
 
-      {/* ---------- Lotes sin detalle ---------- */}
-      {lotes.length > 0 && (
-        <section className="mb-6">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-            <h2 className="font-medium">
-              Lotes
-              <span className="text-sm text-ink-muted font-normal"> · {lotes.filter(lotePendiente).length} por cargar</span>
-            </h2>
-            <label
-              className="flex items-center gap-1.5 text-xs text-ink-muted"
-              title="Los lotes que ya no tienen cartas por cargar ni por vender"
-            >
-              <input type="checkbox" checked={verLotesCompletos} onChange={(e) => setVerLotesCompletos(e.target.checked)} />
-              Mostrar también los terminados
-            </label>
-          </div>
-          {lotesVisibles.length === 0 ? (
-            <p className="text-sm text-ink-muted">No hay lotes con cartas por cargar ni por vender.</p>
-          ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-3">
-              {lotesVisibles.map((p) => (
-                <LoteCard
-                  key={p.id}
-                  lote={p}
-                  onCargar={() => setCargarLote(p)}
-                  onEditar={() => setEditarLote(p)}
-                  onEliminar={() => eliminar(p.id, true)}
-                  onVender={() => setVenderLote(p)}
-                  onEstado={(status) => marcarLlegadaLote(p, status)}
-                  marcando={marcandoLote === p.id}
-                  onDesarmar={(desarmar) => desarmarLote(p, desarmar)}
-                />
-              ))}
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* ---------- Filtros ---------- */}
-      <div className="flex flex-wrap items-center gap-3 mb-3">
-        <input
-          type="month"
-          value={monthFilter}
-          onChange={(e) => setMonthFilter(e.target.value)}
-          className={inputCls}
-        />
-        <div className="flex flex-wrap gap-1.5">
-          <Chip active={statusFilter === "TODOS"} onClick={() => setStatusFilter("TODOS")}>
-            Todas
-          </Chip>
-          {[...STATUS_MANUALES, "VENDIDO" as PurchaseItemStatus].map((s) => (
-            <Chip key={s} active={statusFilter === s} onClick={() => setStatusFilter(s)}>
-              {STATUS_LABELS[s]} · {statusCounts[s] ?? 0}
-            </Chip>
-          ))}
-        </div>
-        <div className="w-full sm:w-auto sm:ml-auto flex items-center gap-4 text-sm text-ink-muted">
-          <span>
-            Mes (c/envío): <b className="text-ink">¥ {totalMesCny.toFixed(2)}</b> ·{" "}
-            <b className="text-ink">US$ {totalMesUsd.toFixed(2)}</b>
-          </span>
-        </div>
-      </div>
-
-      {/* ---------- Tabla ---------- */}
-      <div className="bg-surface border border-border rounded-lg overflow-x-auto">
-        <table className="w-full text-sm">
-          <thead className="bg-paper border-b border-border text-left text-ink-muted">
-            <tr>
-              <th className="px-3 py-2.5 font-medium">Fecha</th>
-              <th className="px-3 py-2.5 font-medium">Vendedor</th>
-              <th className="px-3 py-2.5 font-medium">Deporte</th>
-              <th className="px-3 py-2.5 font-medium">Carta</th>
-              <th className="px-3 py-2.5 font-medium">Costo c/envío</th>
-              <th className="px-3 py-2.5 font-medium">USD c/envío</th>
-              <th className="px-3 py-2.5 font-medium text-right"></th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.length === 0 && (
-              <tr>
-                <td colSpan={7} className="px-3 py-6 text-center text-ink-muted">
-                  No hay cartas cargadas para este mes/estado.
-                </td>
-              </tr>
-            )}
-            {rows.map(({ p, item }, idx) => {
-              const cardName = item.product.player || item.product.name;
-              // Costo de la carta = lo pagado al vendedor + la parte del envío
-              // que se le repartió desde Gastos.
-              const compraOriginal = item.unitPriceOriginal * item.quantity;
-              const compraUsd = Number(item.unitPriceUsd) * item.quantity;
-              const envioUsd = Number(item.envioUsd ?? 0);
-              const tasa = Number(p.exchangeRate) || 1; // USD por 1 unidad de la moneda
-              const envioOriginal = envioUsd / tasa;
-              return (
-                <tr key={`${p.id}-${idx}`} className="border-b border-border last:border-0">
-                  <td className="px-3 py-2.5 whitespace-nowrap">{new Date(p.date).toLocaleDateString("es-AR", { timeZone: "UTC" })}</td>
-                  <td className="px-3 py-2.5">
-                    {p.seller.name}
-                    {p.shipment && <div className="text-xs text-ink-muted">🚢 {p.shipment.name}</div>}
-                  </td>
-                  <td className="px-3 py-2.5">
-                    {item.product.type === "ACCESORIO" ? (
-                      <span className="text-xs text-ink-muted">Accesorio</span>
-                    ) : (
-                      item.product.sport ?? "—"
-                    )}
-                  </td>
-                  <td className="px-3 py-2.5">
-                    <div>
-                      {cardName}
-                      {item.quantity > 1 && <span className="text-ink-muted"> · x{item.quantity}</span>}
-                    </div>
-                    <div className="text-xs text-ink-muted">
-                      {item.product.type === "ACCESORIO"
-                        ? item.product.description || "—"
-                        : [
-                            item.product.set,
-                            item.product.cardNumber && `#${item.product.cardNumber}`,
-                            item.product.language,
-                            item.product.insertName,
-                            item.product.parallel,
-                          ]
-                            .filter(Boolean)
-                            .join(" · ") || "—"}
-                    </div>
-                    {item.product.type === "CARTA" && (
-                      <div className="mt-1">
-                        <BotonDetalles
-                          productId={item.product.id}
-                          value={!!item.product.hasDetails}
-                          onChange={(hasDetails) =>
-                            setPurchases((ps) =>
-                              ps.map((x) => ({
-                                ...x,
-                                items: x.items.map((i) =>
-                                  i.product.id === item.product.id ? { ...i, product: { ...i.product, hasDetails } } : i
-                                ),
-                              }))
-                            )
-                          }
-                          onError={(msg) => setError(msg)}
-                        />
-                      </div>
-                    )}
-                    {p.isLot && (
-                      <button
-                        onClick={() => setEditarLote(p)}
-                        className="mt-0.5 text-[11px] text-gold-dark hover:underline"
-                        title="Ver o corregir el lote"
-                      >
-                        Lote{p.lotName ? ` «${p.lotName}»` : ""} · {p.items.length} carta(s)
-                      </button>
-                    )}
-                  </td>
-                  <td className="px-3 py-2.5 whitespace-nowrap">
-                    {CURRENCY_SYMBOL[p.currency]} {(compraOriginal + envioOriginal).toFixed(2)}
-                    {envioUsd > 0 && (
-                      <div className="text-xs text-ink-muted">
-                        {compraOriginal.toFixed(2)} + {envioOriginal.toFixed(2)} envío
-                      </div>
-                    )}
-                  </td>
-                  <td className="px-3 py-2.5 whitespace-nowrap">
-                    US$ {(compraUsd + envioUsd).toFixed(2)}
-                    {envioUsd > 0 && (
-                      <div className="text-xs text-ink-muted">
-                        {compraUsd.toFixed(2)} + {envioUsd.toFixed(2)} envío
-                      </div>
-                    )}
-                  </td>
-                  <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                    <button
-                      onClick={() => setEditarItem({ p, item })}
-                      className="text-ink-muted hover:text-ink mr-3"
-                      title={item.product.type === "ACCESORIO" ? "Editar producto" : "Editar carta"}
-                    >
-                      ✎
-                    </button>
-                    <button
-                      onClick={() => quitarItem(p, item)}
-                      className="text-ink-muted hover:text-negative"
-                      title={p.isLot ? "Quitar esta carta del lote" : "Quitar esta carta"}
-                    >
-                      ✕
-                    </button>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+      <ListadoCompras
+        lotes={lotes}
+        purchases={purchases}
+        verLotesCompletos={verLotesCompletos}
+        setVerLotesCompletos={setVerLotesCompletos}
+        monthFilter={monthFilter}
+        setMonthFilter={setMonthFilter}
+        statusFilter={statusFilter}
+        setStatusFilter={setStatusFilter}
+        marcandoLote={marcandoLote}
+        acciones={acciones}
+      />
 
       {importOpen && (
         <ImportChecklistModal
@@ -1476,8 +1572,7 @@ export function Compras() {
             setImportOpen(false);
             loadSets();
             patchCard(activeIdx, { set: setName, sport: sport || activeCard.sport });
-            setFlash(`Checklist importado: ${setName}`);
-            setTimeout(() => setFlash(null), 2500);
+            avisar(`Checklist importado: ${setName}`);
           }}
         />
       )}
@@ -1644,7 +1739,7 @@ function LoteCard({
           </p>
           {lote.lotSet && (
             <p className="text-xs text-gold-dark truncate" title="Lote completo de esta colección">
-              {[lote.lotSet, lote.lotInsert, lote.lotParallel].filter(Boolean).join(" · ")}
+              {[lote.lotSet, insertsDeLote(lote), lote.lotParallel].filter(Boolean).join(" · ")}
             </p>
           )}
         </div>
@@ -1661,8 +1756,8 @@ function LoteCard({
       <div className="mt-3 grid grid-cols-3 gap-3 text-sm">
         <div>
           <span className="block text-xs text-ink-muted">Precio del lote</span>
-          {sym} {total.toFixed(2)}
-          <span className="block text-xs text-ink-muted">≈ US$ {aUsd(lote, total).toFixed(2)}</span>
+          {sym} {montoCorto(total)}
+          <span className="block text-xs text-ink-muted">≈ US$ {montoCorto(aUsd(lote, total))}</span>
         </div>
         <div>
           <span className="block text-xs text-ink-muted">Cartas</span>
@@ -1674,12 +1769,12 @@ function LoteCard({
         </div>
         <div>
           <span className="block text-xs text-ink-muted">Por carta (sin envío)</span>
-          {divisor > 0 ? `US$ ${(aUsd(lote, total) / divisor).toFixed(2)}` : "—"}
+          {divisor > 0 ? `US$ ${montoCorto(aUsd(lote, total) / divisor)}` : "—"}
           <span className="block text-xs text-ink-muted">
             {envioLote
-              ? `+ envío del ${fechaCorta(envioLote.date)}${envioUsd > 0 ? ` (US$ ${envioUsd.toFixed(2)} asignado)` : ""}`
+              ? `+ envío del ${fechaCorta(envioLote.date)}${envioUsd > 0 ? ` (US$ ${montoCorto(envioUsd)} asignado)` : ""}`
               : envioUsd > 0
-                ? `+ envío repartido US$ ${envioUsd.toFixed(2)}`
+                ? `+ envío repartido US$ ${montoCorto(envioUsd)}`
                 : "envío: sin asignar (Gastos → Recalcular)"}
           </span>
         </div>
@@ -1852,17 +1947,17 @@ function VenderLoteModal({
 
         <div className="text-xs text-ink-muted border-t border-border pt-2 space-y-0.5">
           <div>
-            Costo de las cartas: <b className="text-ink">US$ {costoUsd.toFixed(2)}</b> (con envío)
+            Costo de las cartas: <b className="text-ink">US$ {montoCorto(costoUsd)}</b> (con envío)
           </div>
           {monto > 0 && (
             <div>
               Precio: {CURRENCY_SYMBOL[currency]} {montoExacto(monto)} ·{" "}
-              {CURRENCY_SYMBOL[currency]} {porCarta.toFixed(2)} por carta
+              {CURRENCY_SYMBOL[currency]} {montoCorto(porCarta)} por carta
               {gananciaUsd != null && (
                 <>
                   {" · "}
                   <b className={gananciaUsd >= 0 ? "text-positive" : "text-negative"}>
-                    ganancia US$ {gananciaUsd.toFixed(2)}
+                    ganancia US$ {montoCorto(gananciaUsd)}
                   </b>
                 </>
               )}
@@ -1994,8 +2089,8 @@ function CargarLoteModal({
               <b className="text-ink">{lugares} espacios para cargar</b>.{" "}
             </>
           )}
-          {CURRENCY_SYMBOL[lote.currency]} {total.toFixed(2)} / {divisor} ={" "}
-          <b className="text-ink">US$ {(aUsd(lote, total) / Math.max(divisor, 1)).toFixed(2)} por carta</b>
+          {CURRENCY_SYMBOL[lote.currency]} {montoCorto(total)} / {divisor} ={" "}
+          <b className="text-ink">US$ {montoCorto(aUsd(lote, total) / Math.max(divisor, 1))} por carta</b>
           {lote.lotShipping ? ", más su parte del envío" : ""}. Solo se guardan las filas con jugador; las vacías quedan
           para la próxima.
         </p>
@@ -2258,7 +2353,7 @@ function EditarItemModal({
         )}
         {purchase.isLot ? (
           <p className="text-xs text-ink-muted">
-            El precio sale del reparto del lote ({sym} {Number(item.unitPriceOriginal).toFixed(2)}). Para cambiarlo, editá el lote.
+            El precio sale del reparto del lote ({sym} {montoCorto(Number(item.unitPriceOriginal))}). Para cambiarlo, editá el lote.
           </p>
         ) : (
           <label className="block text-sm">

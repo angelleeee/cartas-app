@@ -1,3 +1,5 @@
+import type { Currency } from "./api/types";
+
 /**
  * Muestra un monto tal como se cargó, sin redondearlo. Un precio redondo va sin
  * decimales ("13500", no "13500.00", que al cliente le puede confundir); si
@@ -17,8 +19,14 @@ export const pesosAUsd = (pesos: number, pesosPorDolar: number) =>
   Math.round((pesos / pesosPorDolar) * 1000) / 1000;
 
 // Las ventas se cobran en dólares o pesos; el yuan aparece solo en compras y envíos.
-export const CURRENCY_SYMBOL: Record<"CNY" | "USD" | "ARS", string> = {
+export const CURRENCY_SYMBOL: Record<Currency, string> = {
   CNY: "¥",
   USD: "US$",
   ARS: "$",
 };
+
+/** Un monto para mostrar: a lo sumo 2 decimales y sin ".00" si es redondo. */
+export const montoCorto = (n: number | string) => montoExacto(Math.round(Number(n) * 100) / 100);
+
+/** Fecha corta (dd/mm/aaaa). Las fechas se guardan a medianoche UTC: se muestran en UTC para no correrse un día. */
+export const fechaCorta = (d: string | Date) => new Date(d).toLocaleDateString("es-AR", { timeZone: "UTC" });

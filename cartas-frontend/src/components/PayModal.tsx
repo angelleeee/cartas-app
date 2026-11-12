@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
+import { traerTasa } from "../api/tasas";
 import type { Currency } from "../api/types";
 import { CURRENCY_SYMBOL, montoExacto, pesosAUsd } from "../format";
 import { Modal } from "./Modal";
@@ -42,9 +43,8 @@ export function PayModal({
         if (acordado > 0) setMonto(String(acordado));
       })
       .catch(() => undefined);
-    api
-      .get<{ unitsPerUsd: number | null; source?: string }>("/exchange-rate?from=ARS")
-      .then((r) => vigente && setTasa({ pesosPorDolar: r.unitsPerUsd, deDolarhoy: r.source === "dolarhoy" }))
+    traerTasa("ARS")
+      .then((r) => vigente && setTasa({ pesosPorDolar: r.unidadesPorDolar, deDolarhoy: r.deDolarhoy }))
       .catch(() => vigente && setTasa({ pesosPorDolar: null, deDolarhoy: false }));
     return () => {
       vigente = false;

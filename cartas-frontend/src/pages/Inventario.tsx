@@ -1,8 +1,8 @@
 import { memo, useEffect, useRef, useState, type RefObject } from "react";
 import { api } from "../api/client";
+import { useAviso } from "../useAviso";
 import { CARD_CATEGORIES } from "../api/types";
 import type {
-  Currency,
   Customer,
   Product,
   ProductSaleItem,
@@ -17,7 +17,7 @@ import { SellModal } from "../components/SellModal";
 import { VenderVariasModal } from "../components/VenderVariasModal";
 import { PayModal } from "../components/PayModal";
 import { ExportSheetsModal } from "../components/ExportSheetsModal";
-import { montoExacto } from "../format";
+import { montoExacto, CURRENCY_SYMBOL, fechaCorta, montoCorto } from "../format";
 import { Link } from "react-router-dom";
 
 const STATUS_LABEL: Record<ProductStatus, string> = {
@@ -37,7 +37,6 @@ interface Facets {
   parallel: string[];
 }
 
-const CURRENCY_SYMBOL: Record<Currency, string> = { CNY: "¥", USD: "US$", ARS: "$" };
 
 // La venta activa de una carta: la reserva pendiente, o la venta cobrada.
 const ventaDe = (p: Product) => p.saleItems?.[0];
@@ -68,7 +67,7 @@ export function Inventario() {
   const [seleccion, setSeleccion] = useState<Map<string, Product>>(new Map());
   const [vendiendoVarias, setVendiendoVarias] = useState(false);
   const [limite, setLimite] = useState(TANDA_FILAS);
-  const [flash, setFlash] = useState<string | null>(null);
+  const [flash, avisar] = useAviso();
   const [exportando, setExportando] = useState(false);
   // Quién busca cada carta (lista de deseos de Clientes).
   const [buscadaPor, setBuscadaPor] = useState<Map<string, string[]>>(new Map());
@@ -158,10 +157,6 @@ export function Inventario() {
     });
   }
 
-  const avisar = (msg: string) => {
-    setFlash(msg);
-    setTimeout(() => setFlash(null), 3000);
-  };
 
   async function cancelarVenta(saleId: string) {
     setError(null);
@@ -480,16 +475,14 @@ export function Inventario() {
   );
 }
 
-const usd2 = (v: number) => montoExacto(Math.round(v * 100) / 100);
-
 /** Costo de una unidad: compra + envío repartido (+ gastos propios de la carta). */
 function CeldaCosto({ costo }: { costo: Product["costo"] }) {
   if (!costo || costo.costoRealUnitarioUsd <= 0) return <span className="text-xs text-ink-muted">—</span>;
-  const partes = [`Compra US$ ${usd2(costo.compraUsd)}`, `envío US$ ${usd2(costo.envioUsd)}`];
-  if (costo.gastosUsd > 0) partes.push(`otros gastos US$ ${usd2(costo.gastosUsd)}`);
+  const partes = [`Compra US$ ${montoCorto(costo.compraUsd)}`, `envío US$ ${montoCorto(costo.envioUsd)}`];
+  if (costo.gastosUsd > 0) partes.push(`otros gastos US$ ${montoCorto(costo.gastosUsd)}`);
   return (
     <span title={partes.join(" + ")}>
-      US$ {usd2(costo.costoRealUnitarioUsd)}
+      US$ {montoCorto(costo.costoRealUnitarioUsd)}
       {costo.envioUsd <= 0 && <span className="block text-xs text-ink-muted">sin envío aún</span>}
     </span>
   );
@@ -584,7 +577,7 @@ const FilaProducto = memo(function FilaProducto({
           <Link
             to={`/gastos?envio=${p.envio.id}`}
             className="text-xs border border-border rounded-md px-2 py-1 text-ink-muted hover:text-ink hover:border-ink/40"
-            title={`Ver en Gastos el envío de ${p.envio.seller?.name ?? "Card Hobby"} del ${new Date(p.envio.date).toLocaleDateString("es-AR", { timeZone: "UTC" })}`}
+            title={`Ver en Gastos el envío de ${p.envio.seller?.name ?? "Card Hobby"} del ${fechaCorta(p.envio.date)}`}
           >
             Ver envío →
           </Link>

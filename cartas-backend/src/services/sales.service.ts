@@ -1,7 +1,7 @@
 import { prisma } from "../lib/prisma";
 import { httpError } from "../middleware/errorHandler";
 import { Currency, Prisma, ProductStatus, PurchaseItemStatus, SaleChannel } from "@prisma/client";
-import { calcularCostoReal } from "./distribution.service";
+import { costosUnitarios } from "./distribution.service";
 import { toUsd, round2, round4 } from "./currency.service";
 import { removeIfOrphan, syncProductFromPurchase } from "./inventory-sync.service";
 
@@ -44,15 +44,15 @@ export async function crearVenta(input: CrearVentaInput) {
       },
     });
 
-    for (const item of input.items) {
+    const costos = await costosUnitarios(input.items.map((i) => i.productId));
+    for (const [idx, item] of input.items.entries()) {
       const product = await tx.product.findUniqueOrThrow({ where: { id: item.productId } });
       if (product.quantity < item.quantity) {
         throw httpError(409, `Stock insuficiente para "${product.name}" (disponible: ${product.quantity})`);
       }
 
-      const costo = await calcularCostoReal(item.productId);
       const unitPriceUsd = toUsd(item.unitPriceOriginal, input.exchangeRate ?? 1, input.currency);
-      const profitUsd = round4(unitPriceUsd - costo.costoRealUnitarioUsd);
+      const profitUsd = round4(unitPriceUsd - costos[idx]);
       const marginPct = unitPriceUsd > 0 ? round2((profitUsd / unitPriceUsd) * 100) : 0;
 
       await tx.saleItem.create({
@@ -62,7 +62,7 @@ export async function crearVenta(input: CrearVentaInput) {
           quantity: item.quantity,
           unitPriceOriginal: item.unitPriceOriginal,
           unitPriceUsd,
-          costRealUsdSnapshot: costo.costoRealUnitarioUsd,
+          costRealUsdSnapshot: costos[idx],
           profitUsd,
           marginPct,
         },

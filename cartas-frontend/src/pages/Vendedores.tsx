@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { montoCorto } from "../format";
 import { api } from "../api/client";
 import type { Seller } from "../api/types";
 import { TopBar } from "../components/TopBar";
@@ -105,8 +106,8 @@ export function Vendedores() {
             {s.resumen && (
               <div className="text-sm space-y-1">
                 <p>Compras: {s.resumen.cantidadCompras}</p>
-                <p>Gastado: US$ {s.resumen.totalGastadoUsd.toFixed(2)}</p>
-                <p>Precio promedio: US$ {s.resumen.precioPromedioUsd.toFixed(2)}</p>
+                <p>Gastado: US$ {montoCorto(s.resumen.totalGastadoUsd)}</p>
+                <p>Precio promedio: US$ {montoCorto(s.resumen.precioPromedioUsd)}</p>
               </div>
             )}
           </div>

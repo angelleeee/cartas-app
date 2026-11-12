@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
+import { fechaCorta, montoCorto } from "../format";
+import { useAviso } from "../useAviso";
 import type { Customer, CustomerWish, WishMatch } from "../api/types";
 import { TopBar } from "../components/TopBar";
 import { Modal } from "../components/Modal";
@@ -30,7 +32,7 @@ export function Clientes() {
   const [name, setName] = useState("");
   const [contact, setContact] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [flash, setFlash] = useState<string | null>(null);
+  const [flash, avisar] = useAviso();
   const [editing, setEditing] = useState<Customer | null>(null);
   const [historial, setHistorial] = useState<CustomerDetail | null>(null);
   const [deseosDe, setDeseosDe] = useState<Customer | null>(null);
@@ -45,10 +47,6 @@ export function Clientes() {
   }
   useEffect(load, []);
 
-  const avisar = (msg: string) => {
-    setFlash(msg);
-    setTimeout(() => setFlash(null), 3000);
-  };
 
   async function crear(e: React.FormEvent) {
     e.preventDefault();
@@ -196,7 +194,7 @@ export function Clientes() {
                     <>
                       {c.resumen.ventasConcretadas}{" "}
                       <span className="text-ink-muted">
-                        · US$ {c.resumen.totalCompradoUsd.toFixed(2)}
+                        · US$ {montoCorto(c.resumen.totalCompradoUsd)}
                       </span>
                     </>
                   ) : (
@@ -335,14 +333,14 @@ function HistorialModal({ detalle, onClose }: { detalle: CustomerDetail; onClose
                     s.items.map((item, i) => (
                       <tr key={`${s.id}-${i}`} className="border-t border-border">
                         <td className="px-3 py-2 whitespace-nowrap">
-                          {new Date(s.paidDate ?? s.date).toLocaleDateString("es-AR", { timeZone: "UTC" })}
+                          {fechaCorta(s.paidDate ?? s.date)}
                         </td>
                         <td className="px-3 py-2">
                           {item.product.player || item.product.name}
                           {item.product.set && <span className="text-ink-muted"> · {item.product.set}</span>}
                         </td>
                         <td className="px-3 py-2 text-right whitespace-nowrap">
-                          US$ {Number(item.unitPriceUsd).toFixed(2)}
+                          US$ {montoCorto(Number(item.unitPriceUsd))}
                         </td>
                       </tr>
                     ))
@@ -351,7 +349,7 @@ function HistorialModal({ detalle, onClose }: { detalle: CustomerDetail; onClose
               </table>
             </div>
             <p className="text-sm text-right">
-              Total comprado: <b>US$ {totalUsd.toFixed(2)}</b>
+              Total comprado: <b>US$ {montoCorto(totalUsd)}</b>
             </p>
           </>
         )}

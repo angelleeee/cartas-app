@@ -3,7 +3,7 @@ import { prisma } from "../lib/prisma";
 import { asyncHandler, httpError } from "../middleware/errorHandler";
 import { cancelarVenta, crearVenta, repartirProporcional, resolverCliente } from "../services/sales.service";
 import { bloquearCliente } from "../services/customers.service";
-import { calcularCostoReal } from "../services/distribution.service";
+import { calcularCostoReal, costosUnitarios } from "../services/distribution.service";
 import { round2, round4 } from "../services/currency.service";
 import { TX_MARCAR } from "../services/status.service";
 import { Prisma, ProductStatus, Currency, SaleChannel, PurchaseItemStatus } from "@prisma/client";
@@ -125,7 +125,7 @@ salesRouter.post(
     if (new Set(ids).size !== ids.length) throw httpError(400, "Hay una carta repetida en la venta.");
     if (cards.some((c) => !(Number(c.amountOriginal) > 0))) throw httpError(400, "Cada carta necesita su precio.");
 
-    const costos = await Promise.all(ids.map((id) => calcularCostoReal(id)));
+    const costos = await costosUnitarios(ids);
 
     const ventas = await prisma.$transaction(async (tx) => {
       const productos = await tx.product.findMany({
@@ -144,7 +144,7 @@ salesRouter.post(
           await reservarCarta(tx, {
             productId: c.productId,
             amountOriginal: Number(c.amountOriginal),
-            costoUnitarioUsd: costos[idx].costoRealUnitarioUsd,
+            costoUnitarioUsd: costos[idx],
             comprador,
             currency,
             date,
@@ -167,16 +167,13 @@ async function cobrarVenta(tx: Prisma.TransactionClient, saleId: string, amountU
   // El costo se congela ACÁ, al cobrar, no al reservar: entre la reserva y
   // el pago puede haberse repartido el envío sobre la carta, y esa plata
   // también es costo. Después de cobrada ya no se recalcula.
-  const costos = await Promise.all(items.map((i) => calcularCostoReal(i.productId)));
+  const costos = await costosUnitarios(items.map((i) => i.productId));
   // Una venta de una carta se lleva todo el monto; la de un lote lo
   // reparte entre sus cartas, en proporción a lo que costó cada una.
-  const partes = repartirProporcional(
-    costos.map((c) => c.costoRealUnitarioUsd),
-    amountUsd
-  );
+  const partes = repartirProporcional(costos, amountUsd);
 
   for (const [idx, item] of items.entries()) {
-    const costRealUsd = costos[idx].costoRealUnitarioUsd;
+    const costRealUsd = costos[idx];
     const parteUsd = partes[idx];
     const profitUsd = round4(parteUsd - costRealUsd);
     const marginPct = parteUsd > 0 ? round2((profitUsd / parteUsd) * 100) : 0;
@@ -318,11 +315,8 @@ salesRouter.post(
         buyerContact,
       });
 
-      const costos = await Promise.all(disponibles.map((i) => calcularCostoReal(i.productId)));
-      const partes = repartirProporcional(
-        costos.map((c) => c.costoRealUnitarioUsd),
-        Number(amountOriginal)
-      );
+      const costos = await costosUnitarios(disponibles.map((i) => i.productId));
+      const partes = repartirProporcional(costos, Number(amountOriginal));
 
       const created = await tx.sale.create({
         data: {
@@ -340,7 +334,7 @@ salesRouter.post(
               quantity: 1,
               unitPriceOriginal: partes[idx],
               unitPriceUsd: 0, // se completa al cobrar
-              costRealUsdSnapshot: costos[idx].costoRealUnitarioUsd,
+              costRealUsdSnapshot: costos[idx],
               profitUsd: 0,
               marginPct: 0,
             })),

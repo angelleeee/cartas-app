@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../api/client";
+import { traerTasa } from "../api/tasas";
+import { useAviso } from "../useAviso";
 import type { Currency, SaleChannel } from "../api/types";
 import { TopBar } from "../components/TopBar";
-import { CURRENCY_SYMBOL, montoExacto, pesosAUsd } from "../format";
+import { CURRENCY_SYMBOL, montoExacto, pesosAUsd, fechaCorta, montoCorto } from "../format";
 import { PayModal } from "../components/PayModal";
 import { AvisoModal } from "../components/AvisoModal";
 import { Modal } from "../components/Modal";
@@ -141,7 +143,7 @@ export function Ventas() {
   // Monedas cuya tasa viene sola de dolarhoy (ARS: blue venta), sin cargarla a mano.
   const [deDolarhoy, setDeDolarhoy] = useState<Partial<Record<Currency, boolean>>>({});
   const [error, setError] = useState<string | null>(null);
-  const [flash, setFlash] = useState<string | null>(null);
+  const [flash, avisar] = useAviso();
   const [payFor, setPayFor] = useState<{ saleId: string; card: string; buyer: string } | null>(null);
   // Cliente cuyo pedido se está mirando / al que se le está por avisar.
   const [verDetalle, setVerDetalle] = useState<string | null>(null);
@@ -158,20 +160,15 @@ export function Ventas() {
   useEffect(() => {
     load();
     for (const moneda of MONEDAS_CONVERTIBLES) {
-      api
-        .get<{ unitsPerUsd: number | null; source?: string }>(`/exchange-rate?from=${moneda}`)
+      traerTasa(moneda)
         .then((r) => {
-          setTasas((t) => ({ ...t, [moneda]: r.unitsPerUsd }));
-          setDeDolarhoy((d) => ({ ...d, [moneda]: r.source === "dolarhoy" }));
+          setTasas((t) => ({ ...t, [moneda]: r.unidadesPorDolar }));
+          setDeDolarhoy((d) => ({ ...d, [moneda]: r.deDolarhoy }));
         })
         .catch(() => undefined);
     }
   }, []);
 
-  const avisar = (msg: string) => {
-    setFlash(msg);
-    setTimeout(() => setFlash(null), 3000);
-  };
 
   const pendientes = useMemo(() => sales.filter(esPendiente), [sales]);
   const concretadas = useMemo(() => sales.filter((s) => !esPendiente(s)), [sales]);
@@ -365,7 +362,7 @@ export function Ventas() {
                         {moneda !== "USD" && (
                           <span className="text-xs text-ink-muted ml-1.5">
                             {tasaDe(moneda)
-                              ? `≈ US$ ${(monto / tasaDe(moneda)!).toFixed(2)}`
+                              ? `≈ US$ ${montoCorto(monto / tasaDe(moneda)!)}`
                               : `falta tasa ${moneda}`}
                           </span>
                         )}
@@ -373,7 +370,7 @@ export function Ventas() {
                     ))}
                   </td>
                   <td className="px-4 py-2.5 whitespace-nowrap">
-                    {new Date(g.desde).toLocaleDateString("es-AR", { timeZone: "UTC" })}
+                    {fechaCorta(g.desde)}
                   </td>
                   <td className="px-4 py-2.5 text-right whitespace-nowrap">
                     <div className="flex items-center justify-end gap-1.5">
@@ -447,7 +444,7 @@ export function Ventas() {
                 filasDe(s).map((f) => (
                   <tr key={f.key} className="border-b border-border last:border-0">
                     <td className="px-4 py-2.5 whitespace-nowrap">
-                      {new Date(s.date).toLocaleDateString("es-AR", { timeZone: "UTC" })}
+                      {fechaCorta(s.date)}
                     </td>
                     <td className="px-4 py-2.5">
                       <div>{f.titulo}</div>
@@ -461,7 +458,7 @@ export function Ventas() {
                     <td
                       className={`px-4 py-2.5 whitespace-nowrap ${f.gananciaUsd >= 0 ? "text-positive" : "text-negative"}`}
                     >
-                      US$ {f.gananciaUsd.toFixed(2)}
+                      US$ {montoCorto(f.gananciaUsd)}
                     </td>
                     <td className="px-4 py-2.5">
                       {f.cobradoUsd > 0 ? ((f.gananciaUsd / f.cobradoUsd) * 100).toFixed(1) : "0.0"}%
@@ -571,7 +568,7 @@ function DetalleCliente({
           {grupo.cartas} carta(s) en {grupo.ventas.length} venta(s)
         </span>
         <span>
-          Esperando desde {new Date(grupo.desde).toLocaleDateString("es-AR", { timeZone: "UTC" })}
+          Esperando desde {fechaCorta(grupo.desde)}
         </span>
         {grupo.blocked && (
           <span className="bg-negative-soft text-negative px-1.5 py-0.5 rounded">bloqueado</span>
@@ -586,7 +583,7 @@ function DetalleCliente({
             <div key={s.id} className="border border-border rounded-lg overflow-hidden">
               <div className="flex flex-wrap items-center justify-between gap-2 bg-paper px-3 py-2 border-b border-border">
                 <span className="text-xs text-ink-muted">
-                  Venta del {new Date(s.date).toLocaleDateString("es-AR", { timeZone: "UTC" })} ·{" "}
+                  Venta del {fechaCorta(s.date)} ·{" "}
                   {conMoneda(total, s.currency)}
                 </span>
                 <div className="flex items-center gap-1.5">
@@ -618,7 +615,7 @@ function DetalleCliente({
                         {s.currency !== "USD" && (
                           <div className="text-xs text-ink-muted">
                             {tasaDe(s.currency)
-                              ? `≈ US$ ${(f.acordado / tasaDe(s.currency)!).toFixed(2)}`
+                              ? `≈ US$ ${montoCorto(f.acordado / tasaDe(s.currency)!)}`
                               : `falta tasa ${s.currency}`}
                           </div>
                         )}

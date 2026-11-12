@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
+import { traerTasa } from "../api/tasas";
+import { CURRENCY_SYMBOL, fechaCorta, montoCorto } from "../format";
+import { useAviso } from "../useAviso";
 import type { Currency, Seller } from "../api/types";
 import { TopBar } from "../components/TopBar";
 import { Modal } from "../components/Modal";
@@ -65,7 +68,6 @@ const CON_GASTOS_ADICIONALES = ["ENVIO_MARITIMO", "ENVIO_CHINA_ARGENTINA", "ENVI
 const tipoLabel = (c: string) =>
   TIPOS.find((t) => t.value === c)?.label ?? OTROS_TIPOS[c] ?? c.replace(/_/g, " ");
 
-const CURRENCY_SYMBOL: Record<Currency, string> = { CNY: "¥", USD: "US$", ARS: "$" };
 
 const EMPTY = {
   category: "CARDHOBBY" as string,
@@ -85,7 +87,7 @@ export function Gastos() {
   const [extras, setExtras] = useState<ExtraDraft[]>([]);
   const [sellers, setSellers] = useState<Seller[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [flash, setFlash] = useState<string | null>(null);
+  const [flash, avisar] = useAviso();
   const [recalcular, setRecalcular] = useState<ExpenseRow | null>(null);
   const [llegadas, setLlegadas] = useState<ExpenseRow | null>(null);
   const [editar, setEditar] = useState<ExpenseRow | null>(null);
@@ -106,9 +108,8 @@ export function Gastos() {
   useEffect(() => {
     load();
     api.get<Seller[]>("/sellers").then(setSellers).catch(() => undefined);
-    api
-      .get<{ unitsPerUsd: number }>("/exchange-rate?from=CNY")
-      .then((r) => setForm((f) => ({ ...f, unitsPerUsd: String(r.unitsPerUsd) })))
+    traerTasa("CNY")
+      .then(({ unidadesPorDolar: u }) => setForm((f) => ({ ...f, unitsPerUsd: String(u ?? "") })))
       .catch(() => undefined);
   }, []);
 
@@ -118,15 +119,10 @@ export function Gastos() {
   function cambiarMoneda(currency: Currency) {
     patch({ currency });
     if (currency === "USD") return;
-    api
-      .get<{ unitsPerUsd: number | null }>(`/exchange-rate?from=${currency}`)
-      .then((r) => r.unitsPerUsd && setForm((f) => (f.currency === currency ? { ...f, unitsPerUsd: String(r.unitsPerUsd) } : f)))
+    traerTasa(currency)
+      .then(({ unidadesPorDolar: u }) => u && setForm((f) => (f.currency === currency ? { ...f, unitsPerUsd: String(u) } : f)))
       .catch(() => undefined);
   }
-  const avisar = (msg: string) => {
-    setFlash(msg);
-    setTimeout(() => setFlash(null), 3000);
-  };
 
   const mostrarVendedor = !form.isPersonal && form.category === "CARDHOBBY";
   const mostrarAdicionales = !form.isPersonal && CON_GASTOS_ADICIONALES.includes(form.category);
@@ -206,7 +202,7 @@ export function Gastos() {
 
   return (
     <div>
-      <TopBar title="Gastos" subtitle={`Gastos del negocio: US$ ${totalNegocio.toFixed(2)}`} />
+      <TopBar title="Gastos" subtitle={`Gastos del negocio: US$ ${montoCorto(totalNegocio)}`} />
       <p className="text-xs text-ink-muted -mt-4 mb-4">
         Los gastos del envío marítimo (flete, embalaje, aduana...) se anotan dentro de cada envío, en{" "}
         <Link to="/envios" className="text-gold-dark hover:underline">
@@ -288,7 +284,7 @@ export function Gastos() {
             Uso personal
           </label>
           <div className="text-sm text-ink-muted text-right">
-            {usdPreview != null && <span>≈ US$ {usdPreview.toFixed(2)}</span>}
+            {usdPreview != null && <span>≈ US$ {montoCorto(usdPreview)}</span>}
           </div>
         </div>
 
@@ -301,7 +297,7 @@ export function Gastos() {
               </span>
               {totalAdicionales > 0 && (
                 <span className="text-xs text-ink-muted sm:ml-auto">
-                  Subtotal: {CURRENCY_SYMBOL[form.currency]} {totalAdicionales.toFixed(2)}
+                  Subtotal: {CURRENCY_SYMBOL[form.currency]} {montoCorto(totalAdicionales)}
                 </span>
               )}
             </div>
@@ -382,7 +378,7 @@ export function Gastos() {
                 }`}
                 title={e.arrivalsCompletedAt ? "Envío completado desde Llegadas" : undefined}
               >
-                <td className="px-4 py-2.5 whitespace-nowrap">{new Date(e.date).toLocaleDateString("es-AR", { timeZone: "UTC" })}</td>
+                <td className="px-4 py-2.5 whitespace-nowrap">{fechaCorta(e.date)}</td>
                 <td className="px-4 py-2.5">
                   {tipoLabel(e.category)}
                   {e.isPersonal && <span className="ml-2 text-xs text-ink-muted">(personal)</span>}
@@ -452,7 +448,7 @@ export function Gastos() {
             Envíos de China a Argentina
             <span className="text-sm text-ink-muted font-normal">
               {" "}
-              · US$ {chinaArgentina.reduce((a, e) => a + Number(e.amountUsd), 0).toFixed(2)}
+              · US$ {montoCorto(chinaArgentina.reduce((a, e) => a + Number(e.amountUsd), 0))}
             </span>
           </h2>
           <div className="bg-surface border border-border rounded-lg overflow-x-auto">
@@ -470,7 +466,7 @@ export function Gastos() {
                 {chinaArgentina.map((e) => (
                   <tr key={e.id} className="border-b border-border last:border-0">
                     <td className="px-4 py-2.5 whitespace-nowrap">
-                      {new Date(e.date).toLocaleDateString("es-AR", { timeZone: "UTC" })}
+                      {fechaCorta(e.date)}
                       {e.isPersonal && <span className="ml-2 text-xs text-ink-muted">(personal)</span>}
                     </td>
                     <DescripcionYMonto expense={e} />
@@ -557,22 +553,22 @@ function DescripcionYMonto({ expense: e }: { expense: ExpenseRow }) {
             {e.extras.map((x) => (
               <li key={x.id}>
                 + {x.description ?? "adicional"}: {CURRENCY_SYMBOL[e.currency]}{" "}
-                {Number(x.amount).toFixed(2)}
+                {montoCorto(Number(x.amount))}
               </li>
             ))}
           </ul>
         )}
       </td>
       <td className="px-4 py-2.5 whitespace-nowrap">
-        {CURRENCY_SYMBOL[e.currency]} {Number(e.amount).toFixed(2)}
+        {CURRENCY_SYMBOL[e.currency]} {montoCorto(Number(e.amount))}
         {e.extras.length > 0 && (
           <span className="text-ink-muted">
             {" "}
-            + {e.extras.reduce((a, x) => a + Number(x.amount), 0).toFixed(2)}
+            + {montoCorto(e.extras.reduce((a, x) => a + Number(x.amount), 0))}
           </span>
         )}
         {e.currency !== "USD" && (
-          <div className="text-xs text-ink-muted">≈ US$ {Number(e.amountUsd).toFixed(2)}</div>
+          <div className="text-xs text-ink-muted">≈ US$ {montoCorto(Number(e.amountUsd))}</div>
         )}
       </td>
     </>
@@ -725,8 +721,8 @@ function EditarGastoModal({
         )}
 
         <p className="text-sm text-ink-muted">
-          Total: {sym} {total.toFixed(2)}
-          {expense.currency !== "USD" && ` · ≈ US$ ${totalUsd.toFixed(2)}`}
+          Total: {sym} {montoCorto(total)}
+          {expense.currency !== "USD" && ` · ≈ US$ ${montoCorto(totalUsd)}`}
         </p>
 
         {repartido && (
@@ -846,7 +842,8 @@ function Seguimiento({
  */
 // Montos por carta: con muchas cartas quedan en centavos, así que se muestran
 // con más decimales para no redondear a 0.01.
-const usdPorCarta = (n: number) => n.toFixed(n > 0 && n < 0.1 ? 4 : 2);
+// Lo que le toca a cada carta suele ser chico: por debajo de 10 centavos se ven 4 decimales.
+const usdPorCarta = (n: number) => (n > 0 && n < 0.1 ? n.toFixed(4) : montoCorto(n));
 
 function Reparto({ expense }: { expense: ExpenseRow }) {
   const lots = expense.lots ?? [];
@@ -873,7 +870,7 @@ function Reparto({ expense }: { expense: ExpenseRow }) {
       ))}
       {falta > 0.01 && (
         <div className="text-xs text-gold-dark">
-          US$ {falta.toFixed(2)} sin repartir · recalculá
+          US$ {montoCorto(falta)} sin repartir · recalculá
         </div>
       )}
     </>
@@ -1063,8 +1060,8 @@ function RecalcularModal({
           ))}
           {data && (
             <span className="text-xs text-ink-muted ml-1">
-              {new Date(data.rango.desde).toLocaleDateString("es-AR", { timeZone: "UTC" })} →{" "}
-              {new Date(data.rango.hasta).toLocaleDateString("es-AR", { timeZone: "UTC" })}
+              {fechaCorta(data.rango.desde)} →{" "}
+              {fechaCorta(data.rango.hasta)}
             </span>
           )}
         </div>
@@ -1110,7 +1107,7 @@ function RecalcularModal({
                       </div>
                     </td>
                     <td className="px-3 py-2 text-xs text-ink-muted whitespace-nowrap">
-                      {new Date(l.purchaseDate).toLocaleDateString("es-AR", { timeZone: "UTC" })} · x{l.cantidad}
+                      {fechaCorta(l.purchaseDate)} · x{l.cantidad}
                     </td>
                   </tr>
                 ))}
@@ -1128,7 +1125,7 @@ function RecalcularModal({
                       <div className="text-xs text-ink-muted">{detalle(c)}</div>
                     </td>
                     <td className="px-3 py-2 text-xs text-ink-muted whitespace-nowrap">
-                      {new Date(c.purchaseDate).toLocaleDateString("es-AR", { timeZone: "UTC" })}
+                      {fechaCorta(c.purchaseDate)}
                       {c.quantity > 1 && ` · x${c.quantity}`}
                     </td>
                   </tr>
@@ -1140,7 +1137,7 @@ function RecalcularModal({
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
           <span className="text-sm">
-            US$ {totalUsd.toFixed(2)} entre <b>{unidades}</b> carta(s) ={" "}
+            US$ {montoCorto(totalUsd)} entre <b>{unidades}</b> carta(s) ={" "}
             <b>US$ {usdPorCarta(porCarta)}</b> cada una
             {cartasLotes > 0 && (
               <span className="block text-xs text-ink-muted">
@@ -1228,7 +1225,6 @@ interface ArrivalsResponse {
 const estadoInicial = (status: string): EstadoLlegada =>
   LLEGADAS.some((l) => l.value === status) ? (status as EstadoLlegada) : "ENVIADO_DEPOSITO";
 
-const fechaCorta = (d: string) => new Date(d).toLocaleDateString("es-AR", { timeZone: "UTC" });
 
 /** Los tres botones de estado de una fila. */
 function SelectorLlegada({ value, onChange }: { value: EstadoLlegada; onChange: (v: EstadoLlegada) => void }) {

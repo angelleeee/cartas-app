@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
+import { traerTasa } from "../api/tasas";
 import type { Currency } from "../api/types";
 import { TopBar } from "../components/TopBar";
 import { StatCard } from "../components/StatCard";
 import { Modal } from "../components/Modal";
-import { CURRENCY_SYMBOL } from "../format";
+import { CURRENCY_SYMBOL, fechaCorta, montoCorto } from "../format";
 
 // Cada envío marítimo (barco) es como un pedido o una tanda: se le suman las
 // compras que viajan en él y se le anotan sus gastos (flete, embalaje,
@@ -103,8 +104,7 @@ const TIPOS_GASTO = [
 ];
 const tipoLabel = (c: string) => TIPOS_GASTO.find((t) => t.value === c)?.label ?? c.replace(/_/g, " ");
 
-const usd = (n: number) => `US$ ${n.toFixed(2)}`;
-const fecha = (d: string) => new Date(d).toLocaleDateString("es-AR", { timeZone: "UTC" });
+const usd = (n: number) => `US$ ${montoCorto(n)}`;
 const hoy = () => new Date().toISOString().slice(0, 10);
 const inputCls =
   "border border-border rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gold/40";
@@ -262,7 +262,7 @@ function DetalleEnvio({ id, onChanged, onDeleted }: { id: string; onChanged: () 
 
   async function sacarCompra(c: CompraDelEnvio) {
     setError(null);
-    const nombre = c.isLot ? `el lote «${c.lotName || "sin nombre"}»` : `la compra a ${c.seller.name} del ${fecha(c.date)}`;
+    const nombre = c.isLot ? `el lote «${c.lotName || "sin nombre"}»` : `la compra a ${c.seller.name} del ${fechaCorta(c.date)}`;
     if (!confirm(`¿Sacar ${nombre} de este envío? Sus cartas dejan de llevar parte de los gastos del barco.`)) return;
     try {
       await api.del(`/shipments/${id}/purchases/${c.id}`);
@@ -281,8 +281,8 @@ function DetalleEnvio({ id, onChanged, onDeleted }: { id: string; onChanged: () 
         <div className="flex-1 min-w-[200px]">
           <h2 className="text-lg font-semibold">🚢 {envio.name}</h2>
           <p className="text-xs text-ink-muted">
-            {envio.departureDate ? `Salió ${fecha(envio.departureDate)}` : "Sin fecha de salida"}
-            {envio.arrivalDate && ` · Llegó ${fecha(envio.arrivalDate)}`}
+            {envio.departureDate ? `Salió ${fechaCorta(envio.departureDate)}` : "Sin fecha de salida"}
+            {envio.arrivalDate && ` · Llegó ${fechaCorta(envio.arrivalDate)}`}
             {envio.trackingNumber && ` · Seguimiento ${envio.trackingNumber}`}
           </p>
           {envio.notes && <p className="text-xs text-ink-muted mt-0.5">{envio.notes}</p>}
@@ -414,7 +414,7 @@ function CompraFilas({ compra: c, onSacar }: { compra: CompraDelEnvio; onSacar: 
               {c.isLot ? `Lote «${c.lotName || "sin nombre"}»` : "Compra"} · {c.seller.name}
             </span>
             <span className="text-xs text-ink-muted">
-              {fecha(c.date)} · {c.cartas} carta(s) · {usd(c.costoUsd)}
+              {fechaCorta(c.date)} · {c.cartas} carta(s) · {usd(c.costoUsd)}
               {faltan > 0 && ` · ${faltan} todavía sin cargar`}
             </span>
             <button onClick={onSacar} className="ml-auto text-xs text-ink-muted hover:text-negative">
@@ -481,9 +481,8 @@ function GastosDelEnvio({
   function cambiarMoneda(currency: Currency) {
     patch({ currency });
     if (currency === "USD") return;
-    api
-      .get<{ unitsPerUsd: number | null }>(`/exchange-rate?from=${currency}`)
-      .then((r) => r.unitsPerUsd && setForm((f) => (f.currency === currency ? { ...f, unitsPerUsd: String(r.unitsPerUsd) } : f)))
+    traerTasa(currency)
+      .then(({ unidadesPorDolar: u }) => u && setForm((f) => (f.currency === currency ? { ...f, unitsPerUsd: String(u) } : f)))
       .catch(() => undefined);
   }
 
@@ -497,9 +496,8 @@ function GastosDelEnvio({
   }
   useEffect(() => {
     loadSueltos();
-    api
-      .get<{ unitsPerUsd: number }>("/exchange-rate?from=CNY")
-      .then((r) => setForm((f) => (f.unitsPerUsd ? f : { ...f, unitsPerUsd: String(r.unitsPerUsd) })))
+    traerTasa("CNY")
+      .then(({ unidadesPorDolar: u }) => setForm((f) => (f.unitsPerUsd ? f : { ...f, unitsPerUsd: String(u ?? "") })))
       .catch(() => undefined);
   }, []);
 
@@ -642,18 +640,18 @@ function GastosDelEnvio({
               const extras = g.extras.reduce((a, x) => a + Number(x.amount), 0);
               return (
                 <tr key={g.id} className="border-b border-border last:border-0">
-                  <td className="px-3 py-2 whitespace-nowrap">{fecha(g.date)}</td>
+                  <td className="px-3 py-2 whitespace-nowrap">{fechaCorta(g.date)}</td>
                   <td className="px-3 py-2">{tipoLabel(g.category)}</td>
                   <td className="px-3 py-2 text-ink-muted">
                     {g.description ?? "—"}
                     {g.extras.map((x) => (
                       <div key={x.id} className="text-xs">
-                        + {x.description ?? "adicional"}: {CURRENCY_SYMBOL[g.currency]} {Number(x.amount).toFixed(2)}
+                        + {x.description ?? "adicional"}: {CURRENCY_SYMBOL[g.currency]} {montoCorto(Number(x.amount))}
                       </div>
                     ))}
                   </td>
                   <td className="px-3 py-2 text-right whitespace-nowrap">
-                    {CURRENCY_SYMBOL[g.currency]} {(Number(g.amount) + extras).toFixed(2)}
+                    {CURRENCY_SYMBOL[g.currency]} {montoCorto(Number(g.amount) + extras)}
                     {g.currency !== "USD" && (
                       <div className="text-xs text-ink-muted">≈ {usd(Number(g.amountUsd))}</div>
                     )}
@@ -699,7 +697,7 @@ function GastosDelEnvio({
             <option value="">Elegir…</option>
             {sueltos.map((g) => (
               <option key={g.id} value={g.id}>
-                {fecha(g.date)} · {tipoLabel(g.category)}
+                {fechaCorta(g.date)} · {tipoLabel(g.category)}
                 {g.description ? ` · ${g.description}` : ""} · {usd(Number(g.amountUsd))}
               </option>
             ))}
@@ -800,7 +798,7 @@ function AgregarComprasModal({
             <div className="flex-1 min-w-0">
               <div className="flex flex-wrap justify-between gap-x-3">
                 <span className="font-medium">
-                  {fecha(c.date)} · {c.seller}
+                  {fechaCorta(c.date)} · {c.seller}
                   {c.isLot && ` · Lote «${c.lotName || "sin nombre"}»`}
                 </span>
                 <span className="text-ink-muted whitespace-nowrap">

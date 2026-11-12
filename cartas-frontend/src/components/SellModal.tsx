@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import type { Currency, Customer } from "../api/types";
 import { Modal } from "./Modal";
-import { CURRENCY_SYMBOL } from "../format";
+import { CURRENCY_SYMBOL, fechaCorta, montoCorto } from "../format";
 import { CamposComprador, useComprador } from "./CamposComprador";
 
 // Lo necesario para mostrar a qué precio se compró la carta.
@@ -94,14 +94,14 @@ export function SellModal({
               La compraste a{" "}
               <b>
                 {CURRENCY_SYMBOL[compra.purchase.currency]}{" "}
-                {(Number(compra.unitPriceOriginal) * compra.quantity).toFixed(2)}
+                {montoCorto(Number(compra.unitPriceOriginal) * compra.quantity)}
               </b>{" "}
-              el {new Date(compra.purchase.date).toLocaleDateString("es-AR", { timeZone: "UTC" })}
+              el {fechaCorta(compra.purchase.date)}
               {compra.purchase.seller && ` · ${compra.purchase.seller.name}`}
             </div>
             <div className="text-ink-muted mt-0.5">
-              Costo {envioUsd > 0 ? "con envío" : "en dólares"}: <b>US$ {costoUsd.toFixed(2)}</b>
-              {envioUsd > 0 && ` (incluye US$ ${envioUsd.toFixed(2)} de envío)`}
+              Costo {envioUsd > 0 ? "con envío" : "en dólares"}: <b>US$ {montoCorto(costoUsd)}</b>
+              {envioUsd > 0 && ` (incluye US$ ${montoCorto(envioUsd)} de envío)`}
             </div>
           </div>
         )}

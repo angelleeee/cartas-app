@@ -298,11 +298,13 @@ function cantidadLote(v: unknown) {
  * - "completo": es todo el set de bases (o de un insert) de una colección, así
  *   que viaja con sport/set/insert/parallel y las cartas que se carguen ya
  *   vienen con esos datos. Si además llega la lista de jugadores, las cartas
- *   se crean en el momento y el lote nace completo.
+ *   se crean en el momento y el lote nace completo. Un set puede venir con
+ *   varios inserts (ej: un team set con bases y 4 inserts): cada jugador trae
+ *   el suyo; el que no trae ninguno es del insert del lote.
  *
  * body: { sellerId, date, currency, exchangeRate, status?, name?, totalPrice,
  *         quantity, sport?, set?, insertName?, parallel?,
- *         players?: [{ player, number? }], saveChecklist?, shipmentId? }
+ *         players?: [{ player, number?, insertName? }], saveChecklist?, shipmentId? }
  */
 purchasesRouter.post(
   "/lots",
@@ -337,7 +339,7 @@ purchasesRouter.post(
       set?: string;
       insertName?: string;
       parallel?: string;
-      players?: { player: string; number?: string }[];
+      players?: { player: string; number?: string; insertName?: string }[];
       saveChecklist?: boolean;
     };
 
@@ -351,7 +353,11 @@ purchasesRouter.post(
     const insert = insertName?.trim() || "Base";
 
     const jugadores = (players ?? [])
-      .map((p) => ({ player: p.player?.trim() ?? "", number: p.number?.trim() ?? "" }))
+      .map((p) => ({
+        player: p.player?.trim() ?? "",
+        number: p.number?.trim() ?? "",
+        insertName: p.insertName?.trim() || insert,
+      }))
       .filter((p) => p.player);
     if (jugadores.length > 0 && !esCompleto) {
       throw httpError(400, "Para cargar los jugadores del lote elegí su colección.");
@@ -384,7 +390,9 @@ purchasesRouter.post(
       if (esCompleto) {
         // La colección queda en el checklist aunque el lote todavía no tenga
         // cartas cargadas.
-        await registerCardChecklist(tx, { sport, set, insertName: insert, parallel });
+        // (Con cada insert que trae la lista, si es un set de varios.)
+        const inserts = new Set([insert, ...jugadores.map((j) => j.insertName)]);
+        for (const insertName of inserts) await registerCardChecklist(tx, { sport, set, insertName, parallel });
       }
 
       if (jugadores.length > 0) {
@@ -394,13 +402,18 @@ purchasesRouter.post(
           jugadores.map((j) => ({
             player: j.player,
             set: set!.trim(),
-            insertName: insert,
+            insertName: j.insertName,
             parallel: parallel?.trim(),
             sport: sport!.trim(),
           }))
         );
         await repartirLote(tx, purchase.id);
-        if (saveChecklist) await guardarChecklistDelSet(tx, set!.trim(), insert, jugadores);
+        if (saveChecklist) {
+          for (const insertName of new Set(jugadores.map((j) => j.insertName))) {
+            const cartas = jugadores.filter((j) => j.insertName === insertName);
+            await guardarChecklistDelSet(tx, set!.trim(), insertName, cartas);
+          }
+        }
       }
 
       if (envio) await repartirEnvioMaritimo(tx, envio);
