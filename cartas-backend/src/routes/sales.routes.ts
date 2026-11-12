@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { prisma } from "../lib/prisma";
 import { asyncHandler, httpError } from "../middleware/errorHandler";
+import { ajustarPagina, leerPagina, paginado } from "../lib/paginacion";
 import { cancelarVenta, crearVenta, repartirProporcional, resolverCliente } from "../services/sales.service";
 import { bloquearCliente } from "../services/customers.service";
 import { calcularCostoReal, costosUnitarios } from "../services/distribution.service";
@@ -364,13 +365,113 @@ salesRouter.post(
 salesRouter.get(
   "/",
   asyncHandler(async (req, res) => {
-    const { channel, customerId } = req.query as Record<string, string>;
+    const { channel, customerId, status } = req.query as Record<string, string>;
     res.json(
       await prisma.sale.findMany({
-        where: { ...(channel ? { channel: channel as any } : {}), ...(customerId ? { customerId } : {}) },
+        where: {
+          ...(channel ? { channel: channel as any } : {}),
+          ...(customerId ? { customerId } : {}),
+          ...(status ? { status } : {}),
+        },
         include: { items: { include: { product: true } }, customer: true },
         orderBy: { date: "desc" },
       })
+    );
+  })
+);
+
+/**
+ * GET /sales/concretadas?page=1&pageSize=50
+ * Las ventas ya cobradas, agrupadas por cliente: un renglón por cliente con
+ * cuántas ventas tiene, lo cobrado, la ganancia y la fecha de la última. La
+ * paginación es por cliente (el más reciente primero) y cada uno trae el
+ * detalle de sus ventas. Debe ir ANTES de "/:id".
+ */
+salesRouter.get(
+  "/concretadas",
+  asyncHandler(async (req, res) => {
+    const noPendiente = { status: { not: "PENDIENTE" } };
+    const ventas = await prisma.sale.findMany({
+      where: noPendiente,
+      select: {
+        id: true,
+        date: true,
+        customerId: true,
+        buyerName: true,
+        buyerContact: true,
+        customer: { select: { name: true, contact: true } },
+        items: { select: { quantity: true, unitPriceUsd: true, profitUsd: true } },
+      },
+      orderBy: [{ date: "desc" }, { id: "asc" }],
+    });
+
+    // Las ventas de un cliente son las de su ficha; las anotadas sin cliente
+    // se agrupan por el nombre que se escribió (igual que en Pendientes).
+    const grupos = new Map<
+      string,
+      {
+        key: string;
+        nombre: string;
+        contacto: string | null;
+        cantidadVentas: number;
+        cartas: number;
+        cobradoUsd: number;
+        gananciaUsd: number;
+        ultimaVenta: Date;
+        ventaIds: string[];
+      }
+    >();
+    for (const v of ventas) {
+      const key = v.customerId ?? `nombre:${(v.buyerName ?? "").trim().toLowerCase()}`;
+      const g = grupos.get(key) ?? {
+        key,
+        nombre: v.customer?.name ?? v.buyerName ?? "Sin comprador anotado",
+        contacto: null,
+        cantidadVentas: 0,
+        cartas: 0,
+        cobradoUsd: 0,
+        gananciaUsd: 0,
+        ultimaVenta: v.date,
+        ventaIds: [],
+      };
+      g.contacto = g.contacto ?? v.customer?.contact ?? v.buyerContact ?? null;
+      g.cantidadVentas++;
+      g.ventaIds.push(v.id);
+      if (v.date > g.ultimaVenta) g.ultimaVenta = v.date;
+      for (const i of v.items) {
+        g.cartas += i.quantity;
+        g.cobradoUsd += Number(i.unitPriceUsd) * i.quantity;
+        g.gananciaUsd += Number(i.profitUsd) * i.quantity;
+      }
+      grupos.set(key, g);
+    }
+    const ordenados = [...grupos.values()].sort(
+      (a, b) => b.ultimaVenta.getTime() - a.ultimaVenta.getTime() || a.key.localeCompare(b.key)
+    );
+
+    const pagina = ajustarPagina(leerPagina(req.query), ordenados.length);
+    const enPagina = ordenados.slice(pagina.skip, pagina.skip + pagina.take);
+    const detalle = await prisma.sale.findMany({
+      where: { id: { in: enPagina.flatMap((g) => g.ventaIds) } },
+      include: { items: { include: { product: true } }, customer: true },
+      orderBy: [{ date: "desc" }, { id: "asc" }],
+    });
+
+    res.json(
+      paginado(
+        enPagina.map(({ ventaIds, ...g }) => {
+          const ids = new Set(ventaIds);
+          return {
+            ...g,
+            cobradoUsd: round2(g.cobradoUsd),
+            gananciaUsd: round2(g.gananciaUsd),
+            ventas: detalle.filter((s) => ids.has(s.id)),
+          };
+        }),
+        ordenados.length,
+        pagina,
+        { totalVentas: ventas.length }
+      )
     );
   })
 );

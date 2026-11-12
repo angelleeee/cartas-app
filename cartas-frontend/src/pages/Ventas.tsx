@@ -1,4 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { Paginacion } from "../components/Paginacion";
+import { usePaginacion, type Paginado } from "../usePaginacion";
 import { api } from "../api/client";
 import { traerTasa } from "../api/tasas";
 import { useAviso } from "../useAviso";
@@ -61,6 +64,20 @@ interface Fila {
   gananciaUsd: number;
   acciones: boolean;
 }
+
+/** Un cliente en Concretadas: sus ventas cobradas y lo que suman. */
+interface GrupoConcretado {
+  key: string;
+  nombre: string;
+  contacto: string | null;
+  cantidadVentas: number;
+  cartas: number;
+  cobradoUsd: number;
+  gananciaUsd: number;
+  ultimaVenta: string;
+  ventas: SaleRow[];
+}
+type PaginaConcretadas = Paginado<GrupoConcretado> & { totalVentas: number };
 
 /**
  * Todo lo que un mismo cliente tiene a concretar. En la tabla de pendientes
@@ -137,8 +154,23 @@ function lineasDeAviso(grupo: GrupoCliente): LineaAviso[] {
 }
 
 export function Ventas() {
+  // Solo las pendientes: las concretadas vienen aparte, de a una página.
   const [sales, setSales] = useState<SaleRow[]>([]);
-  const [vista, setVista] = useState<"PENDIENTES" | "CONCRETADAS">("PENDIENTES");
+  const [concretadas, setConcretadas] = useState<PaginaConcretadas | null>(null);
+  // La pestaña va en la URL (como la página), así recargar no la pierde.
+  const [params, setParams] = useSearchParams();
+  const vista = params.get("vista") === "concretadas" ? "CONCRETADAS" : "PENDIENTES";
+  const setVista = (v: "PENDIENTES" | "CONCRETADAS") =>
+    setParams((prev) => {
+      const p = new URLSearchParams(prev);
+      if (v === "CONCRETADAS") p.set("vista", "concretadas");
+      else p.delete("vista");
+      return p;
+    });
+  const pag = usePaginacion("");
+  const ultimaCarga = useRef(0);
+  // Clientes de Concretadas con el detalle abierto.
+  const [abiertos, setAbiertos] = useState<Set<string>>(new Set());
   const [tasas, setTasas] = useState<Partial<Record<Currency, number | null>>>({});
   // Monedas cuya tasa viene sola de dolarhoy (ARS: blue venta), sin cargarla a mano.
   const [deDolarhoy, setDeDolarhoy] = useState<Partial<Record<Currency, boolean>>>({});
@@ -152,13 +184,35 @@ export function Ventas() {
 
   function load() {
     api
-      .get<SaleRow[]>("/sales")
+      .get<SaleRow[]>("/sales?status=PENDIENTE")
       .then(setSales)
       .catch((err) => setError(err instanceof Error ? err.message : "No se pudieron cargar las ventas."));
+    loadConcretadas();
   }
+  function loadConcretadas() {
+    const nro = ++ultimaCarga.current;
+    api
+      .get<PaginaConcretadas>(`/sales/concretadas?${pag.query}`)
+      .then((r) => {
+        if (nro !== ultimaCarga.current) return;
+        setConcretadas(r);
+        pag.sincronizar(r);
+      })
+      .catch((err) => {
+        if (nro === ultimaCarga.current)
+          setError(err instanceof Error ? err.message : "No se pudieron cargar las ventas concretadas.");
+      });
+  }
+  useEffect(() => {
+    loadConcretadas();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pag.page, pag.pageSize]);
 
   useEffect(() => {
-    load();
+    api
+      .get<SaleRow[]>("/sales?status=PENDIENTE")
+      .then(setSales)
+      .catch((err) => setError(err instanceof Error ? err.message : "No se pudieron cargar las ventas."));
     for (const moneda of MONEDAS_CONVERTIBLES) {
       traerTasa(moneda)
         .then((r) => {
@@ -171,7 +225,14 @@ export function Ventas() {
 
 
   const pendientes = useMemo(() => sales.filter(esPendiente), [sales]);
-  const concretadas = useMemo(() => sales.filter((s) => !esPendiente(s)), [sales]);
+
+  function alternarAbierto(key: string) {
+    setAbiertos((a) => {
+      const nuevo = new Set(a);
+      if (!nuevo.delete(key)) nuevo.add(key);
+      return nuevo;
+    });
+  }
 
   // Un renglón por cliente con todo lo que le falta pagar. El más viejo
   // primero: es el que hace más que está esperando.
@@ -278,7 +339,7 @@ export function Ventas() {
           A concretar · {grupos.length} cliente(s)
         </Tab>
         <Tab active={vista === "CONCRETADAS"} onClick={() => setVista("CONCRETADAS")}>
-          Concretadas · {concretadas.length}
+          Concretadas{concretadas ? ` · ${concretadas.totalVentas}` : ""}
         </Tab>
         {flash && <span className="text-positive text-sm ml-2">✓ {flash}</span>}
       </div>
@@ -418,68 +479,91 @@ export function Ventas() {
           </table>
         </div>
       ) : (
-        <div className="bg-surface border border-border rounded-lg overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="bg-paper border-b border-border text-left text-ink-muted">
-              <tr>
-                <th className="px-4 py-2.5 font-medium">Fecha</th>
-                <th className="px-4 py-2.5 font-medium">Carta</th>
-                <th className="px-4 py-2.5 font-medium">Cliente</th>
-                <th className="px-4 py-2.5 font-medium">Canal</th>
-                <th className="px-4 py-2.5 font-medium">Cobrado</th>
-                <th className="px-4 py-2.5 font-medium">Ganancia</th>
-                <th className="px-4 py-2.5 font-medium">Margen</th>
-                <th className="px-4 py-2.5 font-medium text-right">Acciones</th>
-              </tr>
-            </thead>
-            <tbody>
-              {concretadas.length === 0 && (
+        <>
+          <Paginacion
+            page={pag.page}
+            pageSize={pag.pageSize}
+            total={concretadas?.total ?? 0}
+            onPage={pag.setPage}
+            onPageSize={pag.setPageSize}
+            unidad="clientes"
+          />
+          <div className="bg-surface border border-border rounded-lg overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="bg-paper border-b border-border text-left text-ink-muted">
                 <tr>
-                  <td colSpan={8} className="px-4 py-8 text-center text-ink-muted">
-                    Todavía no hay ventas cobradas.
-                  </td>
+                  <th className="px-4 py-2.5 font-medium">Cliente</th>
+                  <th className="px-4 py-2.5 font-medium">Ventas</th>
+                  <th className="px-4 py-2.5 font-medium">Cobrado</th>
+                  <th className="px-4 py-2.5 font-medium">Ganancia</th>
+                  <th className="px-4 py-2.5 font-medium">Última venta</th>
+                  <th className="px-4 py-2.5 w-px"></th>
                 </tr>
-              )}
-              {concretadas.flatMap((s) =>
-                filasDe(s).map((f) => (
-                  <tr key={f.key} className="border-b border-border last:border-0">
-                    <td className="px-4 py-2.5 whitespace-nowrap">
-                      {fechaCorta(s.date)}
-                    </td>
-                    <td className="px-4 py-2.5">
-                      <div>{f.titulo}</div>
-                      <div className="text-xs text-ink-muted truncate max-w-md" title={f.detalle}>
-                        {f.detalle}
-                      </div>
-                    </td>
-                    <td className="px-4 py-2.5">{s.customer?.name ?? s.buyerName ?? "—"}</td>
-                    <td className="px-4 py-2.5">{CHANNEL_LABEL[s.channel] ?? s.channel}</td>
-                    <td className="px-4 py-2.5 whitespace-nowrap">US$ {montoExacto(f.cobradoUsd)}</td>
-                    <td
-                      className={`px-4 py-2.5 whitespace-nowrap ${f.gananciaUsd >= 0 ? "text-positive" : "text-negative"}`}
-                    >
-                      US$ {montoCorto(f.gananciaUsd)}
-                    </td>
-                    <td className="px-4 py-2.5">
-                      {f.cobradoUsd > 0 ? ((f.gananciaUsd / f.cobradoUsd) * 100).toFixed(1) : "0.0"}%
-                    </td>
-                    <td className="px-4 py-2.5 text-right">
-                      {f.acciones && (
-                        <button
-                          onClick={() => anular(s.id)}
-                          className="text-ink-muted hover:text-negative"
-                          title="Anular venta"
-                        >
-                          ✕
-                        </button>
-                      )}
+              </thead>
+              <tbody>
+                {concretadas && concretadas.items.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-8 text-center text-ink-muted">
+                      Todavía no hay ventas cobradas.
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                )}
+                {concretadas?.items.map((g) => {
+                  const abierto = abiertos.has(g.key);
+                  return (
+                    <Fragment key={g.key}>
+                      <tr
+                        onClick={() => alternarAbierto(g.key)}
+                        className={`border-b border-border last:border-0 cursor-pointer ${
+                          abierto ? "bg-paper/70" : "hover:bg-paper/60"
+                        }`}
+                        aria-expanded={abierto}
+                      >
+                        <td className="px-4 py-2.5">
+                          <div>{g.nombre}</div>
+                          <div className="text-xs text-ink-muted">{g.contacto ?? "sin contacto"}</div>
+                        </td>
+                        <td className="px-4 py-2.5 whitespace-nowrap">
+                          <div>{g.cantidadVentas}</div>
+                          <div className="text-xs text-ink-muted">{g.cartas} carta(s)</div>
+                        </td>
+                        <td className="px-4 py-2.5 whitespace-nowrap">US$ {montoExacto(g.cobradoUsd)}</td>
+                        <td
+                          className={`px-4 py-2.5 whitespace-nowrap ${g.gananciaUsd >= 0 ? "text-positive" : "text-negative"}`}
+                        >
+                          US$ {montoCorto(g.gananciaUsd)}
+                          <div className="text-xs text-ink-muted">
+                            {g.cobradoUsd > 0 ? ((g.gananciaUsd / g.cobradoUsd) * 100).toFixed(1) : "0.0"}% de margen
+                          </div>
+                        </td>
+                        <td className="px-4 py-2.5 whitespace-nowrap">{fechaCorta(g.ultimaVenta)}</td>
+                        <td className="px-4 py-2.5 text-right text-ink-muted whitespace-nowrap">
+                          <span className="text-xs">{abierto ? "Ocultar ▴" : "Ver ventas ▾"}</span>
+                        </td>
+                      </tr>
+                      {abierto && (
+                        <tr className="border-b border-border last:border-0 bg-paper/40">
+                          <td colSpan={6} className="px-4 py-3">
+                            <VentasCobradas ventas={g.ventas} onAnular={anular} />
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <Paginacion
+            page={pag.page}
+            pageSize={pag.pageSize}
+            total={concretadas?.total ?? 0}
+            onPage={pag.setPage}
+            onPageSize={pag.setPageSize}
+            unidad="clientes"
+            abajo
+          />
+        </>
       )}
 
       {grupoDetalle && (
@@ -848,5 +932,61 @@ function Tab({
     >
       {children}
     </button>
+  );
+}
+
+/**
+ * El detalle de las ventas cobradas de un cliente (al desplegar su renglón en
+ * Concretadas): cada venta con sus cartas, lo cobrado, la ganancia y el margen.
+ */
+function VentasCobradas({ ventas, onAnular }: { ventas: SaleRow[]; onAnular: (saleId: string) => void }) {
+  return (
+    <div className="space-y-3">
+      {ventas.map((s) => {
+        const filas = filasDe(s);
+        const cobrado = filas.reduce((a, f) => a + f.cobradoUsd, 0);
+        return (
+          <div key={s.id} className="border border-border rounded-lg overflow-hidden bg-surface">
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-paper px-3 py-2 border-b border-border">
+              <span className="text-xs text-ink-muted">
+                Venta del {fechaCorta(s.date)} · {CHANNEL_LABEL[s.channel] ?? s.channel} · US$ {montoExacto(cobrado)}
+              </span>
+              <button
+                onClick={() => onAnular(s.id)}
+                className="text-xs border border-border text-ink-muted rounded-md px-2 py-1 hover:border-negative/40 hover:text-negative"
+                title="Anular esta venta: la carta vuelve a estar disponible"
+              >
+                Anular
+              </button>
+            </div>
+            <table className="w-full text-sm">
+              <tbody>
+                {filas.map((f) => (
+                  <tr key={f.key} className="border-b border-border last:border-0">
+                    <td className="px-3 py-2">
+                      <div>{f.titulo}</div>
+                      <div className="text-xs text-ink-muted truncate max-w-md" title={f.detalle}>
+                        {f.detalle}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2 text-right whitespace-nowrap align-top">US$ {montoExacto(f.cobradoUsd)}</td>
+                    <td
+                      className={`px-3 py-2 text-right whitespace-nowrap align-top ${
+                        f.gananciaUsd >= 0 ? "text-positive" : "text-negative"
+                      }`}
+                    >
+                      US$ {montoCorto(f.gananciaUsd)}
+                      <div className="text-xs text-ink-muted">
+                        {f.cobradoUsd > 0 ? ((f.gananciaUsd / f.cobradoUsd) * 100).toFixed(1) : "0.0"}%
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        );
+      })}
+    </div>
   );
 }

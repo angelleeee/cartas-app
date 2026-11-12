@@ -17,6 +17,8 @@ import { SellModal } from "../components/SellModal";
 import { VenderVariasModal } from "../components/VenderVariasModal";
 import { PayModal } from "../components/PayModal";
 import { ExportSheetsModal } from "../components/ExportSheetsModal";
+import { Paginacion } from "../components/Paginacion";
+import { usePaginacion, type Paginado } from "../usePaginacion";
 import { montoExacto, CURRENCY_SYMBOL, fechaCorta, montoCorto } from "../format";
 import { Link } from "react-router-dom";
 
@@ -41,11 +43,11 @@ interface Facets {
 // La venta activa de una carta: la reserva pendiente, o la venta cobrada.
 const ventaDe = (p: Product) => p.saleItems?.[0];
 const sePuedeVender = (p: Product) => !ventaDe(p) && p.quantity > 0;
-// Cuántas filas se dibujan de entrada y con cada "Ver más".
-const TANDA_FILAS = 100;
 
 export function Inventario() {
+  // Solo la página que se ve; `total` es cuántos hay con los filtros puestos.
   const [products, setProducts] = useState<Product[]>([]);
+  const [total, setTotal] = useState(0);
   const [search, setSearch] = useState("");
   const [type, setType] = useState<ProductType | "">("");
   const [status, setStatus] = useState<ProductStatus | "">("");
@@ -66,7 +68,6 @@ export function Inventario() {
   // siga en pie aunque un filtro las saque de la tabla.
   const [seleccion, setSeleccion] = useState<Map<string, Product>>(new Map());
   const [vendiendoVarias, setVendiendoVarias] = useState(false);
-  const [limite, setLimite] = useState(TANDA_FILAS);
   const [flash, avisar] = useAviso();
   const [exportando, setExportando] = useState(false);
   // Quién busca cada carta (lista de deseos de Clientes).
@@ -76,9 +77,12 @@ export function Inventario() {
   // respuesta vieja que llega tarde no pisa a la nueva.
   const ultimaCarga = useRef(0);
 
+  const filtros = { search, type, status, player, sport, set, insertName, parallel };
+  const pag = usePaginacion(JSON.stringify(filtros));
+
   function load() {
     const nro = ++ultimaCarga.current;
-    const params = new URLSearchParams();
+    const params = new URLSearchParams(pag.query);
     if (search) params.set("search", search);
     if (type) params.set("type", type);
     if (status) params.set("status", status);
@@ -90,10 +94,13 @@ export function Inventario() {
     setLoading(true);
     setError(null);
     api
-      .get<Product[]>(`/products?${params.toString()}`)
-      .then((lista) => {
+      .get<Paginado<Product>>(`/products?${params.toString()}`)
+      .then((r) => {
         if (nro !== ultimaCarga.current) return;
+        const lista = r.items;
         setProducts(lista);
+        setTotal(r.total);
+        pag.sincronizar(r);
         // Una carta que ya se vendió mientras tanto deja de estar elegida.
         const yaNoSeVende = lista.filter((p) => !sePuedeVender(p));
         setSeleccion((sel) => {
@@ -142,9 +149,13 @@ export function Inventario() {
     });
   }
 
-  const visibles = products.slice(0, limite);
-  const vendiblesVisibles = visibles.filter(sePuedeVender);
+  // «Elegir todas» elige solo las de la página que se ve; las elegidas en
+  // otras páginas siguen elegidas.
+  const vendiblesVisibles = products.filter(sePuedeVender);
   const todasElegidas = vendiblesVisibles.length > 0 && vendiblesVisibles.every((p) => seleccion.has(p.id));
+
+  const enPagina = new Set(products.map((p) => p.id));
+  const fueraDePagina = [...seleccion.keys()].filter((id) => !enPagina.has(id)).length;
 
   function alternarTodas() {
     setSeleccion((sel) => {
@@ -170,12 +181,16 @@ export function Inventario() {
     }
   }
 
+  // Mientras se tipea la búsqueda se espera un poco (debounce); cambiar de
+  // página o de filtro carga enseguida.
+  const busquedaPrevia = useRef(search);
   useEffect(() => {
-    setLimite(TANDA_FILAS);
-    const t = setTimeout(load, 250); // debounce de la búsqueda
+    const tipeando = busquedaPrevia.current !== search;
+    busquedaPrevia.current = search;
+    const t = setTimeout(load, tipeando ? 250 : 0);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search, type, status, player, sport, set, insertName, parallel]);
+  }, [search, type, status, player, sport, set, insertName, parallel, pag.page, pag.pageSize]);
 
   // Las filas reciben siempre esta misma referencia, así tipear o elegir una
   // carta solo vuelve a dibujar la fila que cambió y no toda la tabla.
@@ -232,7 +247,7 @@ export function Inventario() {
           // estaba vacio hasta que llegaba la respuesta.
           loading
             ? "Cargando..."
-            : `${products.length} productos · las cartas se editan desde Compras`
+            : `${total} productos · las cartas se editan desde Compras`
         }
         action={
           <button
@@ -345,7 +360,13 @@ export function Inventario() {
 
       {seleccion.size > 0 && (
         <div className="sticky top-2 z-10 mb-3 flex flex-wrap items-center gap-3 bg-ink text-white rounded-lg px-4 py-2.5 text-sm shadow-md">
-          <span>{seleccion.size} carta(s) elegida(s)</span>
+          <span>
+            {seleccion.size} carta(s) elegida(s)
+            {seleccion.size > fueraDePagina && fueraDePagina > 0 && (
+              <span className="text-white/60"> · {fueraDePagina} en otras páginas</span>
+            )}
+            {seleccion.size === fueraDePagina && <span className="text-white/60"> · en otras páginas</span>}
+          </span>
           <button onClick={() => setSeleccion(new Map())} className="text-xs text-white/70 hover:text-white underline">
             Limpiar
           </button>
@@ -358,6 +379,13 @@ export function Inventario() {
         </div>
       )}
 
+      <Paginacion
+        page={pag.page}
+        pageSize={pag.pageSize}
+        total={total}
+        onPage={pag.setPage}
+        onPageSize={pag.setPageSize}
+      />
       <div className="bg-surface border border-border rounded-lg overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-paper border-b border-border text-left text-ink-muted">
@@ -383,7 +411,7 @@ export function Inventario() {
             </tr>
           </thead>
           <tbody>
-            {visibles.map((p) => (
+            {products.map((p) => (
               <FilaProducto
                 key={p.id}
                 p={p}
@@ -403,22 +431,14 @@ export function Inventario() {
         </table>
       </div>
 
-      {products.length > limite && (
-        <div className="flex flex-wrap items-center justify-center gap-3 mt-3 text-sm text-ink-muted">
-          <span>
-            Mostrando {limite} de {products.length}
-          </span>
-          <button
-            onClick={() => setLimite((l) => l + TANDA_FILAS)}
-            className="text-xs border border-border rounded-md px-3 py-1.5 hover:bg-paper hover:text-ink"
-          >
-            Ver {Math.min(TANDA_FILAS, products.length - limite)} más
-          </button>
-          <button onClick={() => setLimite(products.length)} className="text-xs hover:text-ink underline">
-            Ver todas
-          </button>
-        </div>
-      )}
+      <Paginacion
+        page={pag.page}
+        pageSize={pag.pageSize}
+        total={total}
+        onPage={pag.setPage}
+        onPageSize={pag.setPageSize}
+        abajo
+      />
 
       {sellFor && (
         <SellModal

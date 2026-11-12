@@ -1,5 +1,7 @@
 import { Router } from "express";
+import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma";
+import { ajustarPagina, leerPagina, paginado, pidePagina } from "../lib/paginacion";
 import { asyncHandler, httpError } from "../middleware/errorHandler";
 import { calcularCostoReal, costoVacio, costosReales } from "../services/distribution.service";
 import { PURCHASE_STATUS_FOR, removeIfOrphan, syncProductFromPurchase } from "../services/inventory-sync.service";
@@ -8,33 +10,45 @@ export const productsRouter = Router();
 
 const ENVIO_SELECT = { id: true, date: true, seller: { select: { name: true } } } as const;
 
-// GET /products?type=CARTA&status=DISPONIBLE&search=lebron
+// GET /products?type=CARTA&status=DISPONIBLE&search=lebron&page=1&pageSize=50
+// Con `page` devuelve { items, total, page, pageSize }: solo la página que se
+// ve, con el total ya filtrado. Sin `page`, la lista entera.
 productsRouter.get(
   "/",
   asyncHandler(async (req, res) => {
     const { type, status, search, player, sport, set, insertName, parallel } =
       req.query as Record<string, string>;
+    const where: Prisma.ProductWhereInput = {
+      ...(type ? { type: type as any } : {}),
+      ...(status ? { status: status as any } : {}),
+      ...(player ? { player: { equals: player, mode: "insensitive" } } : {}),
+      ...(sport ? { sport: { equals: sport, mode: "insensitive" } } : {}),
+      ...(set ? { set: { equals: set, mode: "insensitive" } } : {}),
+      ...(insertName ? { insertName: { equals: insertName, mode: "insensitive" } } : {}),
+      ...(parallel ? { parallel: { equals: parallel, mode: "insensitive" } } : {}),
+      ...(search
+        ? {
+            OR: [
+              { name: { contains: search, mode: "insensitive" } },
+              { player: { contains: search, mode: "insensitive" } },
+              { set: { contains: search, mode: "insensitive" } },
+              { insertName: { contains: search, mode: "insensitive" } },
+            ],
+          }
+        : {}),
+    };
+
+    const paginar = pidePagina(req.query);
+    let pagina = leerPagina(req.query);
+    let total = 0;
+    if (paginar) {
+      total = await prisma.product.count({ where });
+      pagina = ajustarPagina(pagina, total);
+    }
+
     const products = await prisma.product.findMany({
-      where: {
-        ...(type ? { type: type as any } : {}),
-        ...(status ? { status: status as any } : {}),
-        ...(player ? { player: { equals: player, mode: "insensitive" } } : {}),
-        ...(sport ? { sport: { equals: sport, mode: "insensitive" } } : {}),
-        ...(set ? { set: { equals: set, mode: "insensitive" } } : {}),
-        ...(insertName ? { insertName: { equals: insertName, mode: "insensitive" } } : {}),
-        ...(parallel ? { parallel: { equals: parallel, mode: "insensitive" } } : {}),
-        ...(search
-          ? {
-              OR: [
-                { name: { contains: search, mode: "insensitive" } },
-                { player: { contains: search, mode: "insensitive" } },
-                { set: { contains: search, mode: "insensitive" } },
-                { insertName: { contains: search, mode: "insensitive" } },
-              ],
-            }
-          : {}),
-      },
-      // Solo lo que muestra Inventario: la lista trae todas las cartas.
+      where,
+      // Solo lo que muestra Inventario.
       select: {
         id: true,
         type: true,
@@ -50,16 +64,22 @@ productsRouter.get(
         parallel: true,
         description: true,
       },
-      orderBy: { createdAt: "desc" },
+      // El id desempata: con fechas iguales el orden tiene que ser fijo para
+      // que una carta no salga en dos páginas (o en ninguna).
+      orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+      ...(paginar ? { skip: pagina.skip, take: pagina.take } : {}),
     });
 
-    // Lo que cuelga de cada carta se trae aparte, tabla por tabla y sin filtrar
-    // por id: con cientos de cartas, pedirlo "por estas ids" (como hace Prisma
-    // con las relaciones) tardaba ~60 ms por tabla; así son ~8 ms.
+    // Lo que cuelga de cada carta se trae aparte, tabla por tabla. Con una
+    // página se pide solo lo de sus cartas; con la lista entera, todo sin
+    // filtrar (pedirlo "por estas ids" con cientos de ids era más lento).
+    const ids = products.map((p) => p.id);
+    const deEstas = paginar ? { productId: { in: ids } } : {};
     const [saleItems, enviosRepartidos, enviosDeLote, costos] = await Promise.all([
       // La venta viaja con la carta: Inventario es donde se gestiona qué pasa
       // con ella después de comprada (disponible / reservada / vendida).
       prisma.saleItem.findMany({
+        where: deEstas,
         select: {
           productId: true,
           id: true,
@@ -73,15 +93,15 @@ productsRouter.get(
       // El envío de Card Hobby en el que vino la carta (su grupo en Gastos):
       // por el reparto o, si es de un lote, por el envío que cubre al lote.
       prisma.expenseDistribution.findMany({
-        where: { expense: { category: "CARDHOBBY" } },
+        where: { ...deEstas, expense: { category: "CARDHOBBY" } },
         select: { productId: true, expense: { select: ENVIO_SELECT } },
       }),
       prisma.purchaseItem.findMany({
-        where: { purchase: { lotShipping: { isNot: null } } },
+        where: { ...deEstas, purchase: { lotShipping: { isNot: null } } },
         select: { productId: true, purchase: { select: { lotShipping: { select: { expense: { select: ENVIO_SELECT } } } } } },
       }),
       // Lo que costó cada carta con el envío ya repartido, vendida o no.
-      costosReales(),
+      costosReales(paginar ? ids : undefined),
     ]);
 
     const ventasDe = new Map<string, Omit<(typeof saleItems)[number], "productId">[]>();
@@ -98,14 +118,13 @@ productsRouter.get(
       if (envio && !envioDe.has(i.productId)) envioDe.set(i.productId, envio);
     }
 
-    res.json(
-      products.map((p) => ({
-        ...p,
-        saleItems: ventasDe.get(p.id) ?? [],
-        costo: costos.get(p.id) ?? costoVacio,
-        envio: envioDe.get(p.id) ?? null,
-      }))
-    );
+    const filas = products.map((p) => ({
+      ...p,
+      saleItems: ventasDe.get(p.id) ?? [],
+      costo: costos.get(p.id) ?? costoVacio,
+      envio: envioDe.get(p.id) ?? null,
+    }));
+    res.json(paginar ? paginado(filas, total, pagina) : filas);
   })
 );
 

@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { prisma } from "../lib/prisma";
 import { asyncHandler, httpError } from "../middleware/errorHandler";
+import { normalizarCardhobbyId } from "../lib/cardhobby";
 
 export const sellersRouter = Router();
 
@@ -17,6 +18,12 @@ async function findDuplicateSeller(name?: string | null, ignoreId?: string) {
       ...(ignoreId ? { id: { not: ignoreId } } : {}),
     },
   });
+}
+
+/** Solo se toca el ID si vino en el pedido (al editar otra cosa no se borra). */
+function conCardhobbyId(body: Record<string, unknown>) {
+  if (!("cardhobbyId" in body)) return body;
+  return { ...body, cardhobbyId: normalizarCardhobbyId(body.cardhobbyId) };
 }
 
 sellersRouter.get(
@@ -60,7 +67,7 @@ sellersRouter.post(
     if (duplicado) {
       throw httpError(409, `Ya existe un vendedor con el nombre "${duplicado.name}".`);
     }
-    res.status(201).json(await prisma.seller.create({ data: req.body }));
+    res.status(201).json(await prisma.seller.create({ data: conCardhobbyId(req.body) as any }));
   })
 );
 
@@ -72,7 +79,7 @@ sellersRouter.put(
     if (duplicado) {
       throw httpError(409, `Ya existe otro vendedor con el nombre "${duplicado.name}".`);
     }
-    res.json(await prisma.seller.update({ where: { id: req.params.id }, data: req.body }));
+    res.json(await prisma.seller.update({ where: { id: req.params.id }, data: conCardhobbyId(req.body) }));
   })
 );
 

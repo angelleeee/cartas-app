@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { prisma } from "../lib/prisma";
 import { asyncHandler, httpError } from "../middleware/errorHandler";
+import { ajustarPagina, leerPagina, paginado, pidePagina } from "../lib/paginacion";
 import { toUsd, round4 } from "../services/currency.service";
 import { ExpenseCategory, Prisma } from "@prisma/client";
 import { divisorLote, repartirGasto, seleccionDeGasto } from "../services/lots.service";
@@ -41,29 +42,57 @@ const RANGOS_DIAS = [3, 7, 15, 30, 60];
 expensesRouter.get(
   "/",
   asyncHandler(async (req, res) => {
-    const { isPersonal, category, orderId, shipmentId } = req.query as Record<string, string>;
-    res.json(
-      await prisma.expense.findMany({
-        where: {
-          ...(isPersonal !== undefined ? { isPersonal: isPersonal === "true" } : {}),
-          ...(category ? { category: category as any } : {}),
-          ...(orderId ? { orderId } : {}),
-          ...(shipmentId ? { shipmentId } : {}),
-        },
-        include: {
-          seller: { select: { id: true, name: true } },
-          shipment: { select: { id: true, name: true } },
-          distributions: { select: { productId: true, assignedCostUsd: true } },
-          extras: { select: { id: true, description: true, amount: true }, orderBy: { createdAt: "asc" } },
-          lots: {
-            select: {
-              purchase: { select: { lotName: true, lotQuantity: true, _count: { select: { items: true } } } },
-            },
+    const { isPersonal, category, excludeCategory, orderId, shipmentId, focus } = req.query as Record<string, string>;
+    const where: Prisma.ExpenseWhereInput = {
+      ...(isPersonal !== undefined ? { isPersonal: isPersonal === "true" } : {}),
+      ...(category ? { category: category as any } : excludeCategory ? { category: { not: excludeCategory as any } } : {}),
+      ...(orderId ? { orderId } : {}),
+      ...(shipmentId ? { shipmentId } : {}),
+    };
+
+    // Con `page`: solo esa página, el total ya filtrado y el total del negocio
+    // (de todos los gastos, no solo de los que se ven). Con `focus` además se
+    // salta a la página donde está ese gasto (al llegar desde «Ver envío»).
+    const paginar = pidePagina(req.query);
+    let pagina = leerPagina(req.query);
+    let total = 0;
+    let totalNegocioUsd = 0;
+    if (paginar) {
+      const [cuenta, negocio, foco] = await Promise.all([
+        prisma.expense.count({ where }),
+        prisma.expense.aggregate({ where: { isPersonal: false }, _sum: { amountUsd: true } }),
+        focus ? prisma.expense.findFirst({ where: { AND: [where, { id: focus }] }, select: { id: true, date: true } }) : null,
+      ]);
+      total = cuenta;
+      totalNegocioUsd = round4(Number(negocio._sum.amountUsd ?? 0));
+      if (foco) {
+        const antes = await prisma.expense.count({
+          where: { AND: [where, { OR: [{ date: { gt: foco.date } }, { date: foco.date, id: { lt: foco.id } }] }] },
+        });
+        const page = Math.floor(antes / pagina.pageSize) + 1;
+        pagina = { ...pagina, page, skip: (page - 1) * pagina.pageSize };
+      }
+      pagina = ajustarPagina(pagina, total);
+    }
+
+    const expenses = await prisma.expense.findMany({
+      where,
+      ...(paginar ? { skip: pagina.skip, take: pagina.take } : {}),
+      include: {
+        seller: { select: { id: true, name: true } },
+        shipment: { select: { id: true, name: true } },
+        distributions: { select: { productId: true, assignedCostUsd: true } },
+        extras: { select: { id: true, description: true, amount: true }, orderBy: { createdAt: "asc" } },
+        lots: {
+          select: {
+            purchase: { select: { lotName: true, lotQuantity: true, _count: { select: { items: true } } } },
           },
         },
-        orderBy: { date: "desc" },
-      })
-    );
+      },
+      // El id desempata gastos del mismo día (y es lo que usa `focus`).
+      orderBy: [{ date: "desc" }, { id: "asc" }],
+    });
+    res.json(paginar ? paginado(expenses, total, pagina, { resumen: { totalNegocioUsd } }) : expenses);
   })
 );
 

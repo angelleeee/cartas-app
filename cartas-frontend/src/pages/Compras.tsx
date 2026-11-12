@@ -1,4 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { Paginacion } from "../components/Paginacion";
+import { NombreVendedor } from "../components/NombreVendedor";
+import { usePaginacion, type Paginado } from "../usePaginacion";
 import { api } from "../api/client";
 import { useAviso } from "../useAviso";
 import { traerTasa } from "../api/tasas";
@@ -23,7 +26,7 @@ interface PurchaseRow {
   currency: Currency;
   exchangeRate: number;
   status: PurchaseItemStatus;
-  seller: { id: string; name: string };
+  seller: { id: string; name: string; cardhobbyId?: string | null };
   // Envío marítimo (barco) en el que viaja la compra.
   shipment: { id: string; name: string } | null;
   // Lote sin detalle: precio total en la moneda de la compra; se divide
@@ -234,28 +237,36 @@ const MAX_CARTAS_LOTE = 50;
 // Se separa el número del nombre y se descartan las líneas vacías.
 //
 // Un set puede traer varios inserts (ej: el team set de Argentina, 50 cartas
-// entre bases e inserts). Cada uno arranca con una línea con su nombre,
-// terminada en ":" o entre corchetes ("Golazo:" o "[Golazo]"), y los jugadores
-// que siguen son de ese insert. Los de antes del primero son del insert elegido
-// arriba (o Base).
+// entre 5 inserts). Cada uno arranca con una línea con su nombre y los
+// jugadores que siguen son de ese insert; los de antes del primero son del
+// insert elegido arriba (o Base). El título se reconoce:
+// - si termina en ":" o va entre corchetes ("Golazo:" o "[Golazo]"), siempre;
+// - si la lista viene numerada, cualquier línea sin número ("Block"), que es
+//   como vienen los checklists copiados de internet.
 const NUMERO_Y_JUGADOR = /^#?\s*(\d{1,5})\s*(?:[-–—.:)]|\s)\s*(.+)$/;
 const TITULO_INSERT = /^\[(.*)\]$|^(\D.*?):$/;
 
 type JugadorLote = { player: string; number: string; insertName: string };
 
 function parsearJugadores(texto: string, insertInicial: string): JugadorLote[] {
+  const lineas = texto.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const numerada = (l: string) => {
+    const m = NUMERO_Y_JUGADOR.exec(l);
+    return m && m[2].trim() ? m : null;
+  };
+  const listaNumerada = lineas.some((l) => numerada(l) && !TITULO_INSERT.test(l));
+
   let insertName = insertInicial;
   const jugadores: JugadorLote[] = [];
-  for (const linea of texto.split(/\r?\n/).map((l) => l.trim())) {
-    if (!linea) continue;
+  for (const linea of lineas) {
     const titulo = TITULO_INSERT.exec(linea);
-    if (titulo) {
-      insertName = (titulo[1] ?? titulo[2]).trim() || "Base";
+    const m = numerada(linea);
+    if (titulo || (listaNumerada && !m)) {
+      insertName = (titulo ? (titulo[1] ?? titulo[2]) : linea).trim() || "Base";
       continue;
     }
-    const m = NUMERO_Y_JUGADOR.exec(linea);
     // Un nombre que arranca con número y nada más (raro) queda como nombre.
-    if (m && m[2].trim()) jugadores.push({ number: m[1], player: m[2].trim(), insertName });
+    if (m) jugadores.push({ number: m[1], player: m[2].trim(), insertName });
     else jugadores.push({ number: "", player: linea, insertName });
   }
   return jugadores;
@@ -360,16 +371,27 @@ const inputCls =
   "border border-border rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gold/40";
 
 type ItemCompra = PurchaseRow["items"][number];
+/** La compra de una fila de la tabla: sin sus otras cartas, solo cuántas son. */
+type CompraDeFila = Omit<PurchaseRow, "items"> & { itemsCount: number };
+/** Una fila de la tabla de Compras: una carta, con la compra a la que pertenece. */
+type FilaCompra = ItemCompra & { purchase: CompraDeFila };
+interface ResumenMes {
+  counts: Partial<Record<PurchaseItemStatus, number>>;
+  totalMesCny: number;
+  totalMesUsd: number;
+}
+type PaginaCompras = Paginado<FilaCompra> & { resumen: ResumenMes };
 
 interface AccionesListado {
   eliminar: (purchaseId: string, esLoteSinDetalle?: boolean) => void;
-  quitarItem: (p: PurchaseRow, item: ItemCompra) => void;
+  quitarItem: (p: CompraDeFila, item: ItemCompra) => void;
   marcarLlegadaLote: (lote: PurchaseRow, status: EstadoLlegadaLote) => void;
   desarmarLote: (lote: PurchaseRow, desarmar: boolean) => void;
   setCargarLote: (lote: PurchaseRow) => void;
   setEditarLote: (lote: PurchaseRow) => void;
   setVenderLote: (lote: PurchaseRow) => void;
-  setEditarItem: (v: { p: PurchaseRow; item: ItemCompra }) => void;
+  setEditarItem: (v: { p: CompraDeFila; item: ItemCompra }) => void;
+  editarLoteDe: (purchaseId: string) => void;
   marcarDetalles: (productId: string, hasDetails: boolean) => void;
   setError: (msg: string) => void;
 }
@@ -380,7 +402,8 @@ interface AccionesListado {
  */
 const ListadoCompras = memo(function ListadoCompras({
   lotes,
-  purchases,
+  pagina,
+  pag,
   verLotesCompletos,
   setVerLotesCompletos,
   monthFilter,
@@ -391,7 +414,8 @@ const ListadoCompras = memo(function ListadoCompras({
   acciones,
 }: {
   lotes: PurchaseRow[];
-  purchases: PurchaseRow[];
+  pagina: PaginaCompras | null;
+  pag: Pick<ReturnType<typeof usePaginacion>, "page" | "pageSize" | "setPage" | "setPageSize">;
   verLotesCompletos: boolean;
   setVerLotesCompletos: (v: boolean) => void;
   monthFilter: string;
@@ -403,56 +427,13 @@ const ListadoCompras = memo(function ListadoCompras({
 }) {
   const lotesVisibles = verLotesCompletos ? lotes : lotes.filter(loteActivo);
 
-  // Aplanar a filas por carta y aplicar el filtro de estado (el mes ya viene
-  // filtrado del servidor).
-  const rows = useMemo(() => {
-    return purchases
-      .flatMap((p) => p.items.map((item) => ({ p, item })))
-      .filter(({ item }) => statusFilter === "TODOS" || item.status === statusFilter);
-  }, [purchases, statusFilter]);
-
-  // Conteo por estado (del mes filtrado) para las chips
-  const statusCounts = useMemo(() => {
-    const counts: Partial<Record<PurchaseItemStatus, number>> = {};
-    purchases.forEach((p) => p.items.forEach((i) => (counts[i.status] = (counts[i.status] ?? 0) + i.quantity)));
-    return counts;
-  }, [purchases]);
-
-  // Lotes del mes con cartas por cargar: la parte de su precio que todavía no
-  // está en ninguna carta no aparece en la tabla, pero la plata ya se gastó,
-  // así que cuenta en los totales (en la moneda de la compra).
-  const restoLotesMes = useMemo(
-    () =>
-      purchases
-        .filter((p) => p.isLot && (statusFilter === "TODOS" || p.status === statusFilter))
-        .map((p) => ({
-          p,
-          resto: Math.max(totalLote(p) - p.items.reduce((a, i) => a + Number(i.unitPriceOriginal) * i.quantity, 0), 0),
-        }))
-        .filter((x) => x.resto > 0.001),
-    [purchases, statusFilter]
-  );
-
-  // Totales del mes con el envío repartido incluido, para que coincidan con lo
-  // que muestra cada fila.
-  const totalMesCny = useMemo(
-    () =>
-      rows.reduce((acc, { p, item }) => {
-        if (p.currency !== "CNY") return acc;
-        const tasa = Number(p.exchangeRate) || 1;
-        return acc + item.unitPriceOriginal * item.quantity + Number(item.envioUsd ?? 0) / tasa;
-      }, 0) +
-      restoLotesMes.filter(({ p }) => p.currency === "CNY").reduce((acc, x) => acc + x.resto, 0),
-    [rows, restoLotesMes]
-  );
-  const totalMesUsd = useMemo(
-    () =>
-      rows.reduce(
-        (acc, { item }) => acc + Number(item.unitPriceUsd) * item.quantity + Number(item.envioUsd ?? 0),
-        0
-      ) + restoLotesMes.reduce((acc, { p, resto }) => acc + aUsd(p, resto), 0),
-    [rows, restoLotesMes]
-  );
+  // La página del mes viene armada del servidor (filtrada por estado). Los
+  // conteos de cada estado y el total del mes se calculan allá sobre TODO el
+  // mes, no solo sobre la página que se ve.
+  const rows = pagina?.items ?? [];
+  const statusCounts = pagina?.resumen.counts ?? {};
+  const totalMesCny = pagina?.resumen.totalMesCny ?? 0;
+  const totalMesUsd = pagina?.resumen.totalMesUsd ?? 0;
 
   return (
     <>
@@ -521,6 +502,13 @@ const ListadoCompras = memo(function ListadoCompras({
     </div>
 
     {/* ---------- Tabla ---------- */}
+    <Paginacion
+      page={pag.page}
+      pageSize={pag.pageSize}
+      total={pagina?.total ?? 0}
+      onPage={pag.setPage}
+      onPageSize={pag.setPageSize}
+    />
     <div className="bg-surface border border-border rounded-lg overflow-x-auto">
       <table className="w-full text-sm">
         <thead className="bg-paper border-b border-border text-left text-ink-muted">
@@ -542,7 +530,8 @@ const ListadoCompras = memo(function ListadoCompras({
               </td>
             </tr>
           )}
-          {rows.map(({ p, item }, idx) => {
+          {rows.map((item) => {
+            const p = item.purchase;
             const cardName = item.product.player || item.product.name;
             // Costo de la carta = lo pagado al vendedor + la parte del envío
             // que se le repartió desde Gastos.
@@ -552,10 +541,10 @@ const ListadoCompras = memo(function ListadoCompras({
             const tasa = Number(p.exchangeRate) || 1; // USD por 1 unidad de la moneda
             const envioOriginal = envioUsd / tasa;
             return (
-              <tr key={`${p.id}-${idx}`} className="border-b border-border last:border-0">
+              <tr key={item.id} className="border-b border-border last:border-0">
                 <td className="px-3 py-2.5 whitespace-nowrap">{fechaCorta(p.date)}</td>
                 <td className="px-3 py-2.5">
-                  {p.seller.name}
+                  <NombreVendedor seller={p.seller} />
                   {p.shipment && <div className="text-xs text-ink-muted">🚢 {p.shipment.name}</div>}
                 </td>
                 <td className="px-3 py-2.5">
@@ -595,11 +584,11 @@ const ListadoCompras = memo(function ListadoCompras({
                   )}
                   {p.isLot && (
                     <button
-                      onClick={() => acciones.current.setEditarLote(p)}
+                      onClick={() => acciones.current.editarLoteDe(p.id)}
                       className="mt-0.5 text-[11px] text-gold-dark hover:underline"
                       title="Ver o corregir el lote"
                     >
-                      Lote{p.lotName ? ` «${p.lotName}»` : ""} · {p.items.length} carta(s)
+                      Lote{p.lotName ? ` «${p.lotName}»` : ""} · {p.itemsCount} carta(s)
                     </button>
                   )}
                 </td>
@@ -641,14 +630,21 @@ const ListadoCompras = memo(function ListadoCompras({
         </tbody>
       </table>
     </div>
-
+    <Paginacion
+      page={pag.page}
+      pageSize={pag.pageSize}
+      total={pagina?.total ?? 0}
+      onPage={pag.setPage}
+      onPageSize={pag.setPageSize}
+      abajo
+    />
     </>
   );
 });
 
 export function Compras() {
   // Solo las compras del mes que se está mirando (el servidor las filtra).
-  const [purchases, setPurchases] = useState<PurchaseRow[]>([]);
+  const [pagina, setPagina] = useState<PaginaCompras | null>(null);
   // Los lotes sin detalle se siguen gestionando aunque sean de meses viejos,
   // y los jugadores ya cargados alimentan las sugerencias: ninguno de los dos
   // depende del mes, así que se piden por separado.
@@ -677,17 +673,32 @@ export function Compras() {
   const [editarLote, setEditarLote] = useState<PurchaseRow | null>(null);
   const [venderLote, setVenderLote] = useState<PurchaseRow | null>(null);
   // Carta que se está editando desde la tabla
-  const [editarItem, setEditarItem] = useState<{ p: PurchaseRow; item: PurchaseRow["items"][number] } | null>(null);
+  const [editarItem, setEditarItem] = useState<{ p: CompraDeFila; item: ItemCompra } | null>(null);
 
   // Filtros de la tabla
   const [monthFilter, setMonthFilter] = useState(new Date().toISOString().slice(0, 7));
   const [statusFilter, setStatusFilter] = useState<PurchaseItemStatus | "TODOS">("TODOS");
 
-  function loadMes(month = monthFilter) {
+  // La tabla pagina dentro del mes: cambiar de mes o de estado vuelve a la
+  // página 1. Cada carga lleva su número para que una respuesta vieja que
+  // llega tarde no pise a la nueva.
+  const pag = usePaginacion(`${monthFilter}|${statusFilter}`);
+  const ultimaCarga = useRef(0);
+  function loadMes() {
+    const nro = ++ultimaCarga.current;
+    const params = new URLSearchParams(pag.query);
+    params.set("month", monthFilter);
+    if (statusFilter !== "TODOS") params.set("status", statusFilter);
     api
-      .get<PurchaseRow[]>(`/purchases?month=${month}`)
-      .then(setPurchases)
-      .catch((err) => setError(err instanceof Error ? err.message : "No se pudieron cargar las compras."));
+      .get<PaginaCompras>(`/purchases/items?${params}`)
+      .then((r) => {
+        if (nro !== ultimaCarga.current) return;
+        setPagina(r);
+        pag.sincronizar(r);
+      })
+      .catch((err) => {
+        if (nro === ultimaCarga.current) setError(err instanceof Error ? err.message : "No se pudieron cargar las compras.");
+      });
   }
   function loadLotes() {
     api.get<PurchaseRow[]>("/purchases?lots=true").then(setLotes).catch(() => undefined);
@@ -725,9 +736,9 @@ export function Compras() {
 
   // Cambiar de mes es pedirle ese mes al servidor, no filtrar en pantalla.
   useEffect(() => {
-    loadMes(monthFilter);
+    loadMes();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [monthFilter]);
+  }, [monthFilter, statusFilter, pag.page, pag.pageSize]);
 
   // Guardar el borrador en cada cambio, para que cambiar de pestaña o
   // recargar no borre lo que se estaba cargando.
@@ -1123,12 +1134,12 @@ export function Compras() {
 
   // Quita una sola carta de su compra (y del inventario). Si era la única de
   // una compra común, la compra se borra; en un lote se vuelve a repartir.
-  async function quitarItem(p: PurchaseRow, item: PurchaseRow["items"][number]) {
+  async function quitarItem(p: CompraDeFila, item: ItemCompra) {
     setError(null);
     const nombre = item.product.player || item.product.name;
     const aviso = p.isLot
       ? `¿Quitar «${nombre}» del lote? Sale del inventario y el costo se reparte de nuevo.`
-      : p.items.length === 1
+      : p.itemsCount === 1
         ? `¿Eliminar «${nombre}»? Es la única carta de la compra, así que se borra la compra.`
         : `¿Quitar «${nombre}» de la compra? También sale del inventario.`;
     if (!confirm(aviso)) return;
@@ -1191,12 +1202,17 @@ export function Compras() {
     setEditarLote,
     setVenderLote,
     setEditarItem,
+    // El lote entero (con todas sus cartas) está en la lista de lotes.
+    editarLoteDe: (purchaseId) => {
+      const lote = lotes.find((l) => l.id === purchaseId);
+      if (lote) setEditarLote(lote);
+    },
     marcarDetalles: (productId, hasDetails) =>
-      setPurchases((ps) =>
-        ps.map((x) => ({
-          ...x,
-          items: x.items.map((i) => (i.product.id === productId ? { ...i, product: { ...i.product, hasDetails } } : i)),
-        }))
+      setPagina((pg) =>
+        pg && {
+          ...pg,
+          items: pg.items.map((i) => (i.product.id === productId ? { ...i, product: { ...i.product, hasDetails } } : i)),
+        }
       ),
     setError,
   };
@@ -1552,7 +1568,8 @@ export function Compras() {
 
       <ListadoCompras
         lotes={lotes}
-        purchases={purchases}
+        pagina={pagina}
+        pag={pag}
         verLotesCompletos={verLotesCompletos}
         setVerLotesCompletos={setVerLotesCompletos}
         monthFilter={monthFilter}
@@ -2295,7 +2312,7 @@ function EditarItemModal({
   onEliminarCompra,
   onDone,
 }: {
-  purchase: PurchaseRow;
+  purchase: CompraDeFila;
   item: PurchaseRow["items"][number];
   opts: ChecklistOpts;
   onClose: () => void;
@@ -2363,9 +2380,9 @@ function EditarItemModal({
         )}
         {err && <p className="text-negative text-sm">{err}</p>}
         <div className="flex flex-wrap justify-between gap-2 pt-1">
-          {purchase.isLot || purchase.items.length > 1 ? (
+          {purchase.isLot || purchase.itemsCount > 1 ? (
             <button onClick={onEliminarCompra} disabled={saving} className="text-sm text-negative hover:underline disabled:opacity-50">
-              {purchase.isLot ? "Eliminar lote completo" : `Eliminar compra completa (${purchase.items.length} cartas)`}
+              {purchase.isLot ? "Eliminar lote completo" : `Eliminar compra completa (${purchase.itemsCount} cartas)`}
             </button>
           ) : (
             <span />

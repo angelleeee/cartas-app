@@ -76,6 +76,8 @@ export interface Product {
 export interface Seller {
   id: string;
   name: string;
+  // Número de vendedor en CardHobby: con él, el nombre es link a su perfil.
+  cardhobbyId?: string | null;
   platform?: string | null;
   platformUsername?: string | null;
   country?: string | null;

@@ -8,6 +8,8 @@ import { TopBar } from "../components/TopBar";
 import { Modal } from "../components/Modal";
 import { Link, useSearchParams } from "react-router-dom";
 import { linkWhatsappSinChat } from "../aviso";
+import { Paginacion } from "../components/Paginacion";
+import { usePaginacion, type Paginado } from "../usePaginacion";
 
 interface ExpenseRow {
   id: string;
@@ -32,6 +34,8 @@ interface ExpenseRow {
   // Cuándo se dio por terminado el envío desde Llegadas (botón Completado).
   arrivalsCompletedAt: string | null;
 }
+
+type PaginaGastos = Paginado<ExpenseRow> & { resumen: { totalNegocioUsd: number } };
 
 // Una fila de "gastos adicionales" del envío: descripción + monto.
 interface ExtraDraft {
@@ -82,7 +86,13 @@ const EMPTY = {
 };
 
 export function Gastos() {
+  // La tabla principal viene de a una página (con el total de gastos del
+  // negocio calculado sobre todos); los envíos de China a Argentina van en
+  // su tabla aparte y vienen enteros.
   const [expenses, setExpenses] = useState<ExpenseRow[]>([]);
+  const [total, setTotal] = useState(0);
+  const [totalNegocio, setTotalNegocio] = useState(0);
+  const [chinaArgentina, setChinaArgentina] = useState<ExpenseRow[]>([]);
   const [form, setForm] = useState(EMPTY);
   const [extras, setExtras] = useState<ExtraDraft[]>([]);
   const [sellers, setSellers] = useState<Seller[]>([]);
@@ -99,14 +109,38 @@ export function Gastos() {
     filaResaltada.current?.scrollIntoView({ block: "center", behavior: "smooth" });
   }, [resaltado, expenses]);
 
+  const pag = usePaginacion("");
+  // Al llegar desde «Ver envío» (todavía sin página en la URL) se pide la
+  // página donde está ese envío; el servidor la devuelve y queda en la URL,
+  // así que después se pagina normal.
+  const ultimaCarga = useRef(0);
   function load() {
+    const nro = ++ultimaCarga.current;
+    const query = new URLSearchParams(pag.query);
+    query.set("excludeCategory", "ENVIO_CHINA_ARGENTINA");
+    if (resaltado && !params.has("page")) query.set("focus", resaltado);
     api
-      .get<ExpenseRow[]>("/expenses")
-      .then(setExpenses)
-      .catch((err) => setError(err instanceof Error ? err.message : "No se pudieron cargar los gastos."));
+      .get<PaginaGastos>(`/expenses?${query}`)
+      .then((r) => {
+        if (nro !== ultimaCarga.current) return;
+        setExpenses(r.items);
+        setTotal(r.total);
+        setTotalNegocio(r.resumen.totalNegocioUsd);
+        pag.sincronizar(r);
+      })
+      .catch((err) => {
+        if (nro === ultimaCarga.current) setError(err instanceof Error ? err.message : "No se pudieron cargar los gastos.");
+      });
+    api
+      .get<ExpenseRow[]>("/expenses?category=ENVIO_CHINA_ARGENTINA")
+      .then(setChinaArgentina)
+      .catch(() => undefined);
   }
   useEffect(() => {
     load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pag.page, pag.pageSize]);
+  useEffect(() => {
     api.get<Seller[]>("/sellers").then(setSellers).catch(() => undefined);
     traerTasa("CNY")
       .then(({ unidadesPorDolar: u }) => setForm((f) => ({ ...f, unitsPerUsd: String(u ?? "") })))
@@ -192,11 +226,9 @@ export function Gastos() {
 
   // Los envíos de China a Argentina van en su propia tabla: no llevan
   // seguimiento ni reparto entre cartas.
-  const chinaArgentina = expenses.filter((e) => e.category === "ENVIO_CHINA_ARGENTINA");
-  const generales = expenses.filter((e) => e.category !== "ENVIO_CHINA_ARGENTINA");
+  const generales = expenses;
   const mostrarSeguimiento = form.isPersonal || form.category !== "ENVIO_CHINA_ARGENTINA";
 
-  const totalNegocio = expenses.filter((e) => !e.isPersonal).reduce((a, e) => a + Number(e.amountUsd), 0);
   const inputCls =
     "border border-border rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gold/40";
 
@@ -348,6 +380,13 @@ export function Gastos() {
         </div>
       </form>
 
+      <Paginacion
+        page={pag.page}
+        pageSize={pag.pageSize}
+        total={total}
+        onPage={pag.setPage}
+        onPageSize={pag.setPageSize}
+      />
       <div className="bg-surface border border-border rounded-lg overflow-x-auto">
         <table className="w-full text-sm">
           <thead className="bg-paper border-b border-border text-left text-ink-muted">
@@ -441,6 +480,15 @@ export function Gastos() {
           </tbody>
         </table>
       </div>
+
+      <Paginacion
+        page={pag.page}
+        pageSize={pag.pageSize}
+        total={total}
+        onPage={pag.setPage}
+        onPageSize={pag.setPageSize}
+        abajo
+      />
 
       {chinaArgentina.length > 0 && (
         <section className="mt-6">

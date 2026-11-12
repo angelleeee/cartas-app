@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { prisma } from "../lib/prisma";
 import { asyncHandler, httpError } from "../middleware/errorHandler";
+import { ajustarPagina, leerPagina, paginado } from "../lib/paginacion";
 import { toUsd, round4 } from "../services/currency.service";
 import { Currency, PurchaseItemStatus, Prisma } from "@prisma/client";
 import { guardarChecklistDelSet, registerCardChecklist } from "../services/checklist.service";
@@ -91,6 +92,118 @@ purchasesRouter.get(
     );
   })
 );
+
+/**
+ * GET /purchases/items?month=YYYY-MM&status=PAGADO&page=1&pageSize=50
+ * La tabla de Compras: una fila por carta del mes, paginada en el servidor.
+ * Cada fila trae la compra a la que pertenece (sin sus otras cartas, solo
+ * cuántas tiene). Junto con la página viaja `resumen`, calculado sobre TODO
+ * el mes: cuántas cartas hay en cada estado y el total del mes con envío
+ * (este último respeta el filtro de estado, igual que la tabla).
+ */
+purchasesRouter.get(
+  "/items",
+  asyncHandler(async (req, res) => {
+    const { month, status } = req.query as Record<string, string>;
+    if (!month) throw httpError(400, "Falta el mes (month=YYYY-MM).");
+    const rango = rangoDelMes(month);
+    const estado = status && status !== "TODOS" ? (status as PurchaseItemStatus) : null;
+    const where: Prisma.PurchaseItemWhereInput = {
+      purchase: { date: rango },
+      ...(estado ? { status: estado } : {}),
+    };
+
+    // --- Resumen del mes: con pocos campos, sobre todas sus compras ---
+    const compras = await prisma.purchase.findMany({
+      where: { date: rango },
+      select: {
+        currency: true,
+        exchangeRate: true,
+        isLot: true,
+        status: true,
+        lotTotalOriginal: true,
+        items: { select: { status: true, quantity: true, unitPriceOriginal: true, unitPriceUsd: true, productId: true } },
+      },
+    });
+    const idsDelMes = [...new Set(compras.flatMap((p) => p.items.map((i) => i.productId)))];
+    const envioDe = await enviosRepartidos(idsDelMes);
+
+    const counts: Partial<Record<PurchaseItemStatus, number>> = {};
+    let totalMesCny = 0;
+    let totalMesUsd = 0;
+    for (const p of compras) {
+      const tasa = Number(p.exchangeRate) || 1;
+      for (const i of p.items) {
+        counts[i.status] = (counts[i.status] ?? 0) + i.quantity;
+        if (estado && i.status !== estado) continue;
+        const envioUsd = envioDe.get(i.productId) ?? 0;
+        totalMesUsd += Number(i.unitPriceUsd) * i.quantity + envioUsd;
+        if (p.currency === "CNY") totalMesCny += Number(i.unitPriceOriginal) * i.quantity + envioUsd / tasa;
+      }
+      // Lo que falta cargar de un lote no está en ninguna fila, pero la plata
+      // ya se gastó: cuenta en el total (en la moneda de la compra).
+      if (p.isLot && (!estado || p.status === estado)) {
+        const cargado = p.items.reduce((a, i) => a + Number(i.unitPriceOriginal) * i.quantity, 0);
+        const resto = Math.max(Number(p.lotTotalOriginal ?? 0) - cargado, 0);
+        if (resto > 0.001) {
+          totalMesUsd += p.currency === "USD" ? resto : resto * tasa;
+          if (p.currency === "CNY") totalMesCny += resto;
+        }
+      }
+    }
+
+    // --- La página ---
+    const total = await prisma.purchaseItem.count({ where });
+    const pagina = ajustarPagina(leerPagina(req.query), total);
+    const filas = await prisma.purchaseItem.findMany({
+      where,
+      include: {
+        product: { include: { saleItems: { select: { id: true } } } },
+        purchase: {
+          include: {
+            seller: true,
+            order: true,
+            shipment: { select: { id: true, name: true } },
+            lotShipping: { select: { expense: { select: { date: true, amount: true, currency: true } } } },
+            _count: { select: { items: true } },
+          },
+        },
+      },
+      // Las compras más nuevas arriba; las cartas de una misma compra, juntas
+      // y en el orden en que se cargaron.
+      orderBy: [{ purchase: { date: "desc" } }, { purchase: { createdAt: "desc" } }, { purchaseId: "asc" }, { id: "asc" }],
+      skip: pagina.skip,
+      take: pagina.take,
+    });
+
+    res.json(
+      paginado(
+        filas.map(({ purchase: { _count, ...purchase }, ...item }) => ({
+          ...item,
+          envioUsd: round4(envioDe.get(item.productId) ?? 0),
+          purchase: { ...purchase, itemsCount: _count.items },
+        })),
+        total,
+        pagina,
+        { resumen: { counts, totalMesCny: round4(totalMesCny), totalMesUsd: round4(totalMesUsd) } }
+      )
+    );
+  })
+);
+
+/** Envío repartido sobre cada carta (de gastos de Card Hobby o de envíos viejos). */
+async function enviosRepartidos(productIds: string[]) {
+  const where = { productId: { in: productIds } };
+  const [gastos, envios] = await Promise.all([
+    prisma.expenseDistribution.groupBy({ by: ["productId"], where, _sum: { assignedCostUsd: true } }),
+    prisma.shipmentDistribution.groupBy({ by: ["productId"], where, _sum: { assignedCostUsd: true } }),
+  ]);
+  const envioDe = new Map<string, number>();
+  for (const d of [...gastos, ...envios]) {
+    envioDe.set(d.productId, (envioDe.get(d.productId) ?? 0) + Number(d._sum.assignedCostUsd ?? 0));
+  }
+  return envioDe;
+}
 
 /**
  * GET /purchases/players -> los jugadores ya cargados alguna vez, con su

@@ -111,6 +111,9 @@ model Seller {
   country          String?
   contact          String?
   profileUrl       String?
+  // Número de vendedor en CardHobby (el `sellerId=` de su perfil). Con él, el
+  // nombre del vendedor es un link a sus cartas en venta.
+  cardhobbyId      String?
   reputation       String?
   notes            String?
   purchases        Purchase[]
