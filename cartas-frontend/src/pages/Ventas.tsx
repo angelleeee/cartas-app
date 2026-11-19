@@ -129,7 +129,7 @@ function filasDe(s: SaleRow, conCategoria = true): Fila[] {
   }
   return s.items.map((item, i) => ({
     key: `${s.id}-${i}`,
-    titulo: nombreCarta(item),
+    titulo: item.quantity > 1 ? `${item.quantity} × ${nombreCarta(item)}` : nombreCarta(item),
     detalle: detalleCarta(item.product, conCategoria),
     acordado: Number(item.unitPriceOriginal) * item.quantity,
     costoUsd: Number(item.costRealUsdSnapshot ?? 0) * item.quantity,

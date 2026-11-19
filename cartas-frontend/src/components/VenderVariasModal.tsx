@@ -5,6 +5,14 @@ import { Modal } from "./Modal";
 import { CamposComprador, useComprador } from "./CamposComprador";
 import { CURRENCY_SYMBOL, montoExacto, montoCorto } from "../format";
 
+/** Unidades que quedan sin reservar (una carta: 1; un producto con stock: varias). */
+const disponiblesDe = (c: Product) =>
+  Math.max(
+    c.quantity -
+      (c.saleItems ?? []).filter((v) => v.sale.status === "PENDIENTE").reduce((a, v) => a + (v.quantity ?? 1), 0),
+    0
+  );
+
 /**
  * Vender varias cartas a un mismo cliente: comprador, moneda y fecha son los
  * mismos para todas, y cada carta lleva su propio precio. Cada una queda como
@@ -25,6 +33,9 @@ export function VenderVariasModal({
 }) {
   const comprador = useComprador(customers);
   const [precios, setPrecios] = useState<Record<string, string>>({});
+  // Cuántas unidades de cada producto con stock (las cartas son siempre 1).
+  const [cantidades, setCantidades] = useState<Record<string, string>>({});
+  const cantidadDe = (c: Product) => (disponiblesDe(c) > 1 ? Number(cantidades[c.id] ?? "1") : 1);
   const [costos, setCostos] = useState<Record<string, number>>({});
   const [currency, setCurrency] = useState<Currency>("ARS");
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
@@ -38,8 +49,8 @@ export function VenderVariasModal({
     let vigente = true;
     for (const id of idsIniciales) {
       api
-        .get<{ costo: { costoRealTotalUsd: number } }>(`/products/${id}`)
-        .then((d) => vigente && setCostos((c) => ({ ...c, [id]: Number(d.costo.costoRealTotalUsd) })))
+        .get<{ costo: { costoRealUnitarioUsd: number } }>(`/products/${id}`)
+        .then((d) => vigente && setCostos((c) => ({ ...c, [id]: Number(d.costo.costoRealUnitarioUsd) })))
         .catch(() => undefined);
     }
     return () => {
@@ -47,17 +58,24 @@ export function VenderVariasModal({
     };
   }, [idsIniciales]);
 
-  const total = cards.reduce((acc, c) => acc + (Number(precios[c.id]) || 0), 0);
+  const total = cards.reduce((acc, c) => acc + (Number(precios[c.id]) || 0) * (cantidadDe(c) || 0), 0);
 
   async function submit() {
     if (!comprador.buyerName.trim()) return setErr("Elegí o escribí el comprador.");
     const sinPrecio = cards.find((c) => !(Number(precios[c.id]) > 0));
     if (sinPrecio) return setErr(`Falta el precio de ${sinPrecio.player || sinPrecio.name}.`);
+    const malaCantidad = cards.find((c) => {
+      const n = cantidadDe(c);
+      return !Number.isInteger(n) || n < 1 || n > disponiblesDe(c);
+    });
+    if (malaCantidad) {
+      return setErr(`La cantidad de ${malaCantidad.player || malaCantidad.name} tiene que ser entre 1 y ${disponiblesDe(malaCantidad)}.`);
+    }
     setSaving(true);
     setErr(null);
     try {
       await api.post("/sales/quick-batch", {
-        cards: cards.map((c) => ({ productId: c.id, amountOriginal: Number(precios[c.id]) })),
+        cards: cards.map((c) => ({ productId: c.id, amountOriginal: Number(precios[c.id]), quantity: cantidadDe(c) })),
         customerId: comprador.customerId ?? undefined,
         buyerName: comprador.buyerName.trim(),
         buyerContact: comprador.buyerContact.trim() || undefined,
@@ -100,16 +118,29 @@ export function VenderVariasModal({
                     .join(" · ") || "—"}
                 </div>
                 <div className="text-xs text-ink-muted">
-                  {costos[c.id] != null && <>Costo US$ {montoCorto(costos[c.id])}</>}
+                  {costos[c.id] != null && <>Costo US$ {montoCorto(costos[c.id])}{disponiblesDe(c) > 1 && " c/u"}</>}
                   {c.hasDetails && <span className="text-negative"> ⚠ Con detalles</span>}
                 </div>
               </div>
+              {disponiblesDe(c) > 1 && (
+                <input
+                  className={`${cls} !w-16 shrink-0`}
+                  type="number"
+                  min={1}
+                  max={disponiblesDe(c)}
+                  step={1}
+                  title={`Cuántas (hay ${disponiblesDe(c)} disponibles)`}
+                  aria-label={`Cantidad de ${c.player || c.name}`}
+                  value={cantidades[c.id] ?? "1"}
+                  onChange={(e) => setCantidades((q) => ({ ...q, [c.id]: e.target.value }))}
+                />
+              )}
               <input
                 className={`${cls} !w-28 shrink-0`}
                 type="number"
                 step="any"
                 min="0"
-                placeholder={`Precio (${CURRENCY_SYMBOL[currency]})`}
+                placeholder={disponiblesDe(c) > 1 ? `c/u (${CURRENCY_SYMBOL[currency]})` : `Precio (${CURRENCY_SYMBOL[currency]})`}
                 aria-label={`Precio de ${c.player || c.name}`}
                 value={precios[c.id] ?? ""}
                 onChange={(e) => setPrecios((p) => ({ ...p, [c.id]: e.target.value }))}

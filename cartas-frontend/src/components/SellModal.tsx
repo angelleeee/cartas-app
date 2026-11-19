@@ -7,7 +7,7 @@ import { CamposComprador, useComprador } from "./CamposComprador";
 
 // Lo necesario para mostrar a qué precio se compró la carta.
 interface ProductDetail {
-  costo: { compraUsd: number; envioUsd: number; costoRealTotalUsd: number };
+  costo: { compraUsd: number; envioUsd: number; costoRealTotalUsd: number; costoRealUnitarioUsd: number };
   purchaseItems: {
     quantity: number;
     unitPriceOriginal: number;
@@ -18,16 +18,20 @@ interface ProductDetail {
 /**
  * "Se la vendí a alguien": anota comprador y monto acordado. La venta queda
  * pendiente de pago (la carta reservada) hasta que se registre el cobro.
+ * De un producto con stock (`disponibles` > 1) se elige cuántas unidades y el
+ * precio es por unidad.
  */
 export function SellModal({
   card,
   productId,
+  disponibles = 1,
   customers,
   onClose,
   onDone,
 }: {
   card: string;
   productId: string;
+  disponibles?: number;
   customers: Customer[];
   onClose: () => void;
   onDone: () => void;
@@ -35,6 +39,10 @@ export function SellModal({
   const comprador = useComprador(customers);
   const { buyerName, buyerContact, customerId } = comprador;
   const [amount, setAmount] = useState("");
+  const [cantidad, setCantidad] = useState("1");
+  const conStock = disponibles > 1;
+  const unidades = Number(cantidad);
+  const cantidadValida = Number.isInteger(unidades) && unidades >= 1 && unidades <= disponibles;
   const [currency, setCurrency] = useState<Currency>("ARS");
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [saving, setSaving] = useState(false);
@@ -55,17 +63,21 @@ export function SellModal({
   }, [productId]);
 
   const compra = detalle?.purchaseItems?.[0];
-  const costoUsd = detalle ? Number(detalle.costo.costoRealTotalUsd) : 0;
-  const envioUsd = detalle ? Number(detalle.costo.envioUsd) : 0;
+  // Con stock se muestra lo de UNA unidad (el total es de todas las compradas).
+  const unidadesCompradas = compra?.quantity ?? 1;
+  const costoUsd = detalle ? Number(detalle.costo.costoRealUnitarioUsd) : 0;
+  const envioUsd = detalle ? Number(detalle.costo.envioUsd) / unidadesCompradas : 0;
 
   async function submit() {
     if (!buyerName.trim()) return setErr("Elegí o escribí el comprador.");
-    if (!amount) return setErr("Poné el monto acordado.");
+    if (!amount) return setErr(conStock ? "Poné el precio por unidad." : "Poné el monto acordado.");
+    if (!cantidadValida) return setErr(`La cantidad tiene que ser entre 1 y ${disponibles}.`);
     setSaving(true);
     setErr(null);
     try {
       await api.post("/sales/quick", {
         productId,
+        quantity: unidades,
         customerId: customerId ?? undefined,
         buyerName: buyerName.trim(),
         buyerContact: buyerContact.trim() || undefined,
@@ -93,27 +105,48 @@ export function SellModal({
             <div>
               La compraste a{" "}
               <b>
-                {CURRENCY_SYMBOL[compra.purchase.currency]}{" "}
-                {montoCorto(Number(compra.unitPriceOriginal) * compra.quantity)}
-              </b>{" "}
+                {CURRENCY_SYMBOL[compra.purchase.currency]} {montoCorto(Number(compra.unitPriceOriginal))}
+              </b>
+              {compra.quantity > 1 && <> c/u ({compra.quantity} unidades)</>}{" "}
               el {fechaCorta(compra.purchase.date)}
               {compra.purchase.seller && ` · ${compra.purchase.seller.name}`}
             </div>
             <div className="text-ink-muted mt-0.5">
-              Costo {envioUsd > 0 ? "con envío" : "en dólares"}: <b>US$ {montoCorto(costoUsd)}</b>
+              Costo{conStock ? " por unidad" : ""} {envioUsd > 0 ? "con envío" : "en dólares"}: <b>US$ {montoCorto(costoUsd)}</b>
               {envioUsd > 0 && ` (incluye US$ ${montoCorto(envioUsd)} de envío)`}
             </div>
           </div>
         )}
         <CamposComprador comprador={comprador} customers={customers} cls={cls} />
+        {conStock && (
+          <label className="flex items-center gap-2 text-sm">
+            <span className="text-ink-muted">Cantidad</span>
+            <input
+              className={`${cls} !w-24`}
+              type="number"
+              min={1}
+              max={disponibles}
+              step={1}
+              value={cantidad}
+              onChange={(e) => setCantidad(e.target.value)}
+            />
+            <span className="text-xs text-ink-muted">de {disponibles} disponibles</span>
+          </label>
+        )}
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-          <input className={`${cls} col-span-1`} type="number" step="any" placeholder="Monto" value={amount} onChange={(e) => setAmount(e.target.value)} />
+          <input className={`${cls} col-span-1`} type="number" step="any" placeholder={conStock ? "Precio c/u" : "Monto"} value={amount} onChange={(e) => setAmount(e.target.value)} />
           <select className={cls} value={currency} onChange={(e) => setCurrency(e.target.value as Currency)}>
             <option value="ARS">ARS</option>
             <option value="USD">USD</option>
           </select>
           <input className={`${cls} col-span-2 sm:col-span-1`} type="date" value={date} onChange={(e) => setDate(e.target.value)} />
         </div>
+        {conStock && Number(amount) > 0 && cantidadValida && (
+          <p className="text-sm text-right">
+            Total: <b>{CURRENCY_SYMBOL[currency]} {montoCorto(Number(amount) * unidades)}</b>{" "}
+            <span className="text-xs text-ink-muted">({unidades} × {CURRENCY_SYMBOL[currency]} {montoCorto(Number(amount))})</span>
+          </p>
+        )}
         {err && <p className="text-negative text-sm">{err}</p>}
         <div className="flex justify-end gap-2 pt-1">
           <button onClick={onClose} className="text-sm px-4 py-2 rounded-md border border-border hover:bg-paper">Cancelar</button>

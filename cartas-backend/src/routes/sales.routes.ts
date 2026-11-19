@@ -7,15 +7,40 @@ import { bloquearCliente } from "../services/customers.service";
 import { calcularCostoReal, costosUnitarios } from "../services/distribution.service";
 import { round2, round4 } from "../services/currency.service";
 import { TX_MARCAR } from "../services/status.service";
+import { actualizarEstadoPorVentas, unidadesDisponibles } from "../services/inventory-sync.service";
 import { Prisma, ProductStatus, Currency, SaleChannel, PurchaseItemStatus } from "@prisma/client";
 
 export const salesRouter = Router();
 
-// Una carta vendida a alguien: venta PENDIENTE de pago y la carta RESERVADA.
+/**
+ * Cuántas unidades pide la venta: 1 si no se dice. Tiene que ser un entero
+ * positivo y no pasar de lo que queda sin reservar del producto.
+ */
+async function validarCantidad(tx: Prisma.TransactionClient, productId: string, cantidad: unknown) {
+  const n = cantidad === undefined || cantidad === null || cantidad === "" ? 1 : Number(cantidad);
+  if (!Number.isInteger(n) || n < 1) throw httpError(400, "La cantidad tiene que ser un número entero mayor que 0.");
+  const disponibles = await unidadesDisponibles(tx, productId);
+  if (n > disponibles) {
+    const p = await tx.product.findUnique({ where: { id: productId }, select: { name: true, player: true } });
+    const nombre = p?.player || p?.name || "El producto";
+    throw httpError(
+      409,
+      disponibles === 0
+        ? `${nombre} ya no está disponible para vender.`
+        : `De ${nombre} quedan ${disponibles} sin reservar (pediste ${n}).`
+    );
+  }
+  return n;
+}
+
+// Una venta anotada a alguien: queda PENDIENTE de pago y esas unidades
+// reservadas. Una carta queda RESERVADA; un producto con stock solo si ya no
+// le queda ninguna unidad libre.
 async function reservarCarta(
   tx: Prisma.TransactionClient,
   venta: {
     productId: string;
+    cantidad: number;
     amountOriginal: number;
     costoUnitarioUsd: number;
     comprador: { customerId: string | null; name: string | null; contact: string | null };
@@ -36,7 +61,8 @@ async function reservarCarta(
       items: {
         create: {
           productId,
-          quantity: 1,
+          quantity: venta.cantidad,
+          // Precio por unidad: con varias, lo acordado es este precio × cantidad.
           unitPriceOriginal: venta.amountOriginal,
           unitPriceUsd: 0, // se completa al cobrar
           costRealUsdSnapshot: venta.costoUnitarioUsd,
@@ -47,9 +73,13 @@ async function reservarCarta(
     },
     include: { items: true },
   });
-  await tx.product.update({ where: { id: productId }, data: { status: ProductStatus.RESERVADO } });
+  await actualizarEstadoPorVentas(tx, productId);
   await tx.productHistory.create({
-    data: { productId, event: "RESERVADO", detail: `Vendida a ${comprador.name} (pendiente de pago)` },
+    data: {
+      productId,
+      event: "RESERVADO",
+      detail: `${venta.cantidad > 1 ? `${venta.cantidad} unidades vendidas` : "Vendida"} a ${comprador.name} (pendiente de pago)`,
+    },
   });
   return created;
 }
@@ -63,8 +93,9 @@ async function reservarCarta(
 salesRouter.post(
   "/quick",
   asyncHandler(async (req, res) => {
-    const { productId, customerId: bodyCustomerId, buyerName, buyerContact, amountOriginal, currency, date } = req.body as {
+    const { productId, quantity, customerId: bodyCustomerId, buyerName, buyerContact, amountOriginal, currency, date } = req.body as {
       productId: string;
+      quantity?: number;
       customerId?: string;
       buyerName?: string;
       buyerContact?: string;
@@ -77,6 +108,7 @@ salesRouter.post(
     if (currency === "CNY") throw httpError(400, "Las ventas solo pueden ser en USD o ARS.");
 
     const sale = await prisma.$transaction(async (tx) => {
+      const cantidad = await validarCantidad(tx, productId, quantity);
       const costo = await calcularCostoReal(productId);
 
       // A quién se le vendió: el cliente elegido, uno que ya exista con ese
@@ -90,6 +122,7 @@ salesRouter.post(
 
       return reservarCarta(tx, {
         productId,
+        cantidad,
         amountOriginal,
         costoUnitarioUsd: costo.costoRealUnitarioUsd,
         comprador,
@@ -112,7 +145,7 @@ salesRouter.post(
   "/quick-batch",
   asyncHandler(async (req, res) => {
     const { cards = [], customerId: bodyCustomerId, buyerName, buyerContact, currency, date } = req.body as {
-      cards?: { productId: string; amountOriginal: number }[];
+      cards?: { productId: string; amountOriginal: number; quantity?: number }[];
       customerId?: string;
       buyerName?: string;
       buyerContact?: string;
@@ -129,13 +162,10 @@ salesRouter.post(
     const costos = await costosUnitarios(ids);
 
     const ventas = await prisma.$transaction(async (tx) => {
-      const productos = await tx.product.findMany({
-        where: { id: { in: ids } },
-        select: { id: true, name: true, player: true, quantity: true, saleItems: { select: { id: true } } },
-      });
-      if (productos.length !== ids.length) throw httpError(404, "Una de las cartas ya no está en el inventario.");
-      const ocupada = productos.find((p) => p.saleItems.length > 0 || p.quantity <= 0);
-      if (ocupada) throw httpError(409, `${ocupada.player || ocupada.name} ya no está disponible para vender.`);
+      const encontrados = await tx.product.count({ where: { id: { in: ids } } });
+      if (encontrados !== ids.length) throw httpError(404, "Una de las cartas ya no está en el inventario.");
+      const cantidades: number[] = [];
+      for (const c of cards) cantidades.push(await validarCantidad(tx, c.productId, c.quantity));
 
       const comprador = await resolverCliente(tx, { customerId: bodyCustomerId, buyerName, buyerContact });
 
@@ -144,6 +174,7 @@ salesRouter.post(
         creadas.push(
           await reservarCarta(tx, {
             productId: c.productId,
+            cantidad: cantidades[idx],
             amountOriginal: Number(c.amountOriginal),
             costoUnitarioUsd: costos[idx],
             comprador,
@@ -170,12 +201,16 @@ async function cobrarVenta(tx: Prisma.TransactionClient, saleId: string, amountU
   // también es costo. Después de cobrada ya no se recalcula.
   const costos = await costosUnitarios(items.map((i) => i.productId));
   // Una venta de una carta se lleva todo el monto; la de un lote lo
-  // reparte entre sus cartas, en proporción a lo que costó cada una.
-  const partes = repartirProporcional(costos, amountUsd);
+  // reparte entre sus cartas, en proporción a lo que costó cada una (por
+  // cuántas unidades lleva). Lo que se guarda es por unidad.
+  const partes = repartirProporcional(
+    costos.map((c, idx) => c * items[idx].quantity),
+    amountUsd
+  );
 
   for (const [idx, item] of items.entries()) {
     const costRealUsd = costos[idx];
-    const parteUsd = partes[idx];
+    const parteUsd = round4(partes[idx] / item.quantity);
     const profitUsd = round4(parteUsd - costRealUsd);
     const marginPct = parteUsd > 0 ? round2((profitUsd / parteUsd) * 100) : 0;
     await tx.saleItem.update({
@@ -184,14 +219,9 @@ async function cobrarVenta(tx: Prisma.TransactionClient, saleId: string, amountU
     });
     const product = await tx.product.findUniqueOrThrow({ where: { id: item.productId } });
     const remaining = product.quantity - item.quantity;
-    await tx.product.update({
-      where: { id: item.productId },
-      data: {
-        quantity: Math.max(remaining, 0),
-        // Solo queda VENDIDO si no sobró stock de esa carta.
-        status: remaining <= 0 ? ProductStatus.VENDIDO : product.status,
-      },
-    });
+    // El estado (VENDIDO solo si no sobró stock) se recalcula al final, ya
+    // con la venta marcada como cobrada.
+    await tx.product.update({ where: { id: item.productId }, data: { quantity: Math.max(remaining, 0) } });
     // El estado de la carta pasa automáticamente a VENDIDO al cobrar
     // (salvo que haya quedado stock de esa misma carta).
     if (remaining <= 0) {
@@ -204,15 +234,17 @@ async function cobrarVenta(tx: Prisma.TransactionClient, saleId: string, amountU
       data: {
         productId: item.productId,
         event: "VENDIDO",
-        detail: `Cobrada: US$ ${parteUsd}${items.length > 1 ? ` (parte de US$ ${amountUsd} por ${items.length} cartas)` : ""} (ganancia US$ ${profitUsd})`,
+        detail: `Cobrada${item.quantity > 1 ? ` (${item.quantity} unidades)` : ""}: US$ ${round4(parteUsd * item.quantity)}${items.length > 1 ? ` (parte de US$ ${amountUsd} por ${items.length} cartas)` : ""} (ganancia US$ ${profitUsd})`,
       },
     });
   }
-  return tx.sale.update({
+  const cobrada = await tx.sale.update({
     where: { id: saleId },
     data: { status: "PAGADO", paidDate: paidDate ? new Date(paidDate) : new Date() },
     include: { items: true },
   });
+  for (const productId of new Set(items.map((i) => i.productId))) await actualizarEstadoPorVentas(tx, productId);
+  return cobrada;
 }
 
 /**

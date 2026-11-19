@@ -42,7 +42,28 @@ interface Facets {
 
 // La venta activa de una carta: la reserva pendiente, o la venta cobrada.
 const ventaDe = (p: Product) => p.saleItems?.[0];
-const sePuedeVender = (p: Product) => !ventaDe(p) && p.quantity > 0;
+const esPendiente = (v: ProductSaleItem) => v.sale.status === "PENDIENTE";
+const sumar = (vs: ProductSaleItem[]) => vs.reduce((a, v) => a + (v.quantity ?? 1), 0);
+
+/**
+ * Unidades de un producto. `quantity` es lo que queda en inventario (ya sin lo
+ * cobrado); de eso, lo reservado en ventas pendientes todavía no se puede
+ * volver a vender. Una carta tiene 1 en total; un producto con stock (ej: 40
+ * carpetas) tiene más y se vende de a una o de a varias.
+ */
+function unidadesDe(p: Product) {
+  const ventas = p.saleItems ?? [];
+  const reservadas = sumar(ventas.filter(esPendiente));
+  const vendidas = sumar(ventas.filter((v) => !esPendiente(v)));
+  return {
+    total: p.quantity + vendidas,
+    disponibles: Math.max(p.quantity - reservadas, 0),
+    reservadas,
+    vendidas,
+  };
+}
+const esConStock = (p: Product) => unidadesDe(p).total > 1;
+const sePuedeVender = (p: Product) => unidadesDe(p).disponibles > 0;
 
 export function Inventario() {
   // Solo la página que se ve; `total` es cuántos hay con los filtros puestos.
@@ -62,7 +83,7 @@ export function Inventario() {
   const [syncing, setSyncing] = useState(false);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const [customers, setCustomers] = useState<Customer[]>([]);
-  const [sellFor, setSellFor] = useState<{ productId: string; card: string } | null>(null);
+  const [sellFor, setSellFor] = useState<{ productId: string; card: string; disponibles: number } | null>(null);
   const [payFor, setPayFor] = useState<{ saleId: string; buyer: string; card: string } | null>(null);
   // Cartas elegidas para vender juntas. Se guardan enteras para que la selección
   // siga en pie aunque un filtro las saque de la tabla.
@@ -444,6 +465,7 @@ export function Inventario() {
         <SellModal
           card={sellFor.card}
           productId={sellFor.productId}
+          disponibles={sellFor.disponibles}
           customers={customers}
           onClose={() => setSellFor(null)}
           onDone={() => {
@@ -513,7 +535,7 @@ interface AccionesFila {
   cancelarVenta: (saleId: string) => void;
   marcarDetalles: (productId: string, hasDetails: boolean) => void;
   setError: (msg: string) => void;
-  setSellFor: (v: { productId: string; card: string }) => void;
+  setSellFor: (v: { productId: string; card: string; disponibles: number }) => void;
   setPayFor: (v: { saleId: string; buyer: string; card: string }) => void;
 }
 
@@ -530,6 +552,7 @@ const FilaProducto = memo(function FilaProducto({
 }) {
   const venta = ventaDe(p);
   const cardName = p.player || p.name;
+  const stock = esConStock(p) ? unidadesDe(p) : null;
   return (
     <tr
       className={`border-b border-border last:border-0 ${elegida ? "bg-gold-soft/30" : "hover:bg-paper/60"}`}
@@ -572,7 +595,22 @@ const FilaProducto = memo(function FilaProducto({
           <span className="text-xs text-ink-muted">—</span>
         )}
       </td>
-      <td className="px-4 py-2.5">{p.quantity}</td>
+      <td className="px-4 py-2.5 whitespace-nowrap">
+        {stock ? (
+          <>
+            <div>
+              <b>{stock.disponibles}</b> <span className="text-ink-muted">de {stock.total}</span>
+            </div>
+            <div className="text-xs text-ink-muted">
+              disponible{stock.disponibles === 1 ? "" : "s"}
+              {stock.reservadas > 0 && <> · {stock.reservadas} reservada{stock.reservadas === 1 ? "" : "s"}</>}
+              {stock.vendidas > 0 && <> · {stock.vendidas} vendida{stock.vendidas === 1 ? "" : "s"}</>}
+            </div>
+          </>
+        ) : (
+          <span className="text-ink-muted">1</span>
+        )}
+      </td>
       <td className="px-4 py-2.5 whitespace-nowrap">
         <span className="text-xs whitespace-nowrap inline-block bg-gold-soft text-gold-dark px-2 py-1 rounded">
           {STATUS_LABEL[p.status]}
@@ -582,15 +620,19 @@ const FilaProducto = memo(function FilaProducto({
         <CeldaCosto costo={p.costo} />
       </td>
       <td className="px-4 py-2.5">
-        <SaleCell
-          venta={venta}
-          onSell={() => acciones.current.setSellFor({ productId: p.id, card: cardName })}
-          onPay={() =>
-            venta &&
-            acciones.current.setPayFor({ saleId: venta.sale.id, buyer: venta.sale.buyerName ?? "", card: cardName })
-          }
-          onCancel={() => venta && acciones.current.cancelarVenta(venta.sale.id)}
-        />
+        {stock ? (
+          <VentasConStock p={p} cardName={cardName} disponibles={stock.disponibles} acciones={acciones} />
+        ) : (
+          <SaleCell
+            venta={venta}
+            onSell={() => acciones.current.setSellFor({ productId: p.id, card: cardName, disponibles: 1 })}
+            onPay={() =>
+              venta &&
+              acciones.current.setPayFor({ saleId: venta.sale.id, buyer: venta.sale.buyerName ?? "", card: cardName })
+            }
+            onCancel={() => venta && acciones.current.cancelarVenta(venta.sale.id)}
+          />
+        )}
       </td>
       <td className="px-4 py-2.5 whitespace-nowrap">
         {p.envio ? (
@@ -670,6 +712,78 @@ function SaleCell({
       <button onClick={onCancel} className="text-xs text-ink-muted hover:text-negative" title="Anular venta">
         ✕
       </button>
+    </div>
+  );
+}
+
+/**
+ * Ventas de un producto con stock (ej: 40 carpetas): el botón para vender
+ * mientras queden unidades libres, cada venta pendiente con su comprador y
+ * cuántas lleva, y cuántas ya se cobraron.
+ */
+function VentasConStock({
+  p,
+  cardName,
+  disponibles,
+  acciones,
+}: {
+  p: Product;
+  cardName: string;
+  disponibles: number;
+  acciones: RefObject<AccionesFila>;
+}) {
+  const ventas = p.saleItems ?? [];
+  const pendientes = ventas.filter(esPendiente);
+  const cobradas = ventas.filter((v) => !esPendiente(v));
+  return (
+    <div className="flex flex-col gap-1.5 items-start">
+      {disponibles > 0 && (
+        <button
+          onClick={() => acciones.current.setSellFor({ productId: p.id, card: cardName, disponibles })}
+          className="text-xs border border-border rounded-md px-2.5 py-1 hover:bg-paper text-ink-muted hover:text-ink"
+        >
+          Vender
+        </button>
+      )}
+      {pendientes.map((v) => (
+        <div key={v.id} className="flex flex-col gap-0.5">
+          <span className="text-xs text-gold-dark whitespace-nowrap">
+            ⏳ {v.sale.buyerName} · {v.quantity > 1 ? `${v.quantity} × ` : ""}
+            {CURRENCY_SYMBOL[v.sale.currency]} {montoExacto(v.unitPriceOriginal)}
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={() =>
+                acciones.current.setPayFor({
+                  saleId: v.sale.id,
+                  buyer: v.sale.buyerName ?? "",
+                  card: v.quantity > 1 ? `${v.quantity} × ${cardName}` : cardName,
+                })
+              }
+              className="text-xs border border-positive/40 text-positive rounded-md px-2 py-0.5 hover:bg-positive-soft"
+            >
+              Marcar pagado
+            </button>
+            <button
+              onClick={() => acciones.current.cancelarVenta(v.sale.id)}
+              className="text-xs text-ink-muted hover:text-negative"
+              title="Cancelar esta venta: sus unidades vuelven a estar disponibles"
+            >
+              Cancelar
+            </button>
+          </div>
+        </div>
+      ))}
+      {cobradas.length > 0 && (
+        <span
+          className="text-xs text-positive"
+          title={cobradas
+            .map((v) => `${v.sale.buyerName ?? "Sin comprador"}: ${v.quantity} × US$ ${montoExacto(v.unitPriceUsd)}`)
+            .join("\n")}
+        >
+          ✓ {sumar(cobradas)} cobrada{sumar(cobradas) === 1 ? "" : "s"}
+        </span>
+      )}
     </div>
   );
 }

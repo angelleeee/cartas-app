@@ -59,14 +59,60 @@ export async function syncProductFromPurchase(tx: Tx, productId: string, opts: {
   const quantity = opts.quantity ? Math.max(compradas - vendidas, 0) : product.quantity;
 
   const latest = [...product.purchaseItems].sort((a, b) => +b.purchase.date - +a.purchase.date)[0];
+  // Un producto de varias unidades (ej: 40 carpetas) queda RESERVADO solo si
+  // todas las que quedan están reservadas; si sobra alguna, se sigue vendiendo.
+  const reservadas = product.saleItems
+    .filter((s) => s.sale.status === "PENDIENTE")
+    .reduce((acc, s) => acc + s.quantity, 0);
   let status: ProductStatus;
-  if (product.saleItems.some((s) => s.sale.status === "PENDIENTE")) status = ProductStatus.RESERVADO;
+  if (reservadas > 0 && reservadas >= quantity) status = ProductStatus.RESERVADO;
   else if (vendidas > 0 && quantity <= 0) status = ProductStatus.VENDIDO;
   else status = PRODUCT_STATUS_FOR[latest.status];
 
   if (status !== product.status || quantity !== product.quantity) {
     await tx.product.update({ where: { id: productId }, data: { status, quantity } });
   }
+}
+
+/**
+ * Unidades que todavía se pueden vender de un producto: las que quedan en
+ * inventario menos las que ya están reservadas en ventas pendientes de pago.
+ * Una carta es 1 o 0; un producto con stock (ej: 40 carpetas) puede tener varias.
+ */
+export async function unidadesDisponibles(tx: Tx, productId: string) {
+  const product = await tx.product.findUnique({
+    where: { id: productId },
+    select: { quantity: true, saleItems: { where: { sale: { status: "PENDIENTE" } }, select: { quantity: true } } },
+  });
+  if (!product) return 0;
+  return Math.max(product.quantity - product.saleItems.reduce((a, s) => a + s.quantity, 0), 0);
+}
+
+/**
+ * El estado que le toca a un producto después de reservar, cobrar o anular una
+ * venta. Si vino de una compra, lo decide la compra (syncProductFromPurchase);
+ * si se cargó a mano: RESERVADO si todo lo que queda está reservado, VENDIDO si
+ * no queda nada, y si no, deja de estar reservado/vendido.
+ */
+export async function actualizarEstadoPorVentas(tx: Tx, productId: string) {
+  const product = await tx.product.findUnique({
+    where: { id: productId },
+    select: {
+      quantity: true,
+      status: true,
+      _count: { select: { purchaseItems: true } },
+      saleItems: { where: { sale: { status: "PENDIENTE" } }, select: { quantity: true } },
+    },
+  });
+  if (!product) return;
+  if (product._count.purchaseItems > 0) return syncProductFromPurchase(tx, productId);
+
+  const reservadas = product.saleItems.reduce((a, s) => a + s.quantity, 0);
+  let status = product.status;
+  if (product.quantity <= 0) status = ProductStatus.VENDIDO;
+  else if (reservadas >= product.quantity) status = ProductStatus.RESERVADO;
+  else if (status === ProductStatus.RESERVADO || status === ProductStatus.VENDIDO) status = ProductStatus.DISPONIBLE;
+  if (status !== product.status) await tx.product.update({ where: { id: productId }, data: { status } });
 }
 
 /**

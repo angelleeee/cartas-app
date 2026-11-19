@@ -34,6 +34,9 @@ export type CardCategory = (typeof CARD_CATEGORIES)[number];
 // Venta asociada a una carta del inventario (reserva pendiente o ya cobrada).
 export interface ProductSaleItem {
   id: string;
+  // Unidades de esta venta (una carta es 1; de un producto con stock, varias).
+  quantity: number;
+  // Precio por unidad.
   unitPriceOriginal: number;
   unitPriceUsd: number;
   sale: {

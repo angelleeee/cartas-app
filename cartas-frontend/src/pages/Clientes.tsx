@@ -336,11 +336,12 @@ function HistorialModal({ detalle, onClose }: { detalle: CustomerDetail; onClose
                           {fechaCorta(s.paidDate ?? s.date)}
                         </td>
                         <td className="px-3 py-2">
+                          {item.quantity > 1 && `${item.quantity} × `}
                           {item.product.player || item.product.name}
                           {item.product.set && <span className="text-ink-muted"> · {item.product.set}</span>}
                         </td>
                         <td className="px-3 py-2 text-right whitespace-nowrap">
-                          US$ {montoCorto(Number(item.unitPriceUsd))}
+                          US$ {montoCorto(Number(item.unitPriceUsd) * item.quantity)}
                         </td>
                       </tr>
                     ))

@@ -83,6 +83,7 @@ productsRouter.get(
         select: {
           productId: true,
           id: true,
+          quantity: true,
           unitPriceOriginal: true,
           unitPriceUsd: true,
           sale: {
