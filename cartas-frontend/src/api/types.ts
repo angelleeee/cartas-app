@@ -63,6 +63,8 @@ export interface Product {
   hasDetails?: boolean;
   // Envío de Card Hobby en el que vino (su grupo en Gastos).
   envio?: { id: string; date: string; seller: { name: string } | null } | null;
+  // Envío marítimo (barco) en el que viaja la compra de la carta.
+  barco?: { id: string; name: string } | null;
   // Lo que costó una unidad, con el envío (y gastos propios) ya repartidos.
   costo?: { compraUsd: number; envioUsd: number; gastosUsd: number; costoRealUnitarioUsd: number };
   insertName?: string | null;

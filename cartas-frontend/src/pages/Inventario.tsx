@@ -635,16 +635,29 @@ const FilaProducto = memo(function FilaProducto({
         )}
       </td>
       <td className="px-4 py-2.5 whitespace-nowrap">
-        {p.envio ? (
-          <Link
-            to={`/gastos?envio=${p.envio.id}`}
-            className="text-xs border border-border rounded-md px-2 py-1 text-ink-muted hover:text-ink hover:border-ink/40"
-            title={`Ver en Gastos el envío de ${p.envio.seller?.name ?? "Card Hobby"} del ${fechaCorta(p.envio.date)}`}
-          >
-            Ver envío →
-          </Link>
+        {p.envio || p.barco ? (
+          <div className="flex flex-col items-start gap-1">
+            {p.envio && (
+              <Link
+                to={`/gastos?envio=${p.envio.id}`}
+                className="text-xs border border-border rounded-md px-2 py-1 text-ink-muted hover:text-ink hover:border-ink/40"
+                title={`Ver en Gastos el envío de ${p.envio.seller?.name ?? "Card Hobby"} del ${fechaCorta(p.envio.date)}`}
+              >
+                Ver envío →
+              </Link>
+            )}
+            {p.barco && (
+              <Link
+                to={`/envios?id=${p.barco.id}`}
+                className="text-xs border border-border rounded-md px-2 py-1 text-ink-muted hover:text-ink hover:border-ink/40"
+                title={`Ver el envío marítimo «${p.barco.name}»`}
+              >
+                🚢 {p.barco.name} →
+              </Link>
+            )}
+          </div>
         ) : (
-          <span className="text-xs text-ink-muted" title="Todavía no está en ningún envío de Card Hobby">
+          <span className="text-xs text-ink-muted" title="Todavía no está en ningún envío de Card Hobby ni en un barco">
             —
           </span>
         )}

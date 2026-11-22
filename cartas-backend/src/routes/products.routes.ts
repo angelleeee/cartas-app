@@ -75,7 +75,7 @@ productsRouter.get(
     // filtrar (pedirlo "por estas ids" con cientos de ids era más lento).
     const ids = products.map((p) => p.id);
     const deEstas = paginar ? { productId: { in: ids } } : {};
-    const [saleItems, enviosRepartidos, enviosDeLote, costos] = await Promise.all([
+    const [saleItems, enviosRepartidos, enviosDeLote, costos, enBarco] = await Promise.all([
       // La venta viaja con la carta: Inventario es donde se gestiona qué pasa
       // con ella después de comprada (disponible / reservada / vendida).
       prisma.saleItem.findMany({
@@ -103,6 +103,12 @@ productsRouter.get(
       }),
       // Lo que costó cada carta con el envío ya repartido, vendida o no.
       costosReales(paginar ? ids : undefined),
+      // El envío marítimo (barco) en el que viaja la compra de la carta.
+      prisma.purchaseItem.findMany({
+        where: { ...deEstas, purchase: { shipmentId: { not: null } } },
+        select: { productId: true, purchase: { select: { date: true, shipment: { select: { id: true, name: true } } } } },
+        orderBy: { purchase: { date: "desc" } },
+      }),
     ]);
 
     const ventasDe = new Map<string, Omit<(typeof saleItems)[number], "productId">[]>();
@@ -118,12 +124,18 @@ productsRouter.get(
       const envio = i.purchase.lotShipping?.expense;
       if (envio && !envioDe.has(i.productId)) envioDe.set(i.productId, envio);
     }
+    // Si la carta está en más de una compra, vale el barco de la más reciente.
+    const barcoDe = new Map<string, { id: string; name: string }>();
+    for (const i of enBarco) {
+      if (i.purchase.shipment && !barcoDe.has(i.productId)) barcoDe.set(i.productId, i.purchase.shipment);
+    }
 
     const filas = products.map((p) => ({
       ...p,
       saleItems: ventasDe.get(p.id) ?? [],
       costo: costos.get(p.id) ?? costoVacio,
       envio: envioDe.get(p.id) ?? null,
+      barco: barcoDe.get(p.id) ?? null,
     }));
     res.json(paginar ? paginado(filas, total, pagina) : filas);
   })
