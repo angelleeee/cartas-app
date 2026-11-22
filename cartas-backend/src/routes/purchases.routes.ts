@@ -810,22 +810,41 @@ purchasesRouter.delete(
         }),
       ]);
       const gastos = new Set([...dists.map((d) => d.expenseId), ...(lote ? [lote.expenseId] : [])]);
-      for (const item of items) {
-        await tx.productHistory.create({
-          data: { productId: item.productId, event: "COMPRA_ANULADA", detail: null },
-        });
-      }
+      // Todo en bloque: de a una carta, borrar un lote de 300 cortaba la
+      // transacción por tiempo.
+      const productIds = [...new Set(items.map((i) => i.productId))];
+      await tx.productHistory.createMany({
+        data: productIds.map((productId) => ({ productId, event: "COMPRA_ANULADA", detail: null })),
+      });
       await tx.purchaseItem.deleteMany({ where: { purchaseId: req.params.id } });
       await tx.purchase.delete({ where: { id: req.params.id } });
 
-      for (const productId of new Set(items.map((i) => i.productId))) {
-        if (!(await removeIfOrphan(tx, productId))) await syncProductFromPurchase(tx, productId);
+      // Las cartas que quedaron sin compra y sin venta salen del inventario
+      // (lo mismo que removeIfOrphan, pero todas juntas); las demás (vendidas,
+      // o que están en otra compra) se recalculan una por una, que son pocas.
+      const huerfanas = (
+        await tx.product.findMany({
+          where: { id: { in: productIds }, purchaseItems: { none: {} }, saleItems: { none: {} } },
+          select: { id: true },
+        })
+      ).map((p) => p.id);
+      if (huerfanas.length > 0) {
+        const deEstas = { productId: { in: huerfanas } };
+        await tx.productHistory.deleteMany({ where: deEstas });
+        await tx.shipmentDistribution.deleteMany({ where: deEstas });
+        await tx.expenseDistribution.deleteMany({ where: deEstas });
+        await tx.expense.updateMany({ where: deEstas, data: { productId: null } });
+        await tx.product.deleteMany({ where: { id: { in: huerfanas } } });
+      }
+      const borradas = new Set(huerfanas);
+      for (const productId of productIds) {
+        if (!borradas.has(productId)) await syncProductFromPurchase(tx, productId);
       }
       for (const expenseId of gastos) {
         await repartirGasto(tx, expenseId, await seleccionDeGasto(tx, expenseId));
       }
       if (shipmentId) await repartirEnvioMaritimo(tx, shipmentId);
-    });
+    }, TX_MARCAR);
     res.status(204).send();
   })
 );

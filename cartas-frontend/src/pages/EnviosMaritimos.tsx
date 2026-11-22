@@ -423,7 +423,10 @@ function CompraFilas({ compra: c, onSacar }: { compra: CompraDelEnvio; onSacar: 
           </div>
         </td>
       </tr>
-      {c.items.map((i) => (
+      {c.isLot ? (
+        <FilaResumenLote items={c.items} />
+      ) : (
+        c.items.map((i) => (
         <tr key={i.itemId} className="border-b border-border last:border-0">
           <td className="px-3 py-2 pl-6">
             <div>
@@ -448,8 +451,45 @@ function CompraFilas({ compra: c, onSacar }: { compra: CompraDelEnvio; onSacar: 
             {i.gananciaUsd == null ? "—" : usd(i.gananciaUsd)}
           </td>
         </tr>
-      ))}
+        ))
+      )}
     </>
+  );
+}
+
+/**
+ * Un lote en el barco va en una sola fila con la suma de sus cartas: listar
+ * las 300 cartas de un set entero no aporta nada acá (están en Compras).
+ */
+function FilaResumenLote({ items }: { items: CartaDelEnvio[] }) {
+  const sumar = (f: (i: CartaDelEnvio) => number) => items.reduce((a, i) => a + f(i), 0);
+  const cartas = sumar((i) => i.quantity);
+  const vendidas = sumar((i) => i.vendidas);
+  const reservadas = items.filter((i) => i.reservada).length;
+  const conGanancia = items.filter((i) => i.gananciaUsd != null);
+  const ganancia = conGanancia.reduce((a, i) => a + (i.gananciaUsd ?? 0), 0);
+  return (
+    <tr className="border-b border-border last:border-0">
+      <td className="px-3 py-2 pl-6">
+        <div>{cartas} carta(s) cargadas</div>
+        <div className="text-xs text-ink-muted">
+          {[vendidas > 0 && `${vendidas} vendida(s)`, reservadas > 0 && `${reservadas} reservada(s)`]
+            .filter(Boolean)
+            .join(" · ") || "Ninguna vendida todavía"}
+        </div>
+      </td>
+      <td className="px-3 py-2 text-right whitespace-nowrap">{usd(sumar((i) => i.compraUsd))}</td>
+      <td className="px-3 py-2 text-right whitespace-nowrap text-ink-muted">{usd(sumar((i) => i.barcoUsd))}</td>
+      <td className="px-3 py-2 text-right whitespace-nowrap font-medium">{usd(sumar((i) => i.costoRealUsd))}</td>
+      <td className="px-3 py-2 text-right whitespace-nowrap">{vendidas > 0 ? usd(sumar((i) => i.vendidoUsd)) : "—"}</td>
+      <td
+        className={`px-3 py-2 text-right whitespace-nowrap ${
+          conGanancia.length === 0 ? "text-ink-muted" : ganancia >= 0 ? "text-positive" : "text-negative"
+        }`}
+      >
+        {conGanancia.length === 0 ? "—" : usd(ganancia)}
+      </td>
+    </tr>
   );
 }
 

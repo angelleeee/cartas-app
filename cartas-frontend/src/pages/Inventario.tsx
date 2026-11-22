@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type RefObject } from "react";
+import { Fragment, memo, useEffect, useRef, useState, type RefObject } from "react";
 import { api } from "../api/client";
 import { useAviso } from "../useAviso";
 import { CARD_CATEGORIES } from "../api/types";
@@ -17,6 +17,7 @@ import { SellModal } from "../components/SellModal";
 import { VenderVariasModal } from "../components/VenderVariasModal";
 import { PayModal } from "../components/PayModal";
 import { ExportSheetsModal } from "../components/ExportSheetsModal";
+import { VenderLoteModal } from "../components/VenderLoteModal";
 import { Paginacion } from "../components/Paginacion";
 import { usePaginacion, type Paginado } from "../usePaginacion";
 import { montoExacto, CURRENCY_SYMBOL, fechaCorta, montoCorto } from "../format";
@@ -63,12 +64,42 @@ function unidadesDe(p: Product) {
   };
 }
 const esConStock = (p: Product) => unidadesDe(p).total > 1;
+
+/**
+ * Un lote (sin desarmar) en Inventario: una sola fila con el título del lote y
+ * cómo están sus cartas; las cartas se piden al desplegarlo.
+ */
+interface FilaLote {
+  tipo: "lote";
+  purchaseId: string;
+  lotName: string;
+  seller: { name: string } | null;
+  date: string;
+  cartas: number; // las que coinciden con los filtros
+  cartasDelLote: number; // todas las cargadas
+  estados: Partial<Record<ProductStatus, number>>;
+  disponibles: number;
+  costoUsd: number;
+  // Las cartas de todo el lote sin ninguna venta (las que se van con «Vender
+  // lote»), sin importar los filtros, y lo que costaron.
+  libres: number;
+  costoLibresUsd: number;
+  envio: Product["envio"];
+  barco: Product["barco"];
+}
+type FilaInventario = Product | FilaLote;
+const esLote = (f: FilaInventario): f is FilaLote => "tipo" in f && f.tipo === "lote";
 const sePuedeVender = (p: Product) => unidadesDe(p).disponibles > 0;
 
 export function Inventario() {
   // Solo la página que se ve; `total` es cuántos hay con los filtros puestos.
-  const [products, setProducts] = useState<Product[]>([]);
+  // Cada fila es una carta suelta o un lote entero.
+  const [products, setProducts] = useState<FilaInventario[]>([]);
   const [total, setTotal] = useState(0);
+  const [totalProductos, setTotalProductos] = useState(0);
+  // Lotes desplegados y sus cartas (con los mismos filtros puestos).
+  const [abiertos, setAbiertos] = useState<Set<string>>(new Set());
+  const [cartasDeLote, setCartasDeLote] = useState<Map<string, Product[]>>(new Map());
   const [search, setSearch] = useState("");
   const [type, setType] = useState<ProductType | "">("");
   const [status, setStatus] = useState<ProductStatus | "">("");
@@ -89,6 +120,7 @@ export function Inventario() {
   // siga en pie aunque un filtro las saque de la tabla.
   const [seleccion, setSeleccion] = useState<Map<string, Product>>(new Map());
   const [vendiendoVarias, setVendiendoVarias] = useState(false);
+  const [venderLote, setVenderLote] = useState<FilaLote | null>(null);
   const [flash, avisar] = useAviso();
   const [exportando, setExportando] = useState(false);
   // Quién busca cada carta (lista de deseos de Clientes).
@@ -101,9 +133,8 @@ export function Inventario() {
   const filtros = { search, type, status, player, sport, set, insertName, parallel };
   const pag = usePaginacion(JSON.stringify(filtros));
 
-  function load() {
-    const nro = ++ultimaCarga.current;
-    const params = new URLSearchParams(pag.query);
+  function paramsDeFiltros() {
+    const params = new URLSearchParams();
     if (search) params.set("search", search);
     if (type) params.set("type", type);
     if (status) params.set("status", status);
@@ -112,24 +143,68 @@ export function Inventario() {
     if (set) params.set("set", set);
     if (insertName) params.set("insertName", insertName);
     if (parallel) params.set("parallel", parallel);
+    return params;
+  }
+
+  // Una carta que ya se vendió mientras tanto deja de estar elegida.
+  function sacarDeLaSeleccion(lista: Product[]) {
+    const yaNoSeVende = lista.filter((p) => !sePuedeVender(p));
+    setSeleccion((sel) => {
+      if (!yaNoSeVende.some((p) => sel.has(p.id))) return sel;
+      const nueva = new Map(sel);
+      for (const p of yaNoSeVende) nueva.delete(p.id);
+      return nueva;
+    });
+  }
+
+  // Las cartas de un lote, con los filtros puestos (si se busca "Messi", solo
+  // los Messi del lote).
+  function cargarLote(purchaseId: string) {
+    const params = paramsDeFiltros();
+    params.set("lote", purchaseId);
+    api
+      .get<Product[]>(`/products?${params}`)
+      .then((lista) => {
+        setCartasDeLote((m) => new Map(m).set(purchaseId, lista));
+        sacarDeLaSeleccion(lista);
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : "No se pudieron cargar las cartas del lote."));
+  }
+
+  function alternarLote(purchaseId: string) {
+    const abrir = !abiertos.has(purchaseId);
+    setAbiertos((a) => {
+      const nuevo = new Set(a);
+      if (abrir) nuevo.add(purchaseId);
+      else nuevo.delete(purchaseId);
+      return nuevo;
+    });
+    if (abrir) cargarLote(purchaseId);
+  }
+
+  function load() {
+    const nro = ++ultimaCarga.current;
+    const params = paramsDeFiltros();
+    for (const [k, v] of new URLSearchParams(pag.query)) params.set(k, v);
+    params.set("agruparLotes", "true");
     setLoading(true);
     setError(null);
     api
-      .get<Paginado<Product>>(`/products?${params.toString()}`)
+      .get<Paginado<FilaInventario> & { totalProductos: number }>(`/products?${params.toString()}`)
       .then((r) => {
         if (nro !== ultimaCarga.current) return;
         const lista = r.items;
         setProducts(lista);
         setTotal(r.total);
+        setTotalProductos(r.totalProductos);
         pag.sincronizar(r);
-        // Una carta que ya se vendió mientras tanto deja de estar elegida.
-        const yaNoSeVende = lista.filter((p) => !sePuedeVender(p));
-        setSeleccion((sel) => {
-          if (!yaNoSeVende.some((p) => sel.has(p.id))) return sel;
-          const nueva = new Map(sel);
-          for (const p of yaNoSeVende) nueva.delete(p.id);
-          return nueva;
-        });
+        sacarDeLaSeleccion(lista.filter((f): f is Product => !esLote(f)));
+        // Los lotes que siguen abiertos se vuelven a pedir (con los filtros nuevos).
+        const lotes = new Set(lista.filter(esLote).map((l) => l.purchaseId));
+        const siguen = [...abiertos].filter((id) => lotes.has(id));
+        // Mientras llegan, se siguen viendo las cartas de antes (sin parpadeo).
+        setAbiertos(new Set(siguen));
+        for (const id of siguen) cargarLote(id);
       })
       .catch((err) => {
         if (nro === ultimaCarga.current) setError(err instanceof Error ? err.message : "No se pudo cargar el inventario.");
@@ -172,10 +247,13 @@ export function Inventario() {
 
   // «Elegir todas» elige solo las de la página que se ve; las elegidas en
   // otras páginas siguen elegidas.
-  const vendiblesVisibles = products.filter(sePuedeVender);
+  const cartasVisibles: Product[] = products.flatMap((f) =>
+    esLote(f) ? (abiertos.has(f.purchaseId) ? (cartasDeLote.get(f.purchaseId) ?? []) : []) : [f]
+  );
+  const vendiblesVisibles = cartasVisibles.filter(sePuedeVender);
   const todasElegidas = vendiblesVisibles.length > 0 && vendiblesVisibles.every((p) => seleccion.has(p.id));
 
-  const enPagina = new Set(products.map((p) => p.id));
+  const enPagina = new Set(cartasVisibles.map((p) => p.id));
   const fueraDePagina = [...seleccion.keys()].filter((id) => !enPagina.has(id)).length;
 
   function alternarTodas() {
@@ -219,8 +297,14 @@ export function Inventario() {
   acciones.current = {
     alternarSeleccion,
     cancelarVenta,
-    marcarDetalles: (id, hasDetails) =>
-      setProducts((ps) => ps.map((x) => (x.id === id ? { ...x, hasDetails } : x))),
+    marcarDetalles: (id, hasDetails) => {
+      setProducts((ps) => ps.map((x) => (!esLote(x) && x.id === id ? { ...x, hasDetails } : x)));
+      setCartasDeLote((m) => {
+        const nueva = new Map(m);
+        for (const [lote, cartas] of m) nueva.set(lote, cartas.map((x) => (x.id === id ? { ...x, hasDetails } : x)));
+        return nueva;
+      });
+    },
     setError,
     setSellFor,
     setPayFor,
@@ -268,7 +352,7 @@ export function Inventario() {
           // estaba vacio hasta que llegaba la respuesta.
           loading
             ? "Cargando..."
-            : `${total} productos · las cartas se editan desde Compras`
+            : `${totalProductos} productos · las cartas se editan desde Compras`
         }
         action={
           <button
@@ -432,15 +516,46 @@ export function Inventario() {
             </tr>
           </thead>
           <tbody>
-            {products.map((p) => (
-              <FilaProducto
-                key={p.id}
-                p={p}
-                elegida={seleccion.has(p.id)}
-                buscadores={buscadaPor.get(p.id)}
-                acciones={acciones}
-              />
-            ))}
+            {products.map((f) =>
+              esLote(f) ? (
+                <Fragment key={f.purchaseId}>
+                  <FilaDeLote
+                    lote={f}
+                    abierto={abiertos.has(f.purchaseId)}
+                    hayFiltros={hayFiltros}
+                    onAlternar={() => alternarLote(f.purchaseId)}
+                    onVender={() => setVenderLote(f)}
+                  />
+                  {abiertos.has(f.purchaseId) &&
+                    (cartasDeLote.has(f.purchaseId) ? (
+                      cartasDeLote.get(f.purchaseId)!.map((p) => (
+                        <FilaProducto
+                          key={p.id}
+                          p={p}
+                          elegida={seleccion.has(p.id)}
+                          buscadores={buscadaPor.get(p.id)}
+                          acciones={acciones}
+                          enLote
+                        />
+                      ))
+                    ) : (
+                      <tr className="border-b border-border">
+                        <td colSpan={9} className="px-4 py-3 pl-12 text-xs text-ink-muted">
+                          Cargando las cartas del lote...
+                        </td>
+                      </tr>
+                    ))}
+                </Fragment>
+              ) : (
+                <FilaProducto
+                  key={f.id}
+                  p={f}
+                  elegida={seleccion.has(f.id)}
+                  buscadores={buscadaPor.get(f.id)}
+                  acciones={acciones}
+                />
+              )
+            )}
             {!loading && products.length === 0 && (
               <tr>
                 <td colSpan={9} className="px-4 py-8 text-center text-ink-muted">
@@ -500,6 +615,23 @@ export function Inventario() {
 
       {exportando && <ExportSheetsModal onClose={() => setExportando(false)} />}
 
+      {venderLote && (
+        <VenderLoteModal
+          purchaseId={venderLote.purchaseId}
+          nombre={venderLote.lotName}
+          libres={venderLote.libres}
+          yaVendidas={venderLote.cartasDelLote - venderLote.libres}
+          costoUsd={venderLote.costoLibresUsd}
+          onClose={() => setVenderLote(null)}
+          onDone={(msg) => {
+            setVenderLote(null);
+            load();
+            loadCustomers();
+            avisar(msg);
+          }}
+        />
+      )}
+
       {payFor && (
         <PayModal
           card={payFor.card}
@@ -544,18 +676,23 @@ const FilaProducto = memo(function FilaProducto({
   elegida,
   buscadores,
   acciones,
+  enLote = false,
 }: {
   p: Product;
   elegida: boolean;
   buscadores: string[] | undefined;
   acciones: RefObject<AccionesFila>;
+  // Es una carta de un lote desplegado: va con sangría debajo del lote.
+  enLote?: boolean;
 }) {
   const venta = ventaDe(p);
   const cardName = p.player || p.name;
   const stock = esConStock(p) ? unidadesDe(p) : null;
   return (
     <tr
-      className={`border-b border-border last:border-0 ${elegida ? "bg-gold-soft/30" : "hover:bg-paper/60"}`}
+      className={`border-b border-border last:border-0 ${
+        elegida ? "bg-gold-soft/30" : enLote ? "bg-paper/40 hover:bg-paper/70" : "hover:bg-paper/60"
+      }`}
     >
       <td className="pl-4 py-2.5">
         {sePuedeVender(p) && (
@@ -567,7 +704,7 @@ const FilaProducto = memo(function FilaProducto({
           />
         )}
       </td>
-      <td className="px-4 py-2.5">{p.name}</td>
+      <td className={`px-4 py-2.5 ${enLote ? "pl-9" : ""}`}>{p.name}</td>
       <td className="px-4 py-2.5 text-ink-muted">
         {p.type === "ACCESORIO"
           ? p.description || "Accesorio"
@@ -635,32 +772,7 @@ const FilaProducto = memo(function FilaProducto({
         )}
       </td>
       <td className="px-4 py-2.5 whitespace-nowrap">
-        {p.envio || p.barco ? (
-          <div className="flex flex-col items-start gap-1">
-            {p.envio && (
-              <Link
-                to={`/gastos?envio=${p.envio.id}`}
-                className="text-xs border border-border rounded-md px-2 py-1 text-ink-muted hover:text-ink hover:border-ink/40"
-                title={`Ver en Gastos el envío de ${p.envio.seller?.name ?? "Card Hobby"} del ${fechaCorta(p.envio.date)}`}
-              >
-                Ver envío →
-              </Link>
-            )}
-            {p.barco && (
-              <Link
-                to={`/envios?id=${p.barco.id}`}
-                className="text-xs border border-border rounded-md px-2 py-1 text-ink-muted hover:text-ink hover:border-ink/40"
-                title={`Ver el envío marítimo «${p.barco.name}»`}
-              >
-                🚢 {p.barco.name} →
-              </Link>
-            )}
-          </div>
-        ) : (
-          <span className="text-xs text-ink-muted" title="Todavía no está en ningún envío de Card Hobby ni en un barco">
-            —
-          </span>
-        )}
+        <CeldaEnvio envio={p.envio} barco={p.barco} />
       </td>
     </tr>
   );
@@ -798,5 +910,137 @@ function VentasConStock({
         </span>
       )}
     </div>
+  );
+}
+
+/** Botones al envío de Card Hobby (en Gastos) y al barco (en Envíos marítimos). */
+function CeldaEnvio({ envio, barco }: { envio: Product["envio"]; barco: Product["barco"] }) {
+  if (!envio && !barco) {
+    return (
+      <span className="text-xs text-ink-muted" title="Todavía no está en ningún envío de Card Hobby ni en un barco">
+        —
+      </span>
+    );
+  }
+  return (
+    <div className="flex flex-col items-start gap-1">
+      {envio && (
+        <Link
+          to={`/gastos?envio=${envio.id}`}
+          className="text-xs border border-border rounded-md px-2 py-1 text-ink-muted hover:text-ink hover:border-ink/40"
+          title={`Ver en Gastos el envío de ${envio.seller?.name ?? "Card Hobby"} del ${fechaCorta(envio.date)}`}
+        >
+          Ver envío →
+        </Link>
+      )}
+      {barco && (
+        <Link
+          to={`/envios?id=${barco.id}`}
+          className="text-xs border border-border rounded-md px-2 py-1 text-ink-muted hover:text-ink hover:border-ink/40"
+          title={`Ver el envío marítimo «${barco.name}»`}
+        >
+          🚢 {barco.name} →
+        </Link>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Un lote en una sola fila: su título, cuántas cartas tiene (y cuántas
+ * coinciden si hay filtros), en qué estado están y lo que costaron. La flecha
+ * despliega sus cartas debajo, que se venden como cualquier otra.
+ */
+function FilaDeLote({
+  lote,
+  abierto,
+  hayFiltros,
+  onAlternar,
+  onVender,
+}: {
+  lote: FilaLote;
+  abierto: boolean;
+  hayFiltros: boolean;
+  onAlternar: () => void;
+  onVender: () => void;
+}) {
+  const estados = Object.entries(lote.estados) as [ProductStatus, number][];
+  const reservadas = lote.estados.RESERVADO ?? 0;
+  const vendidas = lote.estados.VENDIDO ?? 0;
+  const filtradas = hayFiltros && lote.cartas < lote.cartasDelLote;
+  return (
+    <tr className={`border-b border-border ${abierto ? "bg-gold-soft/15" : "hover:bg-paper/60"}`}>
+      <td className="pl-4 py-2.5">
+        <button
+          onClick={onAlternar}
+          className="text-ink-muted hover:text-ink w-5"
+          aria-expanded={abierto}
+          title={abierto ? "Ocultar las cartas del lote" : "Ver las cartas del lote"}
+        >
+          {abierto ? "▾" : "▸"}
+        </button>
+      </td>
+      <td className="px-4 py-2.5" colSpan={2}>
+        <button
+          onClick={onAlternar}
+          className="text-left font-medium hover:underline underline-offset-2"
+          title={abierto ? "Ocultar las cartas del lote" : "Ver las cartas del lote"}
+        >
+          📦 Lote «{lote.lotName}»
+        </button>
+        <div className="text-xs text-ink-muted mt-0.5">
+          {[lote.seller?.name, fechaCorta(lote.date), filtradas && `${lote.cartas} de ${lote.cartasDelLote} coinciden con la búsqueda`]
+            .filter(Boolean)
+            .join(" · ")}
+        </div>
+      </td>
+      <td className="px-4 py-2.5">
+        <span className="text-xs text-ink-muted">—</span>
+      </td>
+      <td className="px-4 py-2.5 whitespace-nowrap">
+        <div>
+          <b>{lote.disponibles}</b> <span className="text-ink-muted">de {lote.cartas}</span>
+        </div>
+        <div className="text-xs text-ink-muted">disponible{lote.disponibles === 1 ? "" : "s"}</div>
+      </td>
+      <td className="px-4 py-2.5">
+        <div className="flex flex-col items-start gap-1">
+          {estados.map(([estado, n]) => (
+            <span
+              key={estado}
+              className="text-xs whitespace-nowrap inline-block bg-gold-soft text-gold-dark px-2 py-1 rounded"
+            >
+              {STATUS_LABEL[estado]}
+              {estados.length > 1 && ` · ${n}`}
+            </span>
+          ))}
+        </div>
+      </td>
+      <td className="px-4 py-2.5 whitespace-nowrap">
+        US$ {montoCorto(lote.costoUsd)}
+        {lote.cartas > 0 && (
+          <span className="block text-xs text-ink-muted">US$ {montoCorto(lote.costoUsd / lote.cartas)} c/u</span>
+        )}
+      </td>
+      <td className="px-4 py-2.5 text-xs whitespace-nowrap">
+        <div className="flex flex-col items-start gap-1">
+          {lote.libres > 0 && (
+            <button
+              onClick={onVender}
+              className="text-xs border border-border rounded-md px-2.5 py-1 hover:bg-paper text-ink-muted hover:text-ink"
+              title={`Vender juntas las ${lote.libres} cartas libres del lote a un mismo comprador`}
+            >
+              Vender lote
+            </button>
+          )}
+          {reservadas > 0 && <span className="text-gold-dark">⏳ {reservadas} reservada(s)</span>}
+          {vendidas > 0 && <span className="text-positive">✓ {vendidas} vendida(s)</span>}
+          {lote.libres === 0 && reservadas === 0 && vendidas === 0 && <span className="text-ink-muted">—</span>}
+        </div>
+      </td>
+      <td className="px-4 py-2.5 whitespace-nowrap">
+        <CeldaEnvio envio={lote.envio} barco={lote.barco} />
+      </td>
+    </tr>
   );
 }

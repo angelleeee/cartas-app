@@ -10,134 +10,288 @@ export const productsRouter = Router();
 
 const ENVIO_SELECT = { id: true, date: true, seller: { select: { name: true } } } as const;
 
-// GET /products?type=CARTA&status=DISPONIBLE&search=lebron&page=1&pageSize=50
-// Con `page` devuelve { items, total, page, pageSize }: solo la página que se
-// ve, con el total ya filtrado. Sin `page`, la lista entera.
+const PRODUCT_SELECT = {
+  id: true,
+  type: true,
+  name: true,
+  quantity: true,
+  status: true,
+  player: true,
+  set: true,
+  cardNumber: true,
+  language: true,
+  hasDetails: true,
+  insertName: true,
+  parallel: true,
+  description: true,
+} as const;
+type ProductoBase = Prisma.ProductGetPayload<{ select: typeof PRODUCT_SELECT }>;
+
+/** Los filtros de Inventario (y `lote`: solo las cartas de esa compra). */
+function filtrosDeInventario(q: Record<string, string>): Prisma.ProductWhereInput {
+  const { type, status, search, player, sport, set, insertName, parallel, lote } = q;
+  return {
+    ...(type ? { type: type as any } : {}),
+    ...(status ? { status: status as any } : {}),
+    ...(player ? { player: { equals: player, mode: "insensitive" } } : {}),
+    ...(sport ? { sport: { equals: sport, mode: "insensitive" } } : {}),
+    ...(set ? { set: { equals: set, mode: "insensitive" } } : {}),
+    ...(insertName ? { insertName: { equals: insertName, mode: "insensitive" } } : {}),
+    ...(parallel ? { parallel: { equals: parallel, mode: "insensitive" } } : {}),
+    ...(lote ? { purchaseItems: { some: { purchaseId: lote } } } : {}),
+    ...(search
+      ? {
+          OR: [
+            { name: { contains: search, mode: "insensitive" } },
+            { player: { contains: search, mode: "insensitive" } },
+            { set: { contains: search, mode: "insensitive" } },
+            { insertName: { contains: search, mode: "insensitive" } },
+          ],
+        }
+      : {}),
+  };
+}
+
+// El id desempata: con fechas iguales el orden tiene que ser fijo para que
+// una carta no salga en dos páginas (o en ninguna).
+const ORDEN_INVENTARIO = [{ createdAt: "desc" as const }, { id: "asc" as const }];
+
+/**
+ * Lo que cuelga de cada carta (ventas, envío de Card Hobby, barco y costo), traído
+ * aparte, tabla por tabla. Con `soloEstas` se pide solo lo de esas cartas; sin
+ * eso, todo sin filtrar (pedirlo "por estas ids" con cientos de ids era más lento).
+ */
+async function enriquecer(products: ProductoBase[], soloEstas: boolean) {
+  const ids = products.map((p) => p.id);
+  const deEstas = soloEstas ? { productId: { in: ids } } : {};
+  const [saleItems, enviosRepartidos, enviosDeLote, costos, enBarco] = await Promise.all([
+    // La venta viaja con la carta: Inventario es donde se gestiona qué pasa
+    // con ella después de comprada (disponible / reservada / vendida).
+    prisma.saleItem.findMany({
+      where: deEstas,
+      select: {
+        productId: true,
+        id: true,
+        quantity: true,
+        unitPriceOriginal: true,
+        unitPriceUsd: true,
+        sale: {
+          select: { id: true, status: true, buyerName: true, buyerContact: true, currency: true, paidDate: true },
+        },
+      },
+    }),
+    // El envío de Card Hobby en el que vino la carta (su grupo en Gastos):
+    // por el reparto o, si es de un lote, por el envío que cubre al lote.
+    prisma.expenseDistribution.findMany({
+      where: { ...deEstas, expense: { category: "CARDHOBBY" } },
+      select: { productId: true, expense: { select: ENVIO_SELECT } },
+    }),
+    prisma.purchaseItem.findMany({
+      where: { ...deEstas, purchase: { lotShipping: { isNot: null } } },
+      select: { productId: true, purchase: { select: { lotShipping: { select: { expense: { select: ENVIO_SELECT } } } } } },
+    }),
+    // Lo que costó cada carta con el envío ya repartido, vendida o no.
+    costosReales(soloEstas ? ids : undefined),
+    // El envío marítimo (barco) en el que viaja la compra de la carta.
+    prisma.purchaseItem.findMany({
+      where: { ...deEstas, purchase: { shipmentId: { not: null } } },
+      select: { productId: true, purchase: { select: { date: true, shipment: { select: { id: true, name: true } } } } },
+      orderBy: { purchase: { date: "desc" } },
+    }),
+  ]);
+
+  const ventasDe = new Map<string, Omit<(typeof saleItems)[number], "productId">[]>();
+  for (const { productId, ...item } of saleItems) {
+    const lista = ventasDe.get(productId);
+    if (lista) lista.push(item);
+    else ventasDe.set(productId, [item]);
+  }
+  type Envio = (typeof enviosRepartidos)[number]["expense"];
+  const envioDe = new Map<string, Envio>();
+  for (const d of enviosRepartidos) if (!envioDe.has(d.productId)) envioDe.set(d.productId, d.expense);
+  for (const i of enviosDeLote) {
+    const envio = i.purchase.lotShipping?.expense;
+    if (envio && !envioDe.has(i.productId)) envioDe.set(i.productId, envio);
+  }
+  // Si la carta está en más de una compra, vale el barco de la más reciente.
+  const barcoDe = new Map<string, { id: string; name: string }>();
+  for (const i of enBarco) {
+    if (i.purchase.shipment && !barcoDe.has(i.productId)) barcoDe.set(i.productId, i.purchase.shipment);
+  }
+
+  return products.map((p) => ({
+    ...p,
+    saleItems: ventasDe.get(p.id) ?? [],
+    costo: costos.get(p.id) ?? costoVacio,
+    envio: envioDe.get(p.id) ?? null,
+    barco: barcoDe.get(p.id) ?? null,
+  }));
+}
+
+/**
+ * La fila de un lote en Inventario: el título del lote y cómo están las cartas
+ * que coinciden con los filtros (`ids`), sin listarlas. Las cartas se piden
+ * aparte con GET /products?lote=<id> al desplegarlo.
+ */
+async function filasDeLotes(lotes: { purchaseId: string; ids: string[] }[]) {
+  const filas = new Map<string, unknown>();
+  if (lotes.length === 0) return filas;
+  const todas = lotes.flatMap((l) => l.ids);
+  // Para «Vender lote»: las cartas libres de TODO el lote (con o sin filtros),
+  // con la misma regla que POST /sales/lot (sin ninguna venta y con stock).
+  const itemsDeLotes = await prisma.purchaseItem.findMany({
+    where: { purchaseId: { in: lotes.map((l) => l.purchaseId) } },
+    select: { purchaseId: true, productId: true, product: { select: { quantity: true, _count: { select: { saleItems: true } } } } },
+  });
+  const libres = itemsDeLotes.filter((i) => i.product.quantity > 0 && i.product._count.saleItems === 0);
+  const [compras, productos, ventas, costos, costosLibres] = await Promise.all([
+    prisma.purchase.findMany({
+      where: { id: { in: lotes.map((l) => l.purchaseId) } },
+      select: {
+        id: true,
+        lotName: true,
+        lotSet: true,
+        date: true,
+        seller: { select: { name: true } },
+        shipment: { select: { id: true, name: true } },
+        lotShipping: { select: { expense: { select: ENVIO_SELECT } } },
+        _count: { select: { items: true } },
+      },
+    }),
+    prisma.product.findMany({ where: { id: { in: todas } }, select: { id: true, status: true, quantity: true } }),
+    prisma.saleItem.findMany({
+      where: { productId: { in: todas }, sale: { status: "PENDIENTE" } },
+      select: { productId: true, quantity: true },
+    }),
+    costosReales(todas),
+    costosReales(libres.map((i) => i.productId)),
+  ]);
+  const libresDe = new Map<string, { cartas: number; costoUsd: number }>();
+  for (const i of libres) {
+    const l = libresDe.get(i.purchaseId) ?? { cartas: 0, costoUsd: 0 };
+    l.cartas++;
+    l.costoUsd += costosLibres.get(i.productId)?.costoRealUnitarioUsd ?? 0;
+    libresDe.set(i.purchaseId, l);
+  }
+  const compraDe = new Map(compras.map((c) => [c.id, c]));
+  const productoDe = new Map(productos.map((p) => [p.id, p]));
+  const reservadasDe = new Map<string, number>();
+  for (const v of ventas) reservadasDe.set(v.productId, (reservadasDe.get(v.productId) ?? 0) + v.quantity);
+
+  for (const l of lotes) {
+    const c = compraDe.get(l.purchaseId);
+    if (!c) continue;
+    const estados: Record<string, number> = {};
+    let disponibles = 0;
+    let costoUsd = 0;
+    for (const id of l.ids) {
+      const p = productoDe.get(id);
+      if (!p) continue;
+      estados[p.status] = (estados[p.status] ?? 0) + 1;
+      if (p.quantity - (reservadasDe.get(id) ?? 0) > 0) disponibles++;
+      costoUsd += costos.get(id)?.costoRealUnitarioUsd ?? 0;
+    }
+    filas.set(l.purchaseId, {
+      tipo: "lote" as const,
+      purchaseId: c.id,
+      lotName: c.lotName || c.lotSet || "Lote sin nombre",
+      seller: c.seller,
+      date: c.date,
+      cartas: l.ids.length,
+      cartasDelLote: c._count.items,
+      estados,
+      disponibles,
+      costoUsd: Math.round(costoUsd * 100) / 100,
+      // Las que se venderían con «Vender lote» y lo que costaron.
+      libres: libresDe.get(c.id)?.cartas ?? 0,
+      costoLibresUsd: Math.round((libresDe.get(c.id)?.costoUsd ?? 0) * 100) / 100,
+      envio: c.lotShipping?.expense ?? null,
+      barco: c.shipment ?? null,
+    });
+  }
+  return filas;
+}
+
+/**
+ * GET /products?type=CARTA&status=DISPONIBLE&search=lebron&page=1&pageSize=50
+ * Con `page` devuelve { items, total, page, pageSize }: solo la página que se
+ * ve, con el total ya filtrado. Sin `page`, la lista entera.
+ * Con `agruparLotes=true` (Inventario), las cartas de cada lote (no desarmado)
+ * van juntas en una sola fila { tipo: "lote", ... } y la paginación cuenta
+ * filas: un lote es una. `totalProductos` es cuántas cartas coinciden.
+ * Con `lote=<id de compra>`, solo las cartas de ese lote (para desplegarlo).
+ */
 productsRouter.get(
   "/",
   asyncHandler(async (req, res) => {
-    const { type, status, search, player, sport, set, insertName, parallel } =
-      req.query as Record<string, string>;
-    const where: Prisma.ProductWhereInput = {
-      ...(type ? { type: type as any } : {}),
-      ...(status ? { status: status as any } : {}),
-      ...(player ? { player: { equals: player, mode: "insensitive" } } : {}),
-      ...(sport ? { sport: { equals: sport, mode: "insensitive" } } : {}),
-      ...(set ? { set: { equals: set, mode: "insensitive" } } : {}),
-      ...(insertName ? { insertName: { equals: insertName, mode: "insensitive" } } : {}),
-      ...(parallel ? { parallel: { equals: parallel, mode: "insensitive" } } : {}),
-      ...(search
-        ? {
-            OR: [
-              { name: { contains: search, mode: "insensitive" } },
-              { player: { contains: search, mode: "insensitive" } },
-              { set: { contains: search, mode: "insensitive" } },
-              { insertName: { contains: search, mode: "insensitive" } },
-            ],
-          }
-        : {}),
-    };
+    const q = req.query as Record<string, string>;
+    const where = filtrosDeInventario(q);
 
-    const paginar = pidePagina(req.query);
-    let pagina = leerPagina(req.query);
-    let total = 0;
-    if (paginar) {
-      total = await prisma.product.count({ where });
-      pagina = ajustarPagina(pagina, total);
+    if (!pidePagina(req.query)) {
+      const products = await prisma.product.findMany({ where, select: PRODUCT_SELECT, orderBy: ORDEN_INVENTARIO });
+      return res.json(await enriquecer(products, !!q.lote));
     }
 
-    const products = await prisma.product.findMany({
+    if (q.agruparLotes !== "true") {
+      const total = await prisma.product.count({ where });
+      const pagina = ajustarPagina(leerPagina(req.query), total);
+      const products = await prisma.product.findMany({
+        where,
+        select: PRODUCT_SELECT,
+        orderBy: ORDEN_INVENTARIO,
+        skip: pagina.skip,
+        take: pagina.take,
+      });
+      return res.json(paginado(await enriquecer(products, true), total, pagina));
+    }
+
+    // Todas las que coinciden, livianas, con su lote si es un lote sin
+    // desarmar. El lote ocupa el lugar de su carta más nueva.
+    const livianas = await prisma.product.findMany({
       where,
-      // Solo lo que muestra Inventario.
       select: {
         id: true,
-        type: true,
-        name: true,
-        quantity: true,
-        status: true,
-        player: true,
-        set: true,
-        cardNumber: true,
-        language: true,
-        hasDetails: true,
-        insertName: true,
-        parallel: true,
-        description: true,
-      },
-      // El id desempata: con fechas iguales el orden tiene que ser fijo para
-      // que una carta no salga en dos páginas (o en ninguna).
-      orderBy: [{ createdAt: "desc" }, { id: "asc" }],
-      ...(paginar ? { skip: pagina.skip, take: pagina.take } : {}),
-    });
-
-    // Lo que cuelga de cada carta se trae aparte, tabla por tabla. Con una
-    // página se pide solo lo de sus cartas; con la lista entera, todo sin
-    // filtrar (pedirlo "por estas ids" con cientos de ids era más lento).
-    const ids = products.map((p) => p.id);
-    const deEstas = paginar ? { productId: { in: ids } } : {};
-    const [saleItems, enviosRepartidos, enviosDeLote, costos, enBarco] = await Promise.all([
-      // La venta viaja con la carta: Inventario es donde se gestiona qué pasa
-      // con ella después de comprada (disponible / reservada / vendida).
-      prisma.saleItem.findMany({
-        where: deEstas,
-        select: {
-          productId: true,
-          id: true,
-          quantity: true,
-          unitPriceOriginal: true,
-          unitPriceUsd: true,
-          sale: {
-            select: { id: true, status: true, buyerName: true, buyerContact: true, currency: true, paidDate: true },
-          },
+        purchaseItems: {
+          where: { purchase: { isLot: true, lotDisassembledAt: null } },
+          select: { purchaseId: true },
+          take: 1,
         },
-      }),
-      // El envío de Card Hobby en el que vino la carta (su grupo en Gastos):
-      // por el reparto o, si es de un lote, por el envío que cubre al lote.
-      prisma.expenseDistribution.findMany({
-        where: { ...deEstas, expense: { category: "CARDHOBBY" } },
-        select: { productId: true, expense: { select: ENVIO_SELECT } },
-      }),
-      prisma.purchaseItem.findMany({
-        where: { ...deEstas, purchase: { lotShipping: { isNot: null } } },
-        select: { productId: true, purchase: { select: { lotShipping: { select: { expense: { select: ENVIO_SELECT } } } } } },
-      }),
-      // Lo que costó cada carta con el envío ya repartido, vendida o no.
-      costosReales(paginar ? ids : undefined),
-      // El envío marítimo (barco) en el que viaja la compra de la carta.
-      prisma.purchaseItem.findMany({
-        where: { ...deEstas, purchase: { shipmentId: { not: null } } },
-        select: { productId: true, purchase: { select: { date: true, shipment: { select: { id: true, name: true } } } } },
-        orderBy: { purchase: { date: "desc" } },
-      }),
+      },
+      orderBy: ORDEN_INVENTARIO,
+    });
+    type Lote = { tipo: "lote"; purchaseId: string; ids: string[] };
+    type Unidad = { tipo: "producto"; id: string } | Lote;
+    const unidades: Unidad[] = [];
+    const loteDe = new Map<string, Lote>();
+    for (const p of livianas) {
+      const purchaseId = p.purchaseItems[0]?.purchaseId;
+      if (!purchaseId) {
+        unidades.push({ tipo: "producto", id: p.id });
+        continue;
+      }
+      const lote = loteDe.get(purchaseId);
+      if (lote) lote.ids.push(p.id);
+      else {
+        const nuevo: Lote = { tipo: "lote", purchaseId, ids: [p.id] };
+        loteDe.set(purchaseId, nuevo);
+        unidades.push(nuevo);
+      }
+    }
+
+    const pagina = ajustarPagina(leerPagina(req.query), unidades.length);
+    const enPagina = unidades.slice(pagina.skip, pagina.skip + pagina.take);
+    const idsSueltas = enPagina.flatMap((u) => (u.tipo === "producto" ? [u.id] : []));
+    const [sueltas, lotes] = await Promise.all([
+      prisma.product
+        .findMany({ where: { id: { in: idsSueltas } }, select: PRODUCT_SELECT })
+        .then((ps) => enriquecer(ps, true)),
+      filasDeLotes(enPagina.filter((u): u is Lote => u.tipo === "lote")),
     ]);
-
-    const ventasDe = new Map<string, Omit<(typeof saleItems)[number], "productId">[]>();
-    for (const { productId, ...item } of saleItems) {
-      const lista = ventasDe.get(productId);
-      if (lista) lista.push(item);
-      else ventasDe.set(productId, [item]);
-    }
-    type Envio = (typeof enviosRepartidos)[number]["expense"];
-    const envioDe = new Map<string, Envio>();
-    for (const d of enviosRepartidos) if (!envioDe.has(d.productId)) envioDe.set(d.productId, d.expense);
-    for (const i of enviosDeLote) {
-      const envio = i.purchase.lotShipping?.expense;
-      if (envio && !envioDe.has(i.productId)) envioDe.set(i.productId, envio);
-    }
-    // Si la carta está en más de una compra, vale el barco de la más reciente.
-    const barcoDe = new Map<string, { id: string; name: string }>();
-    for (const i of enBarco) {
-      if (i.purchase.shipment && !barcoDe.has(i.productId)) barcoDe.set(i.productId, i.purchase.shipment);
-    }
-
-    const filas = products.map((p) => ({
-      ...p,
-      saleItems: ventasDe.get(p.id) ?? [],
-      costo: costos.get(p.id) ?? costoVacio,
-      envio: envioDe.get(p.id) ?? null,
-      barco: barcoDe.get(p.id) ?? null,
-    }));
-    res.json(paginar ? paginado(filas, total, pagina) : filas);
+    const sueltaDe = new Map(sueltas.map((p) => [p.id, p]));
+    const items = enPagina
+      .map((u) => (u.tipo === "producto" ? sueltaDe.get(u.id) : lotes.get(u.purchaseId)))
+      .filter(Boolean);
+    res.json(paginado(items, unidades.length, pagina, { totalProductos: livianas.length }));
   })
 );
 

@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Paginacion } from "../components/Paginacion";
 import { NombreVendedor } from "../components/NombreVendedor";
+import { VenderLoteModal } from "../components/VenderLoteModal";
 import { usePaginacion, type Paginado } from "../usePaginacion";
 import { api } from "../api/client";
 import { useAviso } from "../useAviso";
@@ -11,7 +12,7 @@ import { TopBar } from "../components/TopBar";
 import { BotonDetalles } from "../components/BotonDetalles";
 import { ComboBox } from "../components/ComboBox";
 import { Modal } from "../components/Modal";
-import { montoExacto, CURRENCY_SYMBOL, fechaCorta, montoCorto } from "../format";
+import { CURRENCY_SYMBOL, fechaCorta, montoCorto } from "../format";
 
 // Qué se compró: una carta (con colección/insert/paralela) o un accesorio
 // (toploaders, sobres, cajas...), que se carga mucho más simple.
@@ -1620,7 +1621,7 @@ export function Compras() {
       )}
 
       {venderLote && (
-        <VenderLoteModal
+        <VenderLoteDeCompras
           lote={venderLote}
           onClose={() => setVenderLote(null)}
           onDone={(msg) => {
@@ -1922,13 +1923,10 @@ function LoteCard({
 }
 
 /**
- * Vender un lote entero: todas sus cartas libres se van juntas al mismo
- * comprador por un precio total. El precio se reparte entre ellas en
- * proporción a lo que costó cada una (lo hace el backend), así la ganancia
- * por carta queda realista. Queda PENDIENTE de pago, igual que una venta
- * suelta: recién al cobrarla cuenta como ingreso.
+ * «Vender lote» desde la tarjeta del lote en Compras: arma lo que necesita el
+ * modal compartido (cuántas cartas libres hay y lo que costaron).
  */
-function VenderLoteModal({
+function VenderLoteDeCompras({
   lote,
   onClose,
   onDone,
@@ -1938,127 +1936,17 @@ function VenderLoteModal({
   onDone: (msg: string) => void;
 }) {
   const vendibles = cartasVendibles(lote);
-  const yaVendidas = lote.items.length - vendibles.length;
-  // Lo que costaron esas cartas: lo pagado al vendedor más su parte del envío.
-  const costoUsd = vendibles.reduce((a, i) => a + Number(i.unitPriceUsd) * i.quantity + Number(i.envioUsd ?? 0), 0);
-
-  const [buyerName, setBuyerName] = useState("");
-  const [buyerContact, setBuyerContact] = useState("");
-  const [amount, setAmount] = useState("");
-  const [currency, setCurrency] = useState<Currency>("ARS");
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
-  const [saving, setSaving] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-
-  const monto = Number(amount) || 0;
-  const porCarta = vendibles.length > 0 ? monto / vendibles.length : 0;
-  // La ganancia solo se puede anticipar si el precio ya está en dólares; en
-  // pesos depende de la tasa del día en que cobres.
-  const gananciaUsd = currency === "USD" ? monto - costoUsd : null;
-
-  async function guardar() {
-    setErr(null);
-    if (!buyerName.trim()) return setErr("Cargá a quién se lo vendiste.");
-    if (!(monto > 0)) return setErr("Cargá el precio de venta del lote.");
-    setSaving(true);
-    try {
-      const r = await api.post<{ cartas: number }>("/sales/lot", {
-        purchaseId: lote.id,
-        buyerName: buyerName.trim(),
-        buyerContact: buyerContact.trim() || null,
-        amountOriginal: monto,
-        currency,
-        date,
-      });
-      onDone(`Lote vendido a ${buyerName.trim()}: ${r.cartas} carta(s) reservadas, a cobrar`);
-    } catch (e: any) {
-      setErr(e.message);
-      setSaving(false);
-    }
-  }
-
-  const cls = "border border-border rounded-md px-3 py-2 text-sm w-full focus:outline-none focus:ring-2 focus:ring-gold/40";
-
   return (
-    <Modal title={`Vender lote · ${lote.lotName || "lote"}`} onClose={onClose}>
-      <div className="space-y-3">
-        <p className="text-xs text-ink-muted">
-          Se venden juntas las <b>{vendibles.length} carta(s)</b> libres del lote
-          {yaVendidas > 0 && <> (hay {yaVendidas} que ya vendiste suelta(s) y no entran)</>}. El precio se reparte
-          entre ellas según lo que costó cada una. Queda a cobrar: recién cuando registres el pago cuenta como
-          ingreso.
-        </p>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <input
-            className={cls}
-            placeholder="¿A quién se lo vendiste?"
-            value={buyerName}
-            onChange={(e) => setBuyerName(e.target.value)}
-          />
-          <input
-            className={cls}
-            placeholder="Contacto (opcional)"
-            value={buyerContact}
-            onChange={(e) => setBuyerContact(e.target.value)}
-          />
-          <div className="flex gap-2">
-            <input
-              className={cls}
-              type="number"
-              step="any"
-              placeholder="Precio del lote (total)"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-            />
-            <select
-              className={`${cls} w-28`}
-              value={currency}
-              onChange={(e) => setCurrency(e.target.value as Currency)}
-            >
-              <option value="ARS">ARS</option>
-              <option value="USD">USD</option>
-            </select>
-          </div>
-          <input className={cls} type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-        </div>
-
-        <div className="text-xs text-ink-muted border-t border-border pt-2 space-y-0.5">
-          <div>
-            Costo de las cartas: <b className="text-ink">US$ {montoCorto(costoUsd)}</b> (con envío)
-          </div>
-          {monto > 0 && (
-            <div>
-              Precio: {CURRENCY_SYMBOL[currency]} {montoExacto(monto)} ·{" "}
-              {CURRENCY_SYMBOL[currency]} {montoCorto(porCarta)} por carta
-              {gananciaUsd != null && (
-                <>
-                  {" · "}
-                  <b className={gananciaUsd >= 0 ? "text-positive" : "text-negative"}>
-                    ganancia US$ {montoCorto(gananciaUsd)}
-                  </b>
-                </>
-              )}
-            </div>
-          )}
-        </div>
-
-        {err && <p className="text-negative text-sm">{err}</p>}
-
-        <div className="flex justify-end gap-2 pt-1">
-          <button onClick={onClose} className="text-sm px-4 py-2 rounded-md border border-border hover:bg-paper">
-            Cancelar
-          </button>
-          <button
-            onClick={guardar}
-            disabled={saving || vendibles.length === 0}
-            className="text-sm px-4 py-2 rounded-md bg-ink text-white font-medium hover:bg-ink-soft disabled:opacity-50"
-          >
-            {saving ? "Guardando..." : "Vender lote"}
-          </button>
-        </div>
-      </div>
-    </Modal>
+    <VenderLoteModal
+      purchaseId={lote.id}
+      nombre={lote.lotName || "lote"}
+      libres={vendibles.length}
+      yaVendidas={lote.items.length - vendibles.length}
+      // Lo que costaron: lo pagado al vendedor más su parte del envío.
+      costoUsd={vendibles.reduce((a, i) => a + Number(i.unitPriceUsd) * i.quantity + Number(i.envioUsd ?? 0), 0)}
+      onClose={onClose}
+      onDone={onDone}
+    />
   );
 }
 

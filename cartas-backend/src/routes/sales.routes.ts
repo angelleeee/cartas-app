@@ -260,7 +260,7 @@ salesRouter.put(
     // 0 vale (carta regalada); negativo o vacío no.
     if (!(Number(amountUsd) >= 0)) throw httpError(400, "Poné el monto recibido en USD.");
 
-    const sale = await prisma.$transaction((tx) => cobrarVenta(tx, req.params.id, amountUsd, paidDate));
+    const sale = await prisma.$transaction((tx) => cobrarVenta(tx, req.params.id, amountUsd, paidDate), TX_MARCAR);
 
     res.json(sale);
   })
@@ -376,19 +376,14 @@ salesRouter.post(
         include: { items: true },
       });
 
-      for (const item of disponibles) {
-        await tx.product.update({ where: { id: item.productId }, data: { status: ProductStatus.RESERVADO } });
-        await tx.productHistory.create({
-          data: {
-            productId: item.productId,
-            event: "RESERVADO",
-            detail: `Vendida con el lote${purchase.lotName ? ` «${purchase.lotName}»` : ""} a ${name ?? "un comprador"} (pendiente de pago)`,
-          },
-        });
-      }
+      // Todas de una: de a una, un lote de 300 cartas cortaba la transacción por tiempo.
+      const ids = disponibles.map((i) => i.productId);
+      await tx.product.updateMany({ where: { id: { in: ids } }, data: { status: ProductStatus.RESERVADO } });
+      const detail = `Vendida con el lote${purchase.lotName ? ` «${purchase.lotName}»` : ""} a ${name ?? "un comprador"} (pendiente de pago)`;
+      await tx.productHistory.createMany({ data: ids.map((productId) => ({ productId, event: "RESERVADO", detail })) });
 
       return { ...created, cartas: disponibles.length };
-    });
+    }, TX_MARCAR);
 
     res.status(201).json(sale);
   })
@@ -536,7 +531,7 @@ salesRouter.post(
 salesRouter.delete(
   "/:id",
   asyncHandler(async (req, res) => {
-    await prisma.$transaction((tx) => cancelarVenta(tx, req.params.id));
+    await prisma.$transaction((tx) => cancelarVenta(tx, req.params.id), TX_MARCAR);
     res.status(204).send();
   })
 );
