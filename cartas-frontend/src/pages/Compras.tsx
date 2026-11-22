@@ -403,7 +403,10 @@ interface AccionesListado {
 const ListadoCompras = memo(function ListadoCompras({
   lotes,
   pagina,
-  pag,
+  page,
+  pageSize,
+  setPage,
+  setPageSize,
   verLotesCompletos,
   setVerLotesCompletos,
   monthFilter,
@@ -415,7 +418,12 @@ const ListadoCompras = memo(function ListadoCompras({
 }: {
   lotes: PurchaseRow[];
   pagina: PaginaCompras | null;
-  pag: Pick<ReturnType<typeof usePaginacion>, "page" | "pageSize" | "setPage" | "setPageSize">;
+  // Valores sueltos (no el objeto de usePaginacion, que es nuevo en cada
+  // dibujo): así tipear en el formulario no redibuja el listado.
+  page: number;
+  pageSize: number;
+  setPage: (n: number) => void;
+  setPageSize: (n: number) => void;
   verLotesCompletos: boolean;
   setVerLotesCompletos: (v: boolean) => void;
   monthFilter: string;
@@ -503,11 +511,11 @@ const ListadoCompras = memo(function ListadoCompras({
 
     {/* ---------- Tabla ---------- */}
     <Paginacion
-      page={pag.page}
-      pageSize={pag.pageSize}
+      page={page}
+      pageSize={pageSize}
       total={pagina?.total ?? 0}
-      onPage={pag.setPage}
-      onPageSize={pag.setPageSize}
+      onPage={setPage}
+      onPageSize={setPageSize}
     />
     <div className="bg-surface border border-border rounded-lg overflow-x-auto">
       <table className="w-full text-sm">
@@ -631,11 +639,11 @@ const ListadoCompras = memo(function ListadoCompras({
       </table>
     </div>
     <Paginacion
-      page={pag.page}
-      pageSize={pag.pageSize}
+      page={page}
+      pageSize={pageSize}
       total={pagina?.total ?? 0}
-      onPage={pag.setPage}
-      onPageSize={pag.setPageSize}
+      onPage={setPage}
+      onPageSize={setPageSize}
       abajo
     />
     </>
@@ -1569,7 +1577,10 @@ export function Compras() {
       <ListadoCompras
         lotes={lotes}
         pagina={pagina}
-        pag={pag}
+        page={pag.page}
+        pageSize={pag.pageSize}
+        setPage={pag.setPage}
+        setPageSize={pag.setPageSize}
         verLotesCompletos={verLotesCompletos}
         setVerLotesCompletos={setVerLotesCompletos}
         monthFilter={monthFilter}
@@ -1663,23 +1674,73 @@ const modalInputCls =
   "border border-border rounded-md px-3 py-2 text-sm w-full focus:outline-none focus:ring-2 focus:ring-gold/40";
 
 /** Los campos de una carta (jugador, colección, insert, paralela, categoría). */
+/**
+ * Las listas de sugerencias de una carta (jugadores, colecciones, inserts y
+ * paralelas), cada una con un id que depende solo de qué lista es. Dos cartas
+ * de la misma categoría y colección usan las mismas listas.
+ */
+function listasDeCarta(card: Pick<CardValues, "sport" | "set">, opts: ChecklistOpts) {
+  const ms = opts.findSet(card.set);
+  const id = (tipo: string, clave: string) => `dl-${tipo}-${encodeURIComponent(clave.trim().toLowerCase())}`;
+  return {
+    jugadores: { id: id("jug", card.sport), options: () => opts.playerOptionsFor(card.sport) },
+    colecciones: { id: id("set", card.sport), options: () => opts.setOptionsFor(card.sport) },
+    inserts: { id: id("ins", ms ? ms.name : "*"), options: () => (ms ? ms.inserts : opts.allInserts) },
+    paralelas: { id: id("par", ms ? ms.name : "*"), options: () => (ms ? ms.parallels : opts.allParallels) },
+  };
+}
+
+/**
+ * Las listas de sugerencias que usan las filas de un formulario de muchas
+ * cartas, una sola vez cada una (ver CardFields con `listasCompartidas`).
+ * Solo se vuelve a dibujar si cambia alguna categoría o colección, no al
+ * escribir un jugador.
+ */
+const ListasCompartidas = memo(function ListasCompartidas({ firma, opts }: { firma: string; opts: ChecklistOpts }) {
+  const listas = new Map<string, () => string[]>();
+  // La firma es la lista (en JSON) de pares [categoría, colección] distintos.
+  for (const [sport, set] of JSON.parse(firma) as [string, string][]) {
+    for (const l of Object.values(listasDeCarta({ sport, set }, opts))) if (!listas.has(l.id)) listas.set(l.id, l.options);
+  }
+  return (
+    <>
+      {[...listas].map(([id, options]) => (
+        <datalist key={id} id={id}>
+          {options().map((o) => (
+            <option key={o} value={o} />
+          ))}
+        </datalist>
+      ))}
+    </>
+  );
+});
+const firmaDeListas = (cards: Pick<CardValues, "sport" | "set">[]) => {
+  const pares = new Map(cards.map((c) => [`${c.sport.trim().toLowerCase()}|${c.set.trim().toLowerCase()}`, [c.sport, c.set]]));
+  return JSON.stringify([...pares.values()]);
+};
+
 function CardFields({
   card,
   onChange,
   opts,
   cls,
+  listasCompartidas = false,
 }: {
   card: CardValues;
   onChange: (p: Partial<CardValues>) => void;
   opts: ChecklistOpts;
   cls: string;
+  // Las sugerencias vienen de <ListasCompartidas> en vez de una lista propia por campo.
+  listasCompartidas?: boolean;
 }) {
   const ms = opts.findSet(card.set);
   const et = etiquetasDe(card.sport);
+  const listas = listasDeCarta(card, opts);
+  const sinLista: string[] = [];
   return (
     <>
-      <ComboBox value={card.player} onChange={(v) => onChange({ player: v })} options={opts.playerOptionsFor(card.sport)} placeholder={et.player} className={cls} />
-      <ComboBox value={card.set} onChange={(v) => onChange({ set: v })} options={opts.setOptionsFor(card.sport)} placeholder={et.set} className={cls} />
+      <ComboBox value={card.player} onChange={(v) => onChange({ player: v })} options={listasCompartidas ? sinLista : opts.playerOptionsFor(card.sport)} listId={listasCompartidas ? listas.jugadores.id : undefined} placeholder={et.player} className={cls} />
+      <ComboBox value={card.set} onChange={(v) => onChange({ set: v })} options={listasCompartidas ? sinLista : opts.setOptionsFor(card.sport)} listId={listasCompartidas ? listas.colecciones.id : undefined} placeholder={et.set} className={cls} />
       {esPokemon(card.sport) && (
         <input value={card.cardNumber} onChange={(e) => onChange({ cardNumber: e.target.value })} placeholder={et.cardNumber} title={et.ayudaNumero} className={cls} />
       )}
@@ -1693,8 +1754,8 @@ function CardFields({
           ))}
         </select>
       )}
-      <ComboBox value={card.insertName} onChange={(v) => onChange({ insertName: v })} options={ms ? ms.inserts : opts.allInserts} placeholder={et.insertName} title={et.ayudaInsert} className={cls} />
-      <ComboBox value={card.parallel} onChange={(v) => onChange({ parallel: v })} options={ms ? ms.parallels : opts.allParallels} placeholder={et.parallel} title={et.ayudaParalela} className={cls} />
+      <ComboBox value={card.insertName} onChange={(v) => onChange({ insertName: v })} options={listasCompartidas ? sinLista : ms ? ms.inserts : opts.allInserts} listId={listasCompartidas ? listas.inserts.id : undefined} placeholder={et.insertName} title={et.ayudaInsert} className={cls} />
+      <ComboBox value={card.parallel} onChange={(v) => onChange({ parallel: v })} options={listasCompartidas ? sinLista : ms ? ms.parallels : opts.allParallels} listId={listasCompartidas ? listas.paralelas.id : undefined} placeholder={et.parallel} title={et.ayudaParalela} className={cls} />
       <select value={card.sport} onChange={(e) => onChange({ sport: e.target.value })} className={cls}>
         <option value="">Categoría...</option>
         {CARD_CATEGORIES.map((c) => (
@@ -2008,6 +2069,64 @@ function VenderLoteModal({
  * pierde, porque el lote se sigue dividiendo por la cantidad comprada.
  * Solo se guardan las filas con jugador; las vacías quedan para después.
  */
+interface AccionesFilaLote {
+  patch: (i: number, p: Partial<CardValues>) => void;
+  quitarNoLlego: (i: number) => void;
+  quitarFila: (i: number) => void;
+}
+
+/** Una fila del modal «Cargar cartas»: solo se redibuja si cambia su carta. */
+const FilaCargaLote = memo(function FilaCargaLote({
+  card,
+  indice,
+  numero,
+  opts,
+  quitar,
+  acciones,
+}: {
+  card: CardDraft;
+  indice: number;
+  numero: number;
+  opts: ChecklistOpts;
+  quitar: "no-llego" | "fila" | null;
+  acciones: AccionesFilaLote;
+}) {
+  return (
+    <div className="flex items-start gap-2">
+      <span className="text-xs text-ink-muted w-7 shrink-0 text-right pt-2.5">{numero}.</span>
+      <div className={`grid grid-cols-2 ${esPokemon(card.sport) ? "md:grid-cols-7" : "md:grid-cols-5"} gap-2 flex-1`}>
+        <CardFields
+          card={card}
+          onChange={(p) => acciones.patch(indice, p)}
+          opts={opts}
+          cls={modalInputCls}
+          listasCompartidas
+        />
+      </div>
+      {quitar === "no-llego" && (
+        <button
+          type="button"
+          onClick={() => acciones.quitarNoLlego(indice)}
+          className="text-ink-muted hover:text-negative px-1 pt-2"
+          title="Quitar esta celda: la carta no llegó"
+        >
+          ✕
+        </button>
+      )}
+      {quitar === "fila" && (
+        <button
+          type="button"
+          onClick={() => acciones.quitarFila(indice)}
+          className="text-ink-muted hover:text-negative px-1 pt-2"
+          title="Quitar esta fila"
+        >
+          ✕
+        </button>
+      )}
+    </div>
+  );
+});
+
 function CargarLoteModal({
   lote,
   opts,
@@ -2042,8 +2161,20 @@ function CargarLoteModal({
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  const patchCard = (i: number, p: Partial<CardValues>) =>
-    setCards((cs) => cs.map((c, j) => (j === i ? { ...c, ...p } : c)));
+  // Las filas reciben siempre este mismo objeto (solo usa los setters, que no
+  // cambian): al escribir en una, solo esa se vuelve a dibujar. Con 40 filas,
+  // redibujarlas todas trababa el tipeo.
+  const accionesFila = useMemo<AccionesFilaLote>(
+    () => ({
+      patch: (i, p) => setCards((cs) => cs.map((c, j) => (j === i ? { ...c, ...p } : c))),
+      quitarNoLlego: (i) => {
+        setCards((cs) => cs.filter((_, j) => j !== i));
+        setNoLlegaron((n) => n + 1);
+      },
+      quitarFila: (i) => setCards((cs) => cs.filter((_, j) => j !== i)),
+    }),
+    []
+  );
   const tieneJugador = (c: CardDraft) => c.player.trim() !== "";
   const completas = cards.filter(tieneJugador);
   const total = totalLote(lote);
@@ -2063,10 +2194,6 @@ function CargarLoteModal({
       const quitar = idx === -1 ? cs.length - 1 : idx;
       return cs.filter((_, j) => j !== quitar);
     });
-    setNoLlegaron((n) => n + 1);
-  }
-  function quitarFila(i: number) {
-    setCards((cs) => cs.filter((_, j) => j !== i));
     setNoLlegaron((n) => n + 1);
   }
   function deshacerCelda() {
@@ -2141,34 +2268,17 @@ function CargarLoteModal({
           <p className="text-sm text-ink-muted">Este lote ya no tiene espacios: todas sus cartas están cargadas o no llegaron.</p>
         ) : (
           <div className="space-y-2 max-h-[55vh] overflow-y-auto pr-1">
+            <ListasCompartidas firma={firmaDeListas(cards)} opts={opts} />
             {cards.map((card, i) => (
-              <div key={card.uid} className="flex items-start gap-2">
-                <span className="text-xs text-ink-muted w-7 shrink-0 text-right pt-2.5">{cargadas + i + 1}.</span>
-                <div className={`grid grid-cols-2 ${esPokemon(card.sport) ? "md:grid-cols-7" : "md:grid-cols-5"} gap-2 flex-1`}>
-                  <CardFields card={card} onChange={(p) => patchCard(i, p)} opts={opts} cls={modalInputCls} />
-                </div>
-                {lote.lotQuantity != null ? (
-                  <button
-                    type="button"
-                    onClick={() => quitarFila(i)}
-                    className="text-ink-muted hover:text-negative px-1 pt-2"
-                    title="Quitar esta celda: la carta no llegó"
-                  >
-                    ✕
-                  </button>
-                ) : (
-                  cards.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => setCards((cs) => cs.filter((_, j) => j !== i))}
-                      className="text-ink-muted hover:text-negative px-1 pt-2"
-                      title="Quitar esta fila"
-                    >
-                      ✕
-                    </button>
-                  )
-                )}
-              </div>
+              <FilaCargaLote
+                key={card.uid}
+                card={card}
+                indice={i}
+                numero={cargadas + i + 1}
+                opts={opts}
+                quitar={lote.lotQuantity != null ? "no-llego" : cards.length > 1 ? "fila" : null}
+                acciones={accionesFila}
+              />
             ))}
           </div>
         )}

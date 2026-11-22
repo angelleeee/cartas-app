@@ -8,6 +8,10 @@ interface ComboBoxProps {
   // Aclaración al pasar el mouse, para carteles que no entran en el campo.
   title?: string;
   className?: string;
+  // Usar una lista de sugerencias (<datalist>) que ya está en la página en vez
+  // de armar una propia: con muchos campos iguales (ej: cargar un lote) cada
+  // uno repetía la lista entera y la página se volvía lenta.
+  listId?: string;
 }
 
 /**
@@ -16,8 +20,9 @@ interface ComboBoxProps {
  * Ideal para colección/insert/paralela, que crecen constantemente y no
  * son una lista cerrada.
  */
-export function ComboBox({ value, onChange, options, placeholder, title, className }: ComboBoxProps) {
-  const id = useId();
+export function ComboBox({ value, onChange, options, placeholder, title, className, listId }: ComboBoxProps) {
+  const propio = useId();
+  const id = listId ?? propio;
   return (
     <>
       <input
@@ -32,11 +37,13 @@ export function ComboBox({ value, onChange, options, placeholder, title, classNa
         }
         autoComplete="off"
       />
-      <datalist id={id}>
-        {options.map((o) => (
-          <option key={o} value={o} />
-        ))}
-      </datalist>
+      {!listId && (
+        <datalist id={id}>
+          {options.map((o) => (
+            <option key={o} value={o} />
+          ))}
+        </datalist>
+      )}
     </>
   );
 }

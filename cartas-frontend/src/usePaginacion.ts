@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 
 /** Lo que devuelve el servidor cuando se le pide una página. */
@@ -36,17 +36,24 @@ export function usePaginacion(filtros: string) {
   const cambiaronFiltros = filtrosPrevios.current !== filtros;
   const page = cambiaronFiltros ? 1 : pageUrl >= 1 ? pageUrl : 1;
 
-  function cambiar(cambios: { page?: number; pageSize?: number }, replace = false) {
-    setParams(
-      (prev) => {
-        const p = new URLSearchParams(prev);
-        if (cambios.page !== undefined) p.set("page", String(cambios.page));
-        if (cambios.pageSize !== undefined) p.set("pageSize", String(cambios.pageSize));
-        return p;
-      },
-      { replace }
-    );
-  }
+  // Estable entre dibujos (no cambia al tipear en otro lado de la página),
+  // para que una lista memorizada que recibe setPage/setPageSize no se redibuje.
+  const cambiar = useCallback(
+    (cambios: { page?: number; pageSize?: number }, replace = false) => {
+      setParams(
+        (prev) => {
+          const p = new URLSearchParams(prev);
+          if (cambios.page !== undefined) p.set("page", String(cambios.page));
+          if (cambios.pageSize !== undefined) p.set("pageSize", String(cambios.pageSize));
+          return p;
+        },
+        { replace }
+      );
+    },
+    [setParams]
+  );
+  const setPage = useCallback((n: number) => cambiar({ page: n }), [cambiar]);
+  const setPageSize = useCallback((n: number) => cambiar({ page: 1, pageSize: n }), [cambiar]);
 
   useEffect(() => {
     if (!cambiaronFiltros) return;
@@ -60,8 +67,8 @@ export function usePaginacion(filtros: string) {
     pageSize,
     /** Para sumar a la consulta: `page=2&pageSize=50`. */
     query: `page=${page}&pageSize=${pageSize}`,
-    setPage: (n: number) => cambiar({ page: n }),
-    setPageSize: (n: number) => cambiar({ page: 1, pageSize: n }),
+    setPage,
+    setPageSize,
     /**
      * El servidor puede devolver otra página que la pedida (si la pedida ya
      * no existe, o al saltar a un registro): la URL pasa a decir esa.
