@@ -32,17 +32,31 @@ export async function repartirLote(tx: Tx, purchaseId: string) {
   const unit = Math.floor((total / divisor) * 100) / 100;
   const completo = cargadas === divisor;
 
-  for (const [idx, item] of purchase.items.entries()) {
-    const esUltima = idx === purchase.items.length - 1;
-    const itemTotal = completo && esUltima ? total - unit * (cargadas - item.quantity) : unit * item.quantity;
-    const unitPriceOriginal = round4(itemTotal / item.quantity);
+  const datos = (itemTotal: number, cantidad: number) => {
+    const unitPriceOriginal = round4(itemTotal / cantidad);
+    return {
+      unitPriceOriginal,
+      totalPriceOriginal: round4(itemTotal),
+      unitPriceUsd: toUsd(unitPriceOriginal, rate, purchase.currency),
+    };
+  };
+
+  // Todas las cartas con la misma cantidad llevan el mismo precio: se
+  // actualizan juntas (de a una, un lote de 300 cartas eran 300 consultas).
+  // La última, si el lote está completo, va aparte con la diferencia.
+  const ultima = completo ? purchase.items[purchase.items.length - 1] : null;
+  const porCantidad = new Map<number, string[]>();
+  for (const item of purchase.items) {
+    if (item === ultima) continue;
+    porCantidad.set(item.quantity, [...(porCantidad.get(item.quantity) ?? []), item.id]);
+  }
+  for (const [cantidad, ids] of porCantidad) {
+    await tx.purchaseItem.updateMany({ where: { id: { in: ids } }, data: datos(unit * cantidad, cantidad) });
+  }
+  if (ultima) {
     await tx.purchaseItem.update({
-      where: { id: item.id },
-      data: {
-        unitPriceOriginal,
-        totalPriceOriginal: round4(itemTotal),
-        unitPriceUsd: toUsd(unitPriceOriginal, rate, purchase.currency),
-      },
+      where: { id: ultima.id },
+      data: datos(total - unit * (cargadas - ultima.quantity), ultima.quantity),
     });
   }
 }

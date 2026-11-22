@@ -5,7 +5,7 @@ import { ajustarPagina, leerPagina, paginado } from "../lib/paginacion";
 import { toUsd, round4 } from "../services/currency.service";
 import { Currency, PurchaseItemStatus, Prisma } from "@prisma/client";
 import { guardarChecklistDelSet, registerCardChecklist } from "../services/checklist.service";
-import { removeIfOrphan, syncProductFromPurchase } from "../services/inventory-sync.service";
+import { PRODUCT_STATUS_FOR, removeIfOrphan, syncProductFromPurchase } from "../services/inventory-sync.service";
 import { actualizarEnviosDeCompra, repartirGasto, repartirLote, seleccionDeGasto } from "../services/lots.service";
 import { TX_MARCAR, marcarCompra, marcarItem } from "../services/status.service";
 import { ES_MARITIMO, repartirEnvioMaritimo } from "../services/maritimo.service";
@@ -363,35 +363,47 @@ function validarCarta(c: Partial<CardInput>, pre = "") {
  * Crea las cartas de un lote (producto + ítem + historial) y las registra en
  * el checklist. No reparte el precio: eso lo hace repartirLote al final, una
  * vez que están todas.
+ *
+ * Se hace en bloque (unas pocas consultas para todas las cartas): de a una,
+ * un set entero como Prizm Qatar 2022 (300 cartas) eran miles de consultas y
+ * la transacción se cortaba por tiempo.
  */
 async function agregarCartasAlLote(
   tx: Prisma.TransactionClient,
   purchase: { id: string; lotName: string | null; sellerId: string; status: PurchaseItemStatus },
   cards: CardInput[]
 ) {
+  if (cards.length === 0) return;
+  // Una carta nueva, sin ventas, tiene el estado que corresponde a su compra
+  // (lo mismo que dejaría syncProductFromPurchase).
+  const status = PRODUCT_STATUS_FOR[purchase.status];
+  const productos = await tx.product.createManyAndReturn({
+    data: cards.map((c) => ({ type: "CARTA" as const, quantity: 1, status, ...cardProductData(c) })),
+    select: { id: true },
+  });
+  await tx.purchaseItem.createMany({
+    data: productos.map((p) => ({
+      purchaseId: purchase.id,
+      productId: p.id,
+      quantity: 1,
+      unitPriceOriginal: 0,
+      totalPriceOriginal: 0,
+      unitPriceUsd: 0,
+      status: purchase.status,
+    })),
+  });
+  const detail = `Lote${purchase.lotName ? ` «${purchase.lotName}»` : ""} (vendedor ${purchase.sellerId})`;
+  await tx.productHistory.createMany({
+    data: productos.map((p) => ({ productId: p.id, event: "COMPRADO", detail })),
+  });
+
+  // Al checklist: una vez por cada colección / insert / paralela distinta.
+  const combinaciones = new Map<string, CardInput>();
   for (const c of cards) {
-    const product = await tx.product.create({ data: { type: "CARTA", quantity: 1, ...cardProductData(c) } });
-    await tx.purchaseItem.create({
-      data: {
-        purchaseId: purchase.id,
-        productId: product.id,
-        quantity: 1,
-        unitPriceOriginal: 0,
-        totalPriceOriginal: 0,
-        unitPriceUsd: 0,
-        status: purchase.status,
-      },
-    });
-    await tx.productHistory.create({
-      data: {
-        productId: product.id,
-        event: "COMPRADO",
-        detail: `Lote${purchase.lotName ? ` «${purchase.lotName}»` : ""} (vendedor ${purchase.sellerId})`,
-      },
-    });
-    await syncProductFromPurchase(tx, product.id);
-    await registerCardChecklist(tx, c);
+    const clave = [c.sport, c.set, c.insertName, c.parallel].map((v) => v?.trim().toLowerCase() ?? "").join("|");
+    if (!combinaciones.has(clave)) combinaciones.set(clave, c);
   }
+  for (const c of combinaciones.values()) await registerCardChecklist(tx, c);
 }
 
 // Cantidad de cartas compradas en el lote: obligatoria, el precio se divide por ella.
@@ -531,7 +543,7 @@ purchasesRouter.post(
 
       if (envio) await repartirEnvioMaritimo(tx, envio);
       return tx.purchase.findUniqueOrThrow({ where: { id: purchase.id }, include: { items: true } });
-    });
+    }, TX_MARCAR);
     res.status(201).json(lote);
   })
 );
@@ -611,7 +623,7 @@ purchasesRouter.put(
       await repartirLote(tx, purchase.id);
       await actualizarEnviosDeCompra(tx, purchase.id);
       return purchase;
-    });
+    }, TX_MARCAR);
     res.json(lote);
   })
 );
@@ -659,7 +671,7 @@ purchasesRouter.post(
       await repartirLote(tx, purchase.id);
       await actualizarEnviosDeCompra(tx, purchase.id);
       return tx.purchase.findUniqueOrThrow({ where: { id: purchase.id }, include: { items: true } });
-    });
+    }, TX_MARCAR);
     res.status(201).json(lote);
   })
 );

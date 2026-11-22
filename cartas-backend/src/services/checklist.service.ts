@@ -91,20 +91,12 @@ export async function guardarChecklistDelSet(
     limpias.set(`${number}|${player.toLowerCase()}`, { player, number });
   }
 
-  for (const c of limpias.values()) {
-    await tx.checklistCard.upsert({
-      where: {
-        setId_insertName_number_player: {
-          setId: setRow.id,
-          insertName: insert,
-          number: c.number,
-          player: c.player,
-        },
-      },
-      update: {},
-      create: { setId: setRow.id, insertName: insert, number: c.number, player: c.player },
-    });
-  }
+  // Todas de una: las que ya estaban se saltean (igual que el upsert de a una,
+  // pero en una sola consulta).
+  await tx.checklistCard.createMany({
+    data: [...limpias.values()].map((c) => ({ setId: setRow.id, insertName: insert, number: c.number, player: c.player })),
+    skipDuplicates: true,
+  });
 
   return tx.checklistCard.count({ where: { setId: setRow.id, insertName: insert } });
 }
