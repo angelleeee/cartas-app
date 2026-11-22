@@ -708,7 +708,16 @@ const FilaProducto = memo(function FilaProducto({
       <td className="px-4 py-2.5 text-ink-muted">
         {p.type === "ACCESORIO"
           ? p.description || "Accesorio"
-          : [p.player, p.set, p.cardNumber && `#${p.cardNumber}`, p.language, p.insertName, p.parallel]
+          : [
+              // El jugador ya está en «Producto» (es el nombre de la carta): solo
+              // se repite acá si es distinto.
+              p.player && p.player.trim().toLowerCase() !== p.name.trim().toLowerCase() ? p.player : null,
+              p.set,
+              p.cardNumber && `#${p.cardNumber}`,
+              p.language,
+              p.insertName,
+              p.parallel,
+            ]
               .filter(Boolean)
               .join(" · ") || "—"}
         {buscadores && (
