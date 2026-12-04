@@ -127,7 +127,7 @@ async function enriquecer(products: ProductoBase[], soloEstas: boolean) {
  * que coinciden con los filtros (`ids`), sin listarlas. Las cartas se piden
  * aparte con GET /products?lote=<id> al desplegarlo.
  */
-async function filasDeLotes(lotes: { purchaseId: string; ids: string[] }[]) {
+async function filasDeLotes(lotes: { purchaseId: string; ids: string[]; vendidas: number; ocultas: number }[]) {
   const filas = new Map<string, unknown>();
   if (lotes.length === 0) return filas;
   const todas = lotes.flatMap((l) => l.ids);
@@ -192,6 +192,9 @@ async function filasDeLotes(lotes: { purchaseId: string; ids: string[] }[]) {
       seller: c.seller,
       date: c.date,
       cartas: l.ids.length,
+      // Vendidas entre las que coinciden, y cuántas de ellas quedaron ocultas.
+      vendidas: l.vendidas,
+      ocultas: l.ocultas,
       cartasDelLote: c._count.items,
       estados,
       disponibles,
@@ -214,23 +217,28 @@ async function filasDeLotes(lotes: { purchaseId: string; ids: string[] }[]) {
  * van juntas en una sola fila { tipo: "lote", ... } y la paginación cuenta
  * filas: un lote es una. `totalProductos` es cuántas cartas coinciden.
  * Con `lote=<id de compra>`, solo las cartas de ese lote (para desplegarlo).
+ * Con `ocultarVendidas=true` las vendidas no se listan (salvo que se filtre
+ * por un estado); `vendidas` dice cuántas de las que coinciden están vendidas.
  */
 productsRouter.get(
   "/",
   asyncHandler(async (req, res) => {
     const q = req.query as Record<string, string>;
     const where = await filtrosDeInventario(q);
+    const ocultar = q.ocultarVendidas === "true" && !q.status;
+    // Para las consultas que listan directo (sin agrupar por lote).
+    const visibles: Prisma.ProductWhereInput = ocultar ? { AND: [where, { status: { not: "VENDIDO" } }] } : where;
 
     if (!pidePagina(req.query)) {
-      const products = await prisma.product.findMany({ where, select: PRODUCT_SELECT, orderBy: ORDEN_INVENTARIO });
+      const products = await prisma.product.findMany({ where: visibles, select: PRODUCT_SELECT, orderBy: ORDEN_INVENTARIO });
       return res.json(await enriquecer(products, !!q.lote));
     }
 
     if (q.agruparLotes !== "true") {
-      const total = await prisma.product.count({ where });
+      const total = await prisma.product.count({ where: visibles });
       const pagina = ajustarPagina(leerPagina(req.query), total);
       const products = await prisma.product.findMany({
-        where,
+        where: visibles,
         select: PRODUCT_SELECT,
         orderBy: ORDEN_INVENTARIO,
         skip: pagina.skip,
@@ -245,6 +253,7 @@ productsRouter.get(
       where,
       select: {
         id: true,
+        status: true,
         purchaseItems: {
           where: { purchase: { isLot: true, lotDisassembledAt: null } },
           select: { purchaseId: true },
@@ -253,27 +262,37 @@ productsRouter.get(
       },
       orderBy: ORDEN_INVENTARIO,
     });
-    type Lote = { tipo: "lote"; purchaseId: string; ids: string[] };
+    type Lote = { tipo: "lote"; purchaseId: string; ids: string[]; vendidas: number; ocultas: number };
     type Unidad = { tipo: "producto"; id: string } | Lote;
     const unidades: Unidad[] = [];
     const loteDe = new Map<string, Lote>();
+    let vendidas = 0;
+    let mostradas = 0;
     for (const p of livianas) {
+      const vendida = p.status === "VENDIDO";
+      if (vendida) vendidas++;
+      const oculta = vendida && ocultar;
+      if (!oculta) mostradas++;
       const purchaseId = p.purchaseItems[0]?.purchaseId;
       if (!purchaseId) {
-        unidades.push({ tipo: "producto", id: p.id });
+        if (!oculta) unidades.push({ tipo: "producto", id: p.id });
         continue;
       }
-      const lote = loteDe.get(purchaseId);
-      if (lote) lote.ids.push(p.id);
-      else {
-        const nuevo: Lote = { tipo: "lote", purchaseId, ids: [p.id] };
-        loteDe.set(purchaseId, nuevo);
-        unidades.push(nuevo);
+      let lote = loteDe.get(purchaseId);
+      if (!lote) {
+        lote = { tipo: "lote", purchaseId, ids: [], vendidas: 0, ocultas: 0 };
+        loteDe.set(purchaseId, lote);
+        unidades.push(lote);
       }
+      if (vendida) lote.vendidas++;
+      if (oculta) lote.ocultas++;
+      else lote.ids.push(p.id);
     }
+    // Un lote con todas sus cartas ocultas no ocupa fila.
+    const filas = unidades.filter((u) => u.tipo === "producto" || u.ids.length > 0);
 
-    const pagina = ajustarPagina(leerPagina(req.query), unidades.length);
-    const enPagina = unidades.slice(pagina.skip, pagina.skip + pagina.take);
+    const pagina = ajustarPagina(leerPagina(req.query), filas.length);
+    const enPagina = filas.slice(pagina.skip, pagina.skip + pagina.take);
     const idsSueltas = enPagina.flatMap((u) => (u.tipo === "producto" ? [u.id] : []));
     const [sueltas, lotes] = await Promise.all([
       prisma.product
@@ -285,7 +304,7 @@ productsRouter.get(
     const items = enPagina
       .map((u) => (u.tipo === "producto" ? sueltaDe.get(u.id) : lotes.get(u.purchaseId)))
       .filter(Boolean);
-    res.json(paginado(items, unidades.length, pagina, { totalProductos: livianas.length }));
+    res.json(paginado(items, filas.length, pagina, { totalProductos: mostradas, vendidas }));
   })
 );
 

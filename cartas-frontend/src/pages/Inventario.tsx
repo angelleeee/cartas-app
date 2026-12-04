@@ -21,7 +21,7 @@ import { VenderLoteModal } from "../components/VenderLoteModal";
 import { Paginacion } from "../components/Paginacion";
 import { usePaginacion, type Paginado } from "../usePaginacion";
 import { montoExacto, CURRENCY_SYMBOL, fechaCorta, montoCorto } from "../format";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 const STATUS_LABEL: Record<ProductStatus, string> = {
   EN_TRANSITO_DEPOSITO: "En tránsito al depósito",
@@ -84,6 +84,9 @@ interface FilaLote {
   // lote»), sin importar los filtros, y lo que costaron.
   libres: number;
   costoLibresUsd: number;
+  // Vendidas entre las que coinciden, y cuántas de ellas no se están mostrando.
+  vendidas: number;
+  ocultas: number;
   envio: Product["envio"];
   barco: Product["barco"];
 }
@@ -130,7 +133,21 @@ export function Inventario() {
   // respuesta vieja que llega tarde no pisa a la nueva.
   const ultimaCarga = useRef(0);
 
-  const filtros = { search, type, status, player, sport, set, insertName, parallel };
+  // Las vendidas no se muestran salvo que se pida. La elección va en la URL,
+  // como la página.
+  const [urlParams, setUrlParams] = useSearchParams();
+  const mostrarVendidas = urlParams.get("vendidas") === "1";
+  const setMostrarVendidas = (ver: boolean) =>
+    setUrlParams((prev) => {
+      const p = new URLSearchParams(prev);
+      if (ver) p.set("vendidas", "1");
+      else p.delete("vendidas");
+      return p;
+    });
+  // Cuántas de las que coinciden con los filtros están vendidas.
+  const [vendidas, setVendidas] = useState(0);
+
+  const filtros = { search, type, status, player, sport, set, insertName, parallel, mostrarVendidas };
   const pag = usePaginacion(JSON.stringify(filtros));
 
   function paramsDeFiltros() {
@@ -143,6 +160,7 @@ export function Inventario() {
     if (set) params.set("set", set);
     if (insertName) params.set("insertName", insertName);
     if (parallel) params.set("parallel", parallel);
+    if (!mostrarVendidas) params.set("ocultarVendidas", "true");
     return params;
   }
 
@@ -190,13 +208,14 @@ export function Inventario() {
     setLoading(true);
     setError(null);
     api
-      .get<Paginado<FilaInventario> & { totalProductos: number }>(`/products?${params.toString()}`)
+      .get<Paginado<FilaInventario> & { totalProductos: number; vendidas: number }>(`/products?${params.toString()}`)
       .then((r) => {
         if (nro !== ultimaCarga.current) return;
         const lista = r.items;
         setProducts(lista);
         setTotal(r.total);
         setTotalProductos(r.totalProductos);
+        setVendidas(r.vendidas);
         pag.sincronizar(r);
         sacarDeLaSeleccion(lista.filter((f): f is Product => !esLote(f)));
         // Los lotes que siguen abiertos se vuelven a pedir (con los filtros nuevos).
@@ -290,7 +309,7 @@ export function Inventario() {
     const t = setTimeout(load, tipeando ? 250 : 0);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search, type, status, player, sport, set, insertName, parallel, pag.page, pag.pageSize]);
+  }, [search, type, status, player, sport, set, insertName, parallel, mostrarVendidas, pag.page, pag.pageSize]);
 
   // Las filas reciben siempre esta misma referencia, así tipear o elegir una
   // carta solo vuelve a dibujar la fila que cambió y no toda la tabla.
@@ -482,6 +501,25 @@ export function Inventario() {
           >
             Vender a un cliente
           </button>
+        </div>
+      )}
+
+      {/* Con el filtro de estado se ven las que se pidan, así que no aplica. */}
+      {!status && (vendidas > 0 || mostrarVendidas) && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mb-3 text-sm">
+          <label className="flex items-center gap-2 text-ink-muted">
+            <input type="checkbox" checked={mostrarVendidas} onChange={(e) => setMostrarVendidas(e.target.checked)} />
+            Mostrar vendidas ({vendidas})
+          </label>
+          {!mostrarVendidas && hayFiltros && !loading && (
+            <span className="text-gold-dark">
+              Hay {vendidas} vendida{vendidas === 1 ? "" : "s"} que coincide{vendidas === 1 ? "" : "n"} y no se está
+              {vendidas === 1 ? "" : "n"} mostrando.{" "}
+              <button onClick={() => setMostrarVendidas(true)} className="underline hover:text-ink">
+                Mostrar
+              </button>
+            </span>
+          )}
         </div>
       )}
 
@@ -976,8 +1014,8 @@ function FilaDeLote({
 }) {
   const estados = Object.entries(lote.estados) as [ProductStatus, number][];
   const reservadas = lote.estados.RESERVADO ?? 0;
-  const vendidas = lote.estados.VENDIDO ?? 0;
-  const filtradas = hayFiltros && lote.cartas < lote.cartasDelLote;
+  const vendidas = lote.vendidas;
+  const filtradas = hayFiltros && lote.cartas + lote.ocultas < lote.cartasDelLote;
   return (
     <tr className={`border-b border-border ${abierto ? "bg-gold-soft/15" : "hover:bg-paper/60"}`}>
       <td className="pl-4 py-2.5">
