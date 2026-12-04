@@ -280,12 +280,13 @@ export function Inventario() {
     }
   }
 
-  // Mientras se tipea la búsqueda se espera un poco (debounce); cambiar de
-  // página o de filtro carga enseguida.
-  const busquedaPrevia = useRef(search);
+  // Mientras se tipea en un campo de texto se espera un poco (debounce);
+  // cambiar de página o elegir de una lista carga enseguida.
+  const escrito = JSON.stringify([search, player, set, insertName, parallel]);
+  const escritoPrevio = useRef(escrito);
   useEffect(() => {
-    const tipeando = busquedaPrevia.current !== search;
-    busquedaPrevia.current = search;
+    const tipeando = escritoPrevio.current !== escrito;
+    escritoPrevio.current = escrito;
     const t = setTimeout(load, tipeando ? 250 : 0);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import { ajustarPagina, leerPagina, paginado, pidePagina } from "../lib/paginacion";
 import { asyncHandler, httpError } from "../middleware/errorHandler";
+import { coincideTexto, hayFiltroDeTexto } from "../services/busqueda.service";
 import { calcularCostoReal, costoVacio, costosReales } from "../services/distribution.service";
 import { PURCHASE_STATUS_FOR, removeIfOrphan, syncProductFromPurchase } from "../services/inventory-sync.service";
 
@@ -28,28 +29,21 @@ const PRODUCT_SELECT = {
 type ProductoBase = Prisma.ProductGetPayload<{ select: typeof PRODUCT_SELECT }>;
 
 /** Los filtros de Inventario (y `lote`: solo las cartas de esa compra). */
-function filtrosDeInventario(q: Record<string, string>): Prisma.ProductWhereInput {
-  const { type, status, search, player, sport, set, insertName, parallel, lote } = q;
-  return {
+async function filtrosDeInventario(q: Record<string, string>): Promise<Prisma.ProductWhereInput> {
+  const { type, status, lote } = q;
+  const base: Prisma.ProductWhereInput = {
     ...(type ? { type: type as any } : {}),
     ...(status ? { status: status as any } : {}),
-    ...(player ? { player: { equals: player, mode: "insensitive" } } : {}),
-    ...(sport ? { sport: { equals: sport, mode: "insensitive" } } : {}),
-    ...(set ? { set: { equals: set, mode: "insensitive" } } : {}),
-    ...(insertName ? { insertName: { equals: insertName, mode: "insensitive" } } : {}),
-    ...(parallel ? { parallel: { equals: parallel, mode: "insensitive" } } : {}),
     ...(lote ? { purchaseItems: { some: { purchaseId: lote } } } : {}),
-    ...(search
-      ? {
-          OR: [
-            { name: { contains: search, mode: "insensitive" } },
-            { player: { contains: search, mode: "insensitive" } },
-            { set: { contains: search, mode: "insensitive" } },
-            { insertName: { contains: search, mode: "insensitive" } },
-          ],
-        }
-      : {}),
   };
+  if (!hayFiltroDeTexto(q)) return base;
+  // La búsqueda y los filtros de texto ignoran tildes: se comparan acá, sobre
+  // las que pasan los demás filtros, y se sigue la consulta con esas ids.
+  const candidatas = await prisma.product.findMany({
+    where: base,
+    select: { id: true, name: true, player: true, sport: true, set: true, insertName: true, parallel: true },
+  });
+  return { ...base, id: { in: candidatas.filter((p) => coincideTexto(q, p)).map((p) => p.id) } };
 }
 
 // El id desempata: con fechas iguales el orden tiene que ser fijo para que
@@ -225,7 +219,7 @@ productsRouter.get(
   "/",
   asyncHandler(async (req, res) => {
     const q = req.query as Record<string, string>;
-    const where = filtrosDeInventario(q);
+    const where = await filtrosDeInventario(q);
 
     if (!pidePagina(req.query)) {
       const products = await prisma.product.findMany({ where, select: PRODUCT_SELECT, orderBy: ORDEN_INVENTARIO });
