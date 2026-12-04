@@ -168,6 +168,19 @@ export interface DashboardSummary {
   gananciaDelMesUsd: number;
   // Gastos que no son envíos (los envíos ya están en compras).
   gastosDelMesUsd: number;
+  // Ventas anotadas que todavía no se cobraron, por cliente (el que más espera primero).
+  porCobrar: {
+    clientes: number;
+    totales: Partial<Record<Currency, number>>;
+    lista: { nombre: string; desde: string; cartas: number; totales: Partial<Record<Currency, number>> }[];
+  };
+  ultimasVentas: { id: string; fecha: string; comprador: string; detalle: string; cobradoUsd: number; gananciaUsd: number }[];
+  lotesPorCargar: {
+    total: number;
+    lista: { id: string; nombre: string; vendedor: string; fecha: string; cargadas: number; cantidad: number | null; faltan: number }[];
+  };
+  // Envíos marítimos que todavía no llegaron.
+  barcos: { id: string; name: string; status: "PENDIENTE" | "EN_TRANSITO"; departureDate: string | null; cartas: number }[];
 }
 
 // Carta que busca un cliente (lista de deseos).

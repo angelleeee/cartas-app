@@ -505,8 +505,8 @@ export function Inventario() {
                   title="Elegir todas las cartas disponibles de la tabla"
                 />
               </th>
-              <th className="px-4 py-2.5 font-medium">Producto</th>
-              <th className="px-4 py-2.5 font-medium">Jugador / detalle</th>
+              <th className="px-4 py-2.5 font-medium">Jugador</th>
+              <th className="px-4 py-2.5 font-medium">Información</th>
               <th className="px-4 py-2.5 font-medium">Detalles</th>
               <th className="px-4 py-2.5 font-medium">Cantidad</th>
               <th className="px-4 py-2.5 font-medium">Estado</th>
@@ -709,7 +709,7 @@ const FilaProducto = memo(function FilaProducto({
         {p.type === "ACCESORIO"
           ? p.description || "Accesorio"
           : [
-              // El jugador ya está en «Producto» (es el nombre de la carta): solo
+              // El jugador ya está en la columna «Jugador» (es el nombre de la carta): solo
               // se repite acá si es distinto.
               p.player && p.player.trim().toLowerCase() !== p.name.trim().toLowerCase() ? p.player : null,
               p.set,

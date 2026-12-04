@@ -4,25 +4,88 @@
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 
   --color-ink: #14171a;
-  --color-ink-soft: #1e2226;
-  --color-paper: #f6f5f2;
+  --color-ink-soft: #2a3036;
+  --color-paper: #f4f3ef;
   --color-surface: #ffffff;
-  --color-border: #e5e3dd;
+  --color-border: #e3e0d8;
 
   --color-gold: #b8860b;
   --color-gold-soft: #f1e6cf;
-  --color-gold-dark: #8c6a22;
+  --color-gold-dark: #7d5c15;
 
-  --color-positive: #2f6f4e;
+  --color-positive: #276244;
   --color-positive-soft: #e3efe8;
-  --color-negative: #a6402b;
+  --color-negative: #9c3a25;
   --color-negative-soft: #f4e3de;
 
-  --color-ink-muted: #6b7280;
+  /* Gris del texto secundario: más oscuro que antes para que se lea bien. */
+  --color-ink-muted: #565d68;
+
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --shadow-card: 0 1px 2px rgb(20 23 26 / 0.05), 0 1px 3px rgb(20 23 26 / 0.04);
 }
 
-body {
-  background-color: var(--color-paper);
-  color: var(--color-ink);
-  font-variant-numeric: tabular-nums;
+/* Estilo común de todas las páginas. Va en la capa base: cualquier clase de
+   Tailwind puesta en un elemento le gana. */
+@layer base {
+  body {
+    background-color: var(--color-paper);
+    color: var(--color-ink);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Tailwind deja la flecha común sobre los botones. */
+  button:not(:disabled),
+  select:not(:disabled),
+  summary,
+  input[type="checkbox"]:not(:disabled),
+  input[type="radio"]:not(:disabled) {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: default;
+  }
+
+  input:not([type="checkbox"], [type="radio"]),
+  select,
+  textarea {
+    background-color: var(--color-surface);
+  }
+  input::placeholder,
+  textarea::placeholder {
+    color: #8a909a;
+  }
+  input[type="checkbox"],
+  input[type="radio"] {
+    width: 1rem;
+    height: 1rem;
+    accent-color: var(--color-ink);
+    vertical-align: middle;
+  }
+
+  /* Un mismo foco visible para teclado en botones, links y campos. */
+  :focus-visible {
+    outline: 2px solid var(--color-gold);
+    outline-offset: 1px;
+  }
+
+  /* Encabezados de las tablas, iguales en todas. */
+  thead th {
+    font-size: 0.75rem;
+    letter-spacing: 0.02em;
+  }
+}
+
+@layer components {
+  /* Todas las tarjetas y tablas blancas con borde llevan la misma sombra suave. */
+  .bg-surface.border.rounded-lg {
+    box-shadow: var(--shadow-card);
+  }
+  /* Botones: el cambio de color al pasar el mouse es suave. */
+  button,
+  a {
+    transition-property: color, background-color, border-color, opacity;
+    transition-duration: 120ms;
+  }
 }

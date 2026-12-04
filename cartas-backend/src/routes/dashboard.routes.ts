@@ -4,6 +4,7 @@ import { asyncHandler } from "../middleware/errorHandler";
 import { ProductStatus } from "@prisma/client";
 import { toUsd } from "../services/currency.service";
 import { ENVIO_CATEGORIES } from "./stats.routes";
+import { resumenDePendientes } from "../services/pendientes.service";
 
 export const dashboardRouter = Router();
 
@@ -58,6 +59,7 @@ dashboardRouter.get(
       ventasDelMesUsd: r2(salesThisMonth.reduce((a, i) => a + i.quantity * Number(i.unitPriceUsd), 0)),
       gananciaDelMesUsd: r2(salesThisMonth.reduce((a, i) => a + Number(i.profitUsd), 0)),
       gastosDelMesUsd: r2(gastosUsd),
+      ...(await resumenDePendientes()),
     });
   })
 );
