@@ -1,66 +1,67 @@
 # Cartas Backend
 
-API REST (Node + TypeScript + Express + Prisma + PostgreSQL) para reemplazar el Excel de gestión de cartas coleccionables.
+API REST en Node + TypeScript + Express + Prisma (PostgreSQL). La puesta en marcha está en el [README principal](../README.md).
 
-## Instalación
+## Comandos
 
-```bash
-npm install
-cp .env.example .env   # completar DATABASE_URL con tu Postgres
-npx prisma migrate dev --name init
-npm run dev
-```
+| Comando | Qué hace |
+|---|---|
+| `npm run dev` | Levanta la API con recarga automática |
+| `npm test` | Tests |
+| `npm run build` / `npm start` | Compila a `dist/` y la ejecuta |
+| `npx prisma migrate dev --name <nombre>` | Crea una migración después de cambiar el esquema |
+| `npx prisma migrate deploy` | Aplica las migraciones pendientes |
+| `npm run prisma:studio` | Explorador de la base |
 
-La API queda en `http://localhost:4000`.
+## Variables de entorno (`.env`)
 
-> Nota: en este entorno no pude ejecutar `prisma generate` porque no tiene salida
-> de red a `binaries.prisma.sh` (descarga el motor de Prisma). Corriendo esto en tu
-> máquina local funciona normal — es el primer paso después de `npm install`.
+| Variable | Uso |
+|---|---|
+| `DATABASE_URL` | Conexión a PostgreSQL |
+| `PORT` | Puerto de la API (4000 por defecto) |
+| `GOOGLE_SCRIPT_URL` | Opcional, para exportar a Google Sheets |
 
 ## Estructura
 
 ```
-prisma/schema.prisma     modelo de datos completo
+prisma/              esquema y migraciones
+google-apps-script/  script que arma las planillas
 src/
-  lib/prisma.ts          cliente Prisma singleton
-  services/
-    currency.service.ts     conversión de moneda a USD
-    distribution.service.ts distribución de gastos de envío + costo real (el corazón del sistema)
-    sales.service.ts        registrar venta: congela costo real, calcula ganancia/margen
-  routes/                un router por entidad
-  server.ts              arma la app Express
+  server.ts          app Express
+  routes/            un router por sección
+  services/          reglas del negocio
+  lib/               Prisma, paginación y utilidades
 ```
 
-## Cómo funciona la distribución de costos (según lo que me confirmaste)
+Servicios principales:
 
-- **Envío DEPOSITO** (Card Hobby → depósito en China): se distribuye automáticamente
-  `POR_CANTIDAD` — el monto total del envío se divide por la cantidad de cartas del
-  pedido. Pasa solo, no hace falta tocar nada (`shipment.autoDistribute = true` por defecto).
-- **Envío INTERNACIONAL** (Marítima/Aérea, depósito → Argentina): **no se distribuye
-  por defecto**, queda registrado como gasto general del negocio. Si en algún momento
-  querés repartirlo entre productos, `POST /shipments/:id/distribute` con
-  `{ "force": true, "method": "POR_VALOR" }` (o `POR_PESO` / `MANUAL`).
+| Archivo | Qué resuelve |
+|---|---|
+| `distribution.service.ts` | Costo real de cada carta |
+| `lots.service.ts` | Reparto del precio de los lotes y de los envíos de Card Hobby |
+| `maritimo.service.ts` | Reparto de los gastos de cada barco |
+| `sales.service.ts` | Registrar y anular ventas |
+| `inventory-sync.service.ts` | Mantiene Inventario al día con Compras y Ventas |
+| `busqueda.service.ts` | Filtros de texto sin distinguir tildes |
+| `wishes.service.ts` | Lista de deseos de clientes |
+| `pendientes.service.ts` | Paneles del Dashboard |
 
-`calcularCostoReal(productId)` en `distribution.service.ts` junta: precio de compra en
-USD + parte del envío DEPOSITO distribuido + gastos específicos del producto. Ese valor
-es el que usa `sales.service.ts` para calcular ganancia y margen al vender, y queda
-"congelado" en la venta (`costRealUsdSnapshot`) para que un cambio posterior en un envío
-no altere ventas ya cerradas.
+## Rutas
 
-## Endpoints principales
+`/products` · `/purchases` · `/sales` · `/expenses` · `/shipments` · `/sellers` · `/customers` · `/wishes` · `/orders` · `/dashboard` · `/stats` · `/checklists` · `/exchange-rate` · `/export` · `/health`
 
-| Método | Ruta | Uso |
-|---|---|---|
-| GET/POST | `/products` | inventario / alta de producto |
-| GET | `/sellers/:id` | perfil de vendedor con historial y totales |
-| POST | `/purchases` | registrar una compra completa (crea producto si hace falta) |
-| GET | `/orders` | pedidos con totales calculados |
-| POST | `/shipments/:id/distribute` | dispara/recalcula la distribución de un envío |
-| POST | `/sales` | registrar venta (descuenta stock, calcula ganancia) |
-| GET | `/dashboard/summary` | cards del dashboard |
-| GET | `/dashboard/rentabilidad?desde=&hasta=` | rentabilidad por período |
+### Listas paginadas
 
-## Siguiente paso sugerido
+Con `page` y `pageSize` devuelven `{ items, total, page, pageSize }`:
 
-Con este backend anda para probar con Postman/Insomnia o un cliente HTTP. Cuando quieras,
-seguimos con el frontend en React + TypeScript + Tailwind conectado a esta misma API.
+| Ruta | Notas |
+|---|---|
+| `GET /products` | `agruparLotes=true` junta cada lote en una fila; `ocultarVendidas=true`; `mes=AAAA-MM`; `lote=<id>` |
+| `GET /purchases/items?month=AAAA-MM` | Una fila por carta, con el resumen del mes |
+| `GET /sales/concretadas` | Agrupadas por cliente |
+| `GET /expenses` | `focus=<id>` salta a la página de ese gasto |
+
+## Para tener en cuenta
+
+- Las fechas se guardan a medianoche UTC del día elegido: los meses se cortan en UTC.
+- Una operación sobre un lote grande (300 cartas) tiene que hacerse en bloque y con `TX_MARCAR`; de a una carta, la transacción se corta por tiempo.

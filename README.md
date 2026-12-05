@@ -1,68 +1,132 @@
 # Cartas App
 
-ERP simple para gestionar la compra, envío e inventario de cartas coleccionables (fútbol, básquet, Pokémon, tenis, Fórmula 1, etc.) traídas desde China y vendidas en Argentina.
-
-## Estructura del proyecto
+Sistema de gestión para comprar cartas coleccionables en China (Card Hobby y otros), traerlas y venderlas en Argentina: fútbol, básquet, Pokémon, tenis, Fórmula 1, Marvel y accesorios.
 
 ```
 cartas-backend/    API en Express + Prisma (PostgreSQL)
-cartas-frontend/   SPA en React + Vite + Tailwind
+cartas-frontend/   Aplicación web en React + Vite + Tailwind
 ```
 
-## Backend (`cartas-backend`)
+## Puesta en marcha
 
-- **Stack**: Express, Prisma ORM, PostgreSQL, Zod.
-- **Rutas principales**: `products`, `sellers`, `customers`, `purchases`, `orders`, `shipments`, `expenses`, `sales`, `dashboard`, `exchange-rate`, `checklists`, `stats`.
+Hace falta [Node.js](https://nodejs.org/) y PostgreSQL (acá corre en Docker, en un contenedor llamado `cartas-db`).
 
-### Configuración
+### 1. Base de datos
 
-1. Copiá `cartas-backend/.env.example` a `cartas-backend/.env` y completá `DATABASE_URL` con tu conexión a PostgreSQL.
-2. Instalá dependencias y aplicá las migraciones:
+La primera vez (poné tu propia contraseña):
 
-   ```bash
-   cd cartas-backend
-   npm install
-   npx prisma migrate deploy
-   npm run dev
-   ```
+```bash
+docker run -d --name cartas-db -e POSTGRES_PASSWORD=TU_CLAVE -e POSTGRES_DB=cartas_db -p 5432:5432 -v cartas-data:/var/lib/postgresql postgres:18
+```
 
-   El servidor queda escuchando en `http://localhost:4000` (configurable con `PORT`).
+Las siguientes veces alcanza con tener Docker Desktop abierto, o:
 
-> **Error de autenticación**: si `prisma migrate` falla con "Authentication failed", la contraseña del usuario de PostgreSQL no coincide con la de `DATABASE_URL` en el `.env`. Corregí el `.env` con la contraseña real de tu instalación.
+```bash
+docker start cartas-db
+```
 
-## Frontend (`cartas-frontend`)
+### 2. Backend
 
-- **Stack**: React 19, React Router, Vite, Tailwind CSS, Recharts.
-- Proxea `/api` hacia `http://localhost:4000` (ver `vite.config.ts`).
+```bash
+cd cartas-backend
+npm install
+cp .env.example .env      # completar DATABASE_URL
+npx prisma migrate deploy
+npm run dev               # http://localhost:4000
+```
 
-### Configuración
+### 3. Frontend
+
+En otra terminal:
 
 ```bash
 cd cartas-frontend
 npm install
-npm run dev
+npm run dev               # http://localhost:5173
 ```
 
-La app queda disponible en `http://localhost:5173`.
+El frontend manda `/api/*` al backend (ver `vite.config.ts`).
 
-### Páginas
+## Qué hace cada página
 
-Dashboard, Estadísticas, Inventario, Compras, Envíos, Ventas, Gastos, Vendedores, Clientes.
+| Página | Para qué |
+|---|---|
+| **Dashboard** | Ventas, ganancia, compras y gastos del mes; qué falta cobrar, últimas ventas, lotes por cargar, barcos sin llegar y compras por vendedor. |
+| **Estadísticas** | Resumen mensual de compras, ventas, gastos y ganancia neta. |
+| **Inventario** | Las cartas y productos, de a una página. Búsqueda y filtros (sin importar tildes), filtro por mes de compra, edición de cada carta (✎), venta suelta, de varias o de un lote entero. |
+| **Compras** | Carga de cartas por vendedor, lotes (completos o sin detalle) y accesorios, con sugerencias de colección, insert y paralela. Estado de llegada de cada compra. |
+| **Envíos marítimos** | Cada barco junta sus compras y sus gastos, y muestra lo invertido y lo recuperado. |
+| **Vendedores** | Alta y edición. Con el ID de Card Hobby, el nombre abre su perfil. |
+| **Ventas** | *A concretar*: un renglón por cliente, con el detalle, el cobro y el aviso por WhatsApp. *Concretadas*: por cliente, con costo, cobrado y ganancia. |
+| **Gastos** | Envíos de Card Hobby (se reparten entre las cartas), seguimiento y llegadas, y demás gastos. |
+| **Clientes** | Historial, bloqueo y lista de deseos: «Para ofrecer» arma el mensaje con las cartas que busca cada uno. |
 
-## Funcionalidad destacada
+## Cómo funcionan las cosas
 
-- **Compras**: carga rápida de cartas por vendedor/tanda, con selectores contextuales de colección/insert/paralela basados en un checklist de referencia, y categoría fija (Fútbol, Básquet, Pokémon, Tenis, Fórmula 1, Marvel, Otros).
-- **Inventario**: filtro por tipo, estado, jugador, categoría, colección, insert y paralela.
-- **Ventas**: las cartas a concretar se agrupan por cliente (un renglón por cliente, no por carta). Desde "Ver detalle" se ve todo lo que compró con el precio de cada carta y el total, se registra el pago o se anula, y con "Avisar por WhatsApp" se arma el listado del pedido —cartas, montos, total, y quién lo entrega y cuándo—, se puede editar el texto y se abre el chat del cliente en la aplicación de WhatsApp con el mensaje ya escrito.
-- **Estadísticas**: resumen mensual de compras, ventas, gastos y ganancia neta.
-- **Exportar a Google Sheets** (desde Inventario): elegís un mes y las cartas compradas ese mes —con colección, insert, paralela, estado, costo real y venta— se guardan en una planilla propia, "Inventario cartas 2026-10", dentro de la carpeta *Cartas - Exportaciones* de tu Drive. Volver a exportar el mismo mes actualiza esa misma planilla.
+### Costo de una carta
 
-### Configurar Google Sheets (una sola vez)
+**Costo real = lo pagado al vendedor + su parte del envío de Card Hobby + su parte de los gastos del barco + gastos propios de la carta.**
 
-La planilla la crea un Apps Script que corre con tu cuenta de Google (una cuenta de servicio no puede crear planillas: no tiene espacio en Drive).
+- El envío de Card Hobby se carga en **Gastos** y se reparte con **Recalcular** entre las cartas que vinieron en él (por cantidad).
+- Los gastos de un envío marítimo se reparten entre todas las cartas del barco.
+- Al cobrar una venta, el costo queda **congelado**: un cambio posterior no altera la ganancia de lo ya cobrado.
 
-1. Entrá a [script.google.com](https://script.google.com/), creá un proyecto nuevo y pegá el contenido de `cartas-backend/google-apps-script/Exportar.gs`.
-2. *Implementar → Nueva implementación → Aplicación web*, con "Ejecutar como: Yo" y "Quién tiene acceso: Cualquier usuario". Autorizá el acceso a Drive y Sheets cuando lo pida.
-3. Copiá la URL de la aplicación web (termina en `/exec`) en `GOOGLE_SCRIPT_URL` de `cartas-backend/.env` y reiniciá la API. Esa URL hace de contraseña: quien la tenga puede crear planillas en la carpeta, así que no la compartas.
+### Lotes
 
-Si después cambiás el script, hay que publicar una versión nueva (*Implementar → Administrar implementaciones → Editar → Versión nueva*) para que la URL use el código nuevo.
+Un lote tiene un precio total y una cantidad comprada. El precio se divide siempre por esa cantidad, lleguen o no todas las cartas. Al cambiar la cantidad, agregar o quitar cartas, el precio y los envíos se vuelven a repartir solos.
+
+### Ventas
+
+Primero se anota la venta (queda **pendiente** y la carta **reservada**) y después se registra el pago, en dólares. Recién ahí cuenta como ingreso. Los productos con stock (por ejemplo, carpetas) se venden de a una o varias unidades.
+
+Las cartas vendidas no se muestran en Inventario salvo que se marque **Mostrar vendidas**.
+
+## Exportar a Google Sheets
+
+Desde Inventario se elige un mes y las cartas compradas ese mes se guardan en una planilla propia, *"Inventario cartas AAAA-MM"*, en la carpeta *Cartas - Exportaciones* de Drive. Volver a exportar el mismo mes actualiza esa planilla.
+
+Configuración (una sola vez). La planilla la crea un Apps Script que corre con tu cuenta de Google, porque una cuenta de servicio no puede crear planillas:
+
+1. En [script.google.com](https://script.google.com/) creá un proyecto y pegá `cartas-backend/google-apps-script/Exportar.gs`.
+2. *Implementar → Nueva implementación → Aplicación web*, con "Ejecutar como: Yo" y "Quién tiene acceso: Cualquier usuario". Autorizá Drive y Sheets.
+3. Copiá la URL (termina en `/exec`) en `GOOGLE_SCRIPT_URL` de `cartas-backend/.env` y reiniciá la API. Esa URL hace de contraseña: no la compartas.
+
+Si cambiás el script, publicá una versión nueva en *Implementar → Administrar implementaciones → Editar → Versión nueva*.
+
+## Backups
+
+La base vive en el contenedor, así que conviene copiarla fuera de la compu. En la PC principal hay una tarea programada de Windows, **«Backup base cartas»**, con su script en `%USERPROFILE%\cartas-backups` (fuera del repositorio): todos los días guarda una copia en Google Drive y OneDrive y conserva la última semana. El `LEEME.md` de esa carpeta explica cómo restaurar.
+
+Una copia a mano:
+
+```bash
+docker exec cartas-db pg_dump -U postgres -d cartas_db -Fc -f /tmp/cartas.dump
+```
+
+```bash
+docker cp cartas-db:/tmp/cartas.dump ./cartas.dump
+```
+
+## Antes de subir cambios
+
+```bash
+cd cartas-backend
+npx tsc --noEmit -p .
+npm test
+```
+
+```bash
+cd cartas-frontend
+npm run build
+npm run lint
+```
+
+Se trabaja en la rama `dev` y se mergea a `main`.
+
+## Problemas frecuentes
+
+| Síntoma | Causa y arreglo |
+|---|---|
+| `Authentication failed` al conectar | La contraseña de `DATABASE_URL` no es la de la base. En Windows también pasa si un servicio de PostgreSQL instalado ocupa el puerto 5432 antes que `cartas-db`: detené ese servicio. |
+| `prisma generate` falla con `EPERM` | El backend está corriendo y tiene tomado el motor de Prisma. Cortalo, generá y volvé a levantarlo. |
+| La página no carga datos | Verificá que Docker Desktop esté abierto y el backend en el puerto 4000. |
