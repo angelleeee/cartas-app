@@ -33,7 +33,14 @@ const STATUS_LABEL: Record<ProductStatus, string> = {
   VENDIDO: "Vendido",
 };
 
+// "2026-11" -> "Noviembre 2026".
+const nombreDeMes = (mes: string) => {
+  const texto = new Date(`${mes}-15T00:00:00Z`).toLocaleDateString("es-AR", { month: "long", timeZone: "UTC" });
+  return `${texto.charAt(0).toUpperCase()}${texto.slice(1)} ${mes.slice(0, 4)}`;
+};
+
 interface Facets {
+  meses: string[];
   player: string[];
   set: string[];
   insertName: string[];
@@ -111,7 +118,8 @@ export function Inventario() {
   const [set, setSet] = useState("");
   const [insertName, setInsertName] = useState("");
   const [parallel, setParallel] = useState("");
-  const [facets, setFacets] = useState<Facets>({ player: [], set: [], insertName: [], parallel: [] });
+  const [facets, setFacets] = useState<Facets>({ meses: [], player: [], set: [], insertName: [], parallel: [] });
+  const [mes, setMes] = useState(""); // mes de compra, "YYYY-MM"
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
@@ -147,7 +155,7 @@ export function Inventario() {
   // Cuántas de las que coinciden con los filtros están vendidas.
   const [vendidas, setVendidas] = useState(0);
 
-  const filtros = { search, type, status, player, sport, set, insertName, parallel, mostrarVendidas };
+  const filtros = { search, type, status, mes, player, sport, set, insertName, parallel, mostrarVendidas };
   const pag = usePaginacion(JSON.stringify(filtros));
 
   function paramsDeFiltros() {
@@ -155,6 +163,7 @@ export function Inventario() {
     if (search) params.set("search", search);
     if (type) params.set("type", type);
     if (status) params.set("status", status);
+    if (mes) params.set("mes", mes);
     if (player) params.set("player", player);
     if (sport) params.set("sport", sport);
     if (set) params.set("set", set);
@@ -309,7 +318,7 @@ export function Inventario() {
     const t = setTimeout(load, tipeando ? 250 : 0);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search, type, status, player, sport, set, insertName, parallel, mostrarVendidas, pag.page, pag.pageSize]);
+  }, [search, type, status, mes, player, sport, set, insertName, parallel, mostrarVendidas, pag.page, pag.pageSize]);
 
   // Las filas reciben siempre esta misma referencia, así tipear o elegir una
   // carta solo vuelve a dibujar la fila que cambió y no toda la tabla.
@@ -334,13 +343,14 @@ export function Inventario() {
     setSearch("");
     setType("");
     setStatus("");
+    setMes("");
     setPlayer("");
     setSport("");
     setSet("");
     setInsertName("");
     setParallel("");
   };
-  const hayFiltros = !!(search || type || status || player || sport || set || insertName || parallel);
+  const hayFiltros = !!(search || type || status || mes || player || sport || set || insertName || parallel);
 
   // Alinea estado y cantidad de las cartas con lo cargado en Compras (para
   // datos viejos; lo nuevo ya se sincroniza solo).
@@ -416,6 +426,20 @@ export function Inventario() {
       </div>
 
       <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-3 mb-4">
+        <select
+          value={mes}
+          onChange={(e) => setMes(e.target.value)}
+          aria-label="Mes de compra"
+          title="Mes en que se compró"
+          className="border border-border rounded-md px-3 py-2 text-sm bg-surface"
+        >
+          <option value="">Todos los meses</option>
+          {facets.meses.map((m) => (
+            <option key={m} value={m}>
+              Comprado en {nombreDeMes(m)}
+            </option>
+          ))}
+        </select>
         <ComboBox
           value={player}
           onChange={setPlayer}

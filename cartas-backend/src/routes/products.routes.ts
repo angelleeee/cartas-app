@@ -4,6 +4,7 @@ import { prisma } from "../lib/prisma";
 import { ajustarPagina, leerPagina, paginado, pidePagina } from "../lib/paginacion";
 import { asyncHandler, httpError } from "../middleware/errorHandler";
 import { coincideTexto, hayFiltroDeTexto } from "../services/busqueda.service";
+import { rangoDelMes } from "../lib/mes";
 import { calcularCostoReal, costoVacio, costosReales } from "../services/distribution.service";
 import { PURCHASE_STATUS_FOR, removeIfOrphan, syncProductFromPurchase } from "../services/inventory-sync.service";
 
@@ -30,8 +31,10 @@ type ProductoBase = Prisma.ProductGetPayload<{ select: typeof PRODUCT_SELECT }>;
 
 /** Los filtros de Inventario (y `lote`: solo las cartas de esa compra). */
 async function filtrosDeInventario(q: Record<string, string>): Promise<Prisma.ProductWhereInput> {
-  const { type, status, lote } = q;
+  const { type, status, lote, mes } = q;
   const base: Prisma.ProductWhereInput = {
+    // Por mes de compra (YYYY-MM).
+    ...(mes ? { AND: [{ purchaseItems: { some: { purchase: { date: rangoDelMes(mes) } } } }] } : {}),
     ...(type ? { type: type as any } : {}),
     ...(status ? { status: status as any } : {}),
     ...(lote ? { purchaseItems: { some: { purchaseId: lote } } } : {}),
@@ -330,7 +333,10 @@ productsRouter.get(
         .map((r) => r[field])
         .filter((v): v is string => !!v && v.trim() !== "");
     }
-    res.json(facets);
+    // Meses en los que hubo compras (el más nuevo primero), para filtrar Inventario.
+    const compras = await prisma.purchase.findMany({ select: { date: true }, orderBy: { date: "desc" } });
+    const meses = [...new Set(compras.map((c) => c.date.toISOString().slice(0, 7)))];
+    res.json({ ...facets, meses });
   })
 );
 
