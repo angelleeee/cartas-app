@@ -33,12 +33,6 @@ const STATUS_LABEL: Record<ProductStatus, string> = {
   VENDIDO: "Vendido",
 };
 
-// "2026-11" -> "Noviembre 2026".
-const nombreDeMes = (mes: string) => {
-  const texto = new Date(`${mes}-15T00:00:00Z`).toLocaleDateString("es-AR", { month: "long", timeZone: "UTC" });
-  return `${texto.charAt(0).toUpperCase()}${texto.slice(1)} ${mes.slice(0, 4)}`;
-};
-
 interface Facets {
   meses: string[];
   player: string[];
@@ -426,20 +420,31 @@ export function Inventario() {
       </div>
 
       <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-3 mb-4">
-        <select
-          value={mes}
-          onChange={(e) => setMes(e.target.value)}
-          aria-label="Mes de compra"
-          title="Mes en que se compró"
-          className="border border-border rounded-md px-3 py-2 text-sm bg-surface"
-        >
-          <option value="">Todos los meses</option>
-          {facets.meses.map((m) => (
-            <option key={m} value={m}>
-              Comprado en {nombreDeMes(m)}
-            </option>
-          ))}
-        </select>
+        {/* Calendario de meses (como en Compras): no crece con los años. */}
+        <label className="col-span-2 sm:col-span-1 flex items-center gap-2 border border-border rounded-md pl-3 pr-2 bg-surface text-sm">
+          <span className="text-ink-muted whitespace-nowrap">Comprado en</span>
+          <input
+            type="month"
+            value={mes}
+            // Solo entre la primera compra y la última.
+            min={facets.meses[facets.meses.length - 1]}
+            max={facets.meses[0]}
+            onChange={(e) => setMes(e.target.value)}
+            aria-label="Mes de compra"
+            className="py-1.5 min-w-0 flex-1 bg-transparent"
+          />
+          {mes && (
+            <button
+              type="button"
+              onClick={() => setMes("")}
+              className="text-ink-muted hover:text-ink px-1"
+              title="Ver todos los meses"
+              aria-label="Ver todos los meses"
+            >
+              ✕
+            </button>
+          )}
+        </label>
         <ComboBox
           value={player}
           onChange={setPlayer}
