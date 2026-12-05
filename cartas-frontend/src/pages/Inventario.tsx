@@ -13,6 +13,8 @@ import type {
 import { TopBar } from "../components/TopBar";
 import { BotonDetalles } from "../components/BotonDetalles";
 import { ComboBox } from "../components/ComboBox";
+import { Filtro } from "../components/Filtro";
+import { claseFiltro } from "../claseFiltro";
 import { SellModal } from "../components/SellModal";
 import { VenderVariasModal } from "../components/VenderVariasModal";
 import { PayModal } from "../components/PayModal";
@@ -379,128 +381,137 @@ export function Inventario() {
             : `${totalProductos} productos · las cartas se editan desde Compras`
         }
         action={
-          <button
-            onClick={() => setExportando(true)}
-            className="text-sm border border-border rounded-md px-3 py-2 bg-surface hover:bg-paper"
-          >
-            Exportar a Google Sheets
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              onClick={sincronizar}
+              disabled={syncing}
+              className="text-sm border border-border rounded-md px-3 py-2 bg-surface hover:bg-paper disabled:opacity-50"
+              title="Recalcula estado y cantidad de cada carta según Compras"
+            >
+              {syncing ? "Sincronizando..." : "↻ Sincronizar con Compras"}
+            </button>
+            <button
+              onClick={() => setExportando(true)}
+              className="text-sm border border-border rounded-md px-3 py-2 bg-surface hover:bg-paper"
+            >
+              Exportar a Google Sheets
+            </button>
+          </div>
         }
       />
 
-      <div className="flex flex-col sm:flex-row gap-3 mb-4">
-        <input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Buscar por jugador, set, insert..."
-          className="flex-1 border border-border rounded-md px-3 py-2 text-sm bg-surface focus:outline-none focus:ring-2 focus:ring-gold/40"
-        />
-        <select
-          value={type}
-          onChange={(e) => setType(e.target.value as ProductType | "")}
-          className="border border-border rounded-md px-3 py-2 text-sm bg-surface"
-        >
-          <option value="">Todos los tipos</option>
-          <option value="CARTA">Cartas</option>
-          <option value="ACCESORIO">Accesorios</option>
-          <option value="GENERAL">General</option>
-        </select>
-        <select
-          value={status}
-          onChange={(e) => setStatus(e.target.value as ProductStatus | "")}
-          className="border border-border rounded-md px-3 py-2 text-sm bg-surface"
-        >
-          <option value="">Todos los estados</option>
-          {Object.entries(STATUS_LABEL).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-3 mb-4">
-        {/* Calendario de meses (como en Compras): no crece con los años. */}
-        <label className="col-span-2 sm:col-span-1 flex items-center gap-2 border border-border rounded-md pl-3 pr-2 bg-surface text-sm">
-          <span className="text-ink-muted whitespace-nowrap">Comprado en</span>
+      <div className="bg-surface border border-border rounded-lg p-3 sm:p-4 mb-4">
+        <div className="relative mb-3">
+          <svg
+            viewBox="0 0 24 24"
+            className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-ink-muted pointer-events-none"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            aria-hidden
+          >
+            <path d="M11 18a7 7 0 100-14 7 7 0 000 14zM20 20l-4-4" />
+          </svg>
           <input
-            type="month"
-            value={mes}
-            // Solo entre la primera compra y la última.
-            min={facets.meses[facets.meses.length - 1]}
-            max={facets.meses[0]}
-            onChange={(e) => setMes(e.target.value)}
-            aria-label="Mes de compra"
-            className="py-1.5 min-w-0 flex-1 bg-transparent"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Buscar por jugador, set, insert..."
+            aria-label="Buscar"
+            className={`${claseFiltro(!!search)} !pl-9`}
           />
-          {mes && (
-            <button
-              type="button"
-              onClick={() => setMes("")}
-              className="text-ink-muted hover:text-ink px-1"
-              title="Ver todos los meses"
-              aria-label="Ver todos los meses"
-            >
-              ✕
-            </button>
-          )}
-        </label>
-        <ComboBox
-          value={player}
-          onChange={setPlayer}
-          options={facets.player}
-          placeholder="Jugador"
-          className="border border-border rounded-md px-3 py-2 text-sm bg-surface w-full sm:w-44 focus:outline-none focus:ring-2 focus:ring-gold/40"
-        />
-        <select
-          value={sport}
-          onChange={(e) => setSport(e.target.value)}
-          className="border border-border rounded-md px-3 py-2 text-sm bg-surface"
-        >
-          <option value="">Todas las categorías</option>
-          {CARD_CATEGORIES.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
-        <ComboBox
-          value={set}
-          onChange={setSet}
-          options={facets.set}
-          placeholder="Colección"
-          className="border border-border rounded-md px-3 py-2 text-sm bg-surface w-full sm:w-44 focus:outline-none focus:ring-2 focus:ring-gold/40"
-        />
-        <ComboBox
-          value={insertName}
-          onChange={setInsertName}
-          options={facets.insertName}
-          placeholder="Insert"
-          className="border border-border rounded-md px-3 py-2 text-sm bg-surface w-full sm:w-40 focus:outline-none focus:ring-2 focus:ring-gold/40"
-        />
-        <ComboBox
-          value={parallel}
-          onChange={setParallel}
-          options={facets.parallel}
-          placeholder="Paralela"
-          className="border border-border rounded-md px-3 py-2 text-sm bg-surface w-full sm:w-40 focus:outline-none focus:ring-2 focus:ring-gold/40"
-        />
-        <button
-          onClick={limpiarFiltros}
-          disabled={!hayFiltros}
-          className="text-sm border border-border rounded-md px-3 py-2 bg-surface text-ink hover:bg-paper disabled:opacity-40 disabled:cursor-default disabled:hover:bg-surface"
-          title="Saca la búsqueda y todos los filtros"
-        >
-          ✕ Limpiar filtros
-        </button>
-        <button
-          onClick={sincronizar}
-          disabled={syncing}
-          className="col-span-2 sm:ml-auto text-xs text-gold-dark border border-gold-soft rounded-md px-3 py-2 hover:bg-gold-soft/40 disabled:opacity-50"
-          title="Recalcula estado y cantidad de cada carta según Compras"
-        >
-          {syncing ? "Sincronizando..." : "Sincronizar con Compras"}
-        </button>
+        </div>
+
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-x-3 gap-y-2.5">
+          <Filtro nombre="Jugador">
+            <ComboBox value={player} onChange={setPlayer} options={facets.player} placeholder="Todos" className={claseFiltro(!!player)} />
+          </Filtro>
+          <Filtro nombre="Categoría">
+            <select value={sport} onChange={(e) => setSport(e.target.value)} className={claseFiltro(!!sport)}>
+              <option value="">Todas</option>
+              {CARD_CATEGORIES.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </Filtro>
+          <Filtro nombre="Colección">
+            <ComboBox value={set} onChange={setSet} options={facets.set} placeholder="Todas" className={claseFiltro(!!set)} />
+          </Filtro>
+          <Filtro nombre="Insert">
+            <ComboBox value={insertName} onChange={setInsertName} options={facets.insertName} placeholder="Todos" className={claseFiltro(!!insertName)} />
+          </Filtro>
+          <Filtro nombre="Paralela">
+            <ComboBox value={parallel} onChange={setParallel} options={facets.parallel} placeholder="Todas" className={claseFiltro(!!parallel)} />
+          </Filtro>
+          <Filtro nombre="Tipo">
+            <select value={type} onChange={(e) => setType(e.target.value as ProductType | "")} className={claseFiltro(!!type)}>
+              <option value="">Todos</option>
+              <option value="CARTA">Cartas</option>
+              <option value="ACCESORIO">Accesorios</option>
+              <option value="GENERAL">General</option>
+            </select>
+          </Filtro>
+          <Filtro nombre="Estado">
+            <select value={status} onChange={(e) => setStatus(e.target.value as ProductStatus | "")} className={claseFiltro(!!status)}>
+              <option value="">Todos</option>
+              {Object.entries(STATUS_LABEL).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+            </select>
+          </Filtro>
+          {/* Calendario de meses (como en Compras): no crece con los años. */}
+          <Filtro
+            nombre="Mes de compra"
+            accion={
+              mes && (
+                <button type="button" onClick={() => setMes("")} className="text-gold-dark hover:underline whitespace-nowrap">
+                  Ver todos
+                </button>
+              )
+            }
+          >
+            <input
+              type="month"
+              value={mes}
+              // Solo entre la primera compra y la última.
+              min={facets.meses[facets.meses.length - 1]}
+              max={facets.meses[0]}
+              onChange={(e) => setMes(e.target.value)}
+              aria-label="Mes de compra"
+              className={`${claseFiltro(!!mes)} !px-2`}
+            />
+          </Filtro>
+        </div>
+
+        {(hayFiltros || (!status && (vendidas > 0 || mostrarVendidas))) && (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 mt-3 pt-3 border-t border-border text-sm">
+            {/* Con el filtro de estado se ven las que se pidan, así que no aplica. */}
+            {!status && (vendidas > 0 || mostrarVendidas) && (
+              <label className="flex items-center gap-2 text-ink-muted">
+                <input type="checkbox" checked={mostrarVendidas} onChange={(e) => setMostrarVendidas(e.target.checked)} />
+                Mostrar vendidas ({vendidas})
+              </label>
+            )}
+            {!status && !mostrarVendidas && vendidas > 0 && hayFiltros && !loading && (
+              <span className="text-xs text-gold-dark">
+                {vendidas === 1 ? "Hay 1 vendida que coincide y está oculta." : `Hay ${vendidas} vendidas que coinciden y están ocultas.`}
+              </span>
+            )}
+            {hayFiltros && (
+              <button
+                onClick={limpiarFiltros}
+                className="ml-auto text-sm border border-border rounded-md px-3 py-1.5 hover:bg-paper"
+                title="Saca la búsqueda y todos los filtros"
+              >
+                ✕ Limpiar filtros
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {syncMsg && <p className="mb-4 text-sm text-positive">✓ {syncMsg}</p>}
@@ -530,25 +541,6 @@ export function Inventario() {
           >
             Vender a un cliente
           </button>
-        </div>
-      )}
-
-      {/* Con el filtro de estado se ven las que se pidan, así que no aplica. */}
-      {!status && (vendidas > 0 || mostrarVendidas) && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mb-3 text-sm">
-          <label className="flex items-center gap-2 text-ink-muted">
-            <input type="checkbox" checked={mostrarVendidas} onChange={(e) => setMostrarVendidas(e.target.checked)} />
-            Mostrar vendidas ({vendidas})
-          </label>
-          {!mostrarVendidas && hayFiltros && !loading && (
-            <span className="text-gold-dark">
-              Hay {vendidas} vendida{vendidas === 1 ? "" : "s"} que coincide{vendidas === 1 ? "" : "n"} y no se está
-              {vendidas === 1 ? "" : "n"} mostrando.{" "}
-              <button onClick={() => setMostrarVendidas(true)} className="underline hover:text-ink">
-                Mostrar
-              </button>
-            </span>
-          )}
         </div>
       )}
 
