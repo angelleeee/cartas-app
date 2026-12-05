@@ -22,8 +22,8 @@ export function describirCarta(c: CartaParaTexto): string {
 /** Mensaje para ofrecerle a un cliente las cartas que andaba buscando. */
 export function armarOferta(cliente: string, cartas: CartaParaTexto[]): string {
   const nombre = cliente.trim().split(/\s+/)[0] ?? "";
-  const lista = cartas.map((c) => `▪️ ${describirCarta(c)}`).join("\n");
-  return `¡Hola${nombre ? ` ${nombre}` : ""}! Me acordé que estabas buscando esto y me ${
-    cartas.length > 1 ? "entraron" : "entró"
-  }:\n\n${lista}\n\n¿Te interesa?`;
+  const lista = cartas.map((c) => `🃏 ${describirCarta(c)}`).join("\n");
+  return `¡Hola${nombre ? ` ${nombre}` : ""}! 👀 Me acordé de vos: ${
+    cartas.length > 1 ? "me entraron estas bellezas" : "me entró esta belleza"
+  } que andabas buscando:\n\n${lista}\n\n¿Te tienta alguna? 😏 Avisame y te la guardo.`;
 }

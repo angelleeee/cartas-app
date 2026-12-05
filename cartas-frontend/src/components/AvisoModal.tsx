@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Modal } from "./Modal";
 import {
   armarMensaje,
+  CANTIDAD_DE_SALUDOS,
   CIERRE_DEFAULT,
   conMoneda,
   ENTREGA_DEFAULT,
@@ -52,7 +53,9 @@ export function AvisoModal({
   lineas: LineaAviso[];
   onClose: () => void;
 }) {
+  const [variante, setVariante] = useState(0);
   const [saludo, setSaludo] = useState(() => saludoPara(cliente));
+  const [editandoTexto, setEditandoTexto] = useState(false);
   const [entrega, setEntrega] = useState(() => recordado(RECORDADO.entrega, ENTREGA_DEFAULT));
   const [cierre, setCierre] = useState(() => recordado(RECORDADO.cierre, CIERRE_DEFAULT));
   const [conDetalle, setConDetalle] = useState(true);
@@ -97,7 +100,21 @@ export function AvisoModal({
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="space-y-3">
           <div>
-            <label className="text-xs text-ink-muted block mb-1">Saludo</label>
+            <div className="flex items-baseline justify-between mb-1">
+              <label className="text-xs text-ink-muted">Saludo</label>
+              <button
+                type="button"
+                onClick={() => {
+                  const siguiente = (variante + 1) % CANTIDAD_DE_SALUDOS;
+                  setVariante(siguiente);
+                  setEditado(null);
+                  setSaludo(saludoPara(cliente, new Date(), siguiente));
+                }}
+                className="text-xs text-gold-dark hover:underline"
+              >
+                🎲 Otra frase
+              </button>
+            </div>
             <input
               className={cls}
               value={saludo}
@@ -185,19 +202,31 @@ export function AvisoModal({
           </div>
         </div>
 
-        <div className="flex flex-col">
-          <label className="text-xs text-ink-muted block mb-1">
-            Mensaje (podés editarlo antes de mandarlo)
-          </label>
-          <textarea
-            value={texto}
-            onChange={(e) => setEditado(e.target.value)}
-            rows={16}
-            className={`${cls} flex-1 font-mono text-xs leading-relaxed resize-none`}
-          />
-          <p className="text-xs text-ink-muted mt-1">
-            Si cambiás algún campo de la izquierda, el mensaje se vuelve a armar.
-          </p>
+        <div className="flex flex-col min-h-80">
+          <div className="flex items-baseline justify-between mb-1">
+            <span className="text-xs text-ink-muted">{editandoTexto ? "Editando el mensaje" : "Así lo va a ver"}</span>
+            <button type="button" onClick={() => setEditandoTexto((e) => !e)} className="text-xs text-gold-dark hover:underline">
+              {editandoTexto ? "👀 Ver cómo queda" : "✎ Editar a mano"}
+            </button>
+          </div>
+          {editandoTexto ? (
+            <>
+              <textarea
+                value={texto}
+                onChange={(e) => setEditado(e.target.value)}
+                aria-label="Mensaje"
+                rows={16}
+                className={`${cls} flex-1 text-sm leading-relaxed resize-none`}
+              />
+              <p className="text-xs text-ink-muted mt-1">Si cambiás algún campo de la izquierda, el mensaje se vuelve a armar.</p>
+            </>
+          ) : (
+            <div className="flex-1 rounded-lg bg-[#e9e2d8] p-3 overflow-y-auto max-h-[28rem]">
+              <div className="ml-auto max-w-[95%] w-fit rounded-lg rounded-tr-none bg-[#d9fdd3] px-3 py-2 text-sm leading-relaxed shadow-sm whitespace-pre-wrap break-words">
+                <TextoDeChat texto={texto} />
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -219,4 +248,9 @@ export function AvisoModal({
       </div>
     </Modal>
   );
+}
+
+/** El mensaje como se ve en WhatsApp: lo que va entre asteriscos, en negrita. */
+function TextoDeChat({ texto }: { texto: string }) {
+  return <>{texto.split(/\*([^*\n]+)\*/g).map((parte, i) => (i % 2 ? <b key={i}>{parte}</b> : parte))}</>;
 }

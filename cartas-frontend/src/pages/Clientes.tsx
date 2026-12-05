@@ -359,55 +359,113 @@ function HistorialModal({ detalle, onClose }: { detalle: CustomerDetail; onClose
   );
 }
 
+// Cuántas cartas quedan marcadas al abrir una búsqueda: un mensaje con 15 no
+// lo lee nadie.
+const MARCADAS_AL_ABRIR = 5;
+
 /**
- * Cartas del inventario que buscan los clientes: a quién ofrecerle qué, con el
- * mensaje de WhatsApp ya armado.
+ * Cartas del inventario que buscan los clientes. Ocupa un renglón hasta que se
+ * abre, y cada búsqueda se despliega aparte para elegir cuáles ofrecer.
  */
 function ParaOfrecer({ matches }: { matches: WishMatch[] }) {
+  const [abierto, setAbierto] = useState(false);
   if (matches.length === 0) return null;
+  const clientes = new Set(matches.map((m) => m.customer.id)).size;
   return (
-    <div className="mt-4 bg-gold-soft/30 border border-gold-soft rounded-lg p-4">
-      <h2 className="text-sm font-semibold mb-1">Para ofrecer</h2>
-      <p className="text-xs text-ink-muted mb-3">
-        Cartas sin vender que coinciden con lo que te pidieron. Incluye las que todavía están en camino.
-      </p>
-      <ul className="space-y-3">
-        {matches.map((m) => {
-          const telefono = telefonoWhatsapp(m.customer.contact);
-          return (
-            <li key={m.wish.id} className="flex flex-col sm:flex-row sm:items-start gap-2 justify-between">
-              <div className="text-sm min-w-0">
-                <p>
-                  <b>{m.customer.name}</b>{" "}
-                  <span className="text-ink-muted">
-                    busca {m.wish.player}
-                    {m.wish.set && ` (${m.wish.set})`}
-                    {m.wish.notes && ` · ${m.wish.notes}`}
-                  </span>
-                </p>
-                <ul className="mt-1 text-ink-muted">
-                  {m.products.map((p) => (
-                    <li key={p.id} className="truncate">
-                      ▪️ {describirCarta(p)}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-              {telefono ? (
-                <a
-                  href={linkWhatsapp(telefono, armarOferta(m.customer.name, m.products))}
-                  className="shrink-0 text-xs border border-positive/40 text-positive rounded-md px-2.5 py-1 hover:bg-positive-soft text-center"
-                >
-                  Ofrecer por WhatsApp
-                </a>
-              ) : (
-                <span className="shrink-0 text-xs text-ink-muted">Sin WhatsApp cargado</span>
-              )}
-            </li>
-          );
-        })}
-      </ul>
+    <div className="mt-4 bg-surface border border-border rounded-lg">
+      <button
+        onClick={() => setAbierto((a) => !a)}
+        aria-expanded={abierto}
+        className="w-full flex items-center gap-2 px-4 py-3 text-left"
+      >
+        <span aria-hidden>🎯</span>
+        <span className="text-sm font-semibold">Para ofrecer</span>
+        <span className="text-xs text-ink-muted">
+          {matches.length} búsqueda(s) con cartas · {clientes} cliente(s)
+        </span>
+        <span className="ml-auto text-xs text-gold-dark">{abierto ? "Ocultar ▴" : "Ver ▾"}</span>
+      </button>
+      {abierto && (
+        <ul className="border-t border-border divide-y divide-border">
+          {matches.map((m) => (
+            <Busqueda key={m.wish.id} m={m} />
+          ))}
+        </ul>
+      )}
     </div>
+  );
+}
+
+/** Una búsqueda de un cliente y las cartas que le sirven, para elegir cuáles mandarle. */
+function Busqueda({ m }: { m: WishMatch }) {
+  const [abierta, setAbierta] = useState(false);
+  const [elegidas, setElegidas] = useState<Set<string>>(() => new Set(m.products.slice(0, MARCADAS_AL_ABRIR).map((p) => p.id)));
+  const telefono = telefonoWhatsapp(m.customer.contact);
+  const aOfrecer = m.products.filter((p) => elegidas.has(p.id));
+
+  function alternar(id: string) {
+    setElegidas((e) => {
+      const nuevas = new Set(e);
+      if (!nuevas.delete(id)) nuevas.add(id);
+      return nuevas;
+    });
+  }
+
+  return (
+    <li className="px-4 py-2.5">
+      <button onClick={() => setAbierta((a) => !a)} aria-expanded={abierta} className="w-full flex items-center gap-2 text-left text-sm">
+        <span className="text-ink-muted w-3" aria-hidden>
+          {abierta ? "▾" : "▸"}
+        </span>
+        <span className="min-w-0">
+          <b>{m.customer.name}</b>{" "}
+          <span className="text-ink-muted">
+            busca {m.wish.player}
+            {m.wish.set && ` (${m.wish.set})`}
+            {m.wish.notes && ` · ${m.wish.notes}`}
+          </span>
+        </span>
+        <span className="ml-auto shrink-0 text-xs bg-gold-soft text-gold-dark rounded-md px-2 py-0.5">
+          {m.products.length} carta(s)
+        </span>
+      </button>
+      {abierta && (
+        <div className="mt-2 pl-5">
+          <ul className="max-h-56 overflow-y-auto grid grid-cols-1 lg:grid-cols-2 gap-x-4">
+            {m.products.map((p) => (
+              <li key={p.id}>
+                <label className="flex items-center gap-2 py-1 text-sm text-ink-muted">
+                  <input type="checkbox" checked={elegidas.has(p.id)} onChange={() => alternar(p.id)} />
+                  <span className="truncate" title={describirCarta(p)}>
+                    {describirCarta(p)}
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+          <div className="flex flex-wrap items-center gap-3 mt-2">
+            {!telefono ? (
+              <span className="text-xs text-ink-muted">Sin WhatsApp cargado</span>
+            ) : aOfrecer.length === 0 ? (
+              <span className="text-xs text-ink-muted">Marcá al menos una carta para ofrecer.</span>
+            ) : (
+              <a
+                href={linkWhatsapp(telefono, armarOferta(m.customer.name, aOfrecer))}
+                className="text-xs border border-positive/40 text-positive rounded-md px-2.5 py-1 hover:bg-positive-soft"
+              >
+                Ofrecer {aOfrecer.length} por WhatsApp
+              </a>
+            )}
+            <button
+              onClick={() => setElegidas(new Set(elegidas.size === m.products.length ? [] : m.products.map((p) => p.id)))}
+              className="text-xs text-ink-muted hover:text-ink underline"
+            >
+              {elegidas.size === m.products.length ? "Desmarcar todas" : "Marcar todas"}
+            </button>
+          </div>
+        </div>
+      )}
+    </li>
   );
 }
 

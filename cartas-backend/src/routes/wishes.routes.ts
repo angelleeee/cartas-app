@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { prisma } from "../lib/prisma";
 import { asyncHandler, httpError } from "../middleware/errorHandler";
-import { coincide } from "../services/wishes.service";
+import { claveCarta, coincide, type CartaIdentificable } from "../services/wishes.service";
 
 export const wishesRouter = Router();
 
@@ -25,17 +25,38 @@ const cartasOfrecibles = () =>
 
 // Varias copias de la misma carta (mismo jugador, colección, número, insert y
 // paralela) se ofrecen una sola vez: al cliente le alcanza con saber que hay.
-type CampoCarta = "player" | "set" | "year" | "cardNumber" | "insertName" | "parallel";
-function sinRepetidas<T extends Record<CampoCarta, string | null>>(cartas: T[]) {
+function sinRepetidas<T extends CartaIdentificable>(cartas: T[]) {
   const vistas = new Set<string>();
   return cartas.filter((c) => {
-    const clave = [c.player, c.set, c.year, c.cardNumber, c.insertName, c.parallel]
-      .map((v) => (v ?? "").trim().toLowerCase())
-      .join("|");
+    const clave = claveCarta(c);
     if (vistas.has(clave)) return false;
     vistas.add(clave);
     return true;
   });
+}
+
+/** Las cartas que cada cliente ya compró o tiene reservadas (aunque sea otra copia). */
+async function cartasQueYaTienen(customerIds: string[]) {
+  const ventas = await prisma.sale.findMany({
+    where: { customerId: { in: customerIds } },
+    select: {
+      customerId: true,
+      items: {
+        select: {
+          product: {
+            select: { player: true, set: true, year: true, cardNumber: true, insertName: true, parallel: true },
+          },
+        },
+      },
+    },
+  });
+  const tiene = new Map<string, Set<string>>();
+  for (const v of ventas) {
+    const claves = tiene.get(v.customerId!) ?? new Set<string>();
+    for (const i of v.items) claves.add(claveCarta(i.product));
+    tiene.set(v.customerId!, claves);
+  }
+  return tiene;
 }
 
 // Los deseos de clientes bloqueados no cuentan: no se les ofrece nada.
@@ -81,18 +102,20 @@ wishesRouter.post(
 
 /**
  * GET /wishes/matches -> por cada deseo, las cartas del inventario que le
- * sirven. Solo vienen los deseos que tienen alguna carta para ofrecer.
+ * sirven, sin las que ese cliente ya compró o reservó. Solo vienen los deseos
+ * que tienen alguna carta para ofrecer.
  */
 wishesRouter.get(
   "/matches",
   asyncHandler(async (_req, res) => {
     const [wishes, cartas] = await Promise.all([deseosActivos(), cartasOfrecibles()]);
+    const tiene = await cartasQueYaTienen(wishes.map((w) => w.customerId));
     res.json(
       wishes
         .map(({ customer, ...wish }) => ({
           wish,
           customer,
-          products: sinRepetidas(cartas.filter((c) => coincide(wish, c))),
+          products: sinRepetidas(cartas.filter((c) => coincide(wish, c) && !tiene.get(customer.id)?.has(claveCarta(c)))),
         }))
         .filter((m) => m.products.length > 0)
     );

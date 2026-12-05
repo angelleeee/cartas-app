@@ -41,10 +41,23 @@ export function saludoDelMomento(ahora = new Date()): string {
   return "Buenas noches";
 }
 
-export const saludoPara = (cliente: string, ahora = new Date()) =>
-  `¡${saludoDelMomento(ahora)}${cliente ? ` ${cliente}` : ""}! Te paso el detalle de tu pedido:`;
+const primerNombre = (cliente: string) => cliente.trim().split(/\s+/)[0] ?? "";
+
+// Saludos para el aviso; «Otra frase» va rotando entre ellos.
+const SALUDOS = [
+  (n: string, momento: string) => `¡${momento}${n}! 🙌 Mirá las joyitas que te llevás:`,
+  (n: string) => `¡Holaaa${n}! 🔥 Ya te separé tus cartas, acá va el resumen:`,
+  (n: string) => `¡Qué hacés${n}! 😎 Tremendas cartas te llevaste, mirá:`,
+  (n: string) => `¡Buenas${n}! 📦✨ Tu pedido ya está tomando forma:`,
+];
+export const CANTIDAD_DE_SALUDOS = SALUDOS.length;
+
+export function saludoPara(cliente: string, ahora = new Date(), variante = 0) {
+  const nombre = primerNombre(cliente);
+  return SALUDOS[variante % SALUDOS.length](nombre ? ` ${nombre}` : "", saludoDelMomento(ahora));
+}
 export const ENTREGA_DEFAULT = "Franco Delucchi";
-export const CIERRE_DEFAULT = "¡Gracias por la compra!";
+export const CIERRE_DEFAULT = "¡Gracias por bancar siempre! Que las disfrutes 🤩";
 
 /**
  * La fecha de entrega como se lee en el mensaje: "viernes 3/10". La fecha
@@ -59,13 +72,13 @@ export function fechaEntregaTexto(fecha: string): string {
   return `${dia} ${numero}`;
 }
 
-/** "Te lo entrega Franco Delucchi el viernes 3/10", con lo que haya cargado. */
+/** "🚚 Te lo entrega Franco Delucchi el viernes 3/10", con lo que haya cargado. */
 function lineaEntrega(entrega: string, fecha: string): string {
   const quien = entrega.trim();
   const texto = fecha ? fechaEntregaTexto(fecha) : "";
   const cuando = texto ? ` el ${texto}` : "";
-  if (quien) return `Te lo entrega ${quien}${cuando}.`;
-  return cuando ? `Se entrega${cuando}.` : "";
+  if (quien) return `🚚 Te lo entrega ${quien}${cuando}.`;
+  return cuando ? `🚚 Se entrega${cuando}.` : "";
 }
 
 /**
@@ -85,7 +98,8 @@ export function armarMensaje({
   // que es lo que el cliente va a ir sumando mientras lee.
   const items = lineas.map((l, i) => {
     const datos = conDetalle && l.detalle ? ` · ${l.detalle}` : "";
-    return `${i + 1}. ${l.nombre}${datos} — ${conMoneda(l.monto, l.moneda)}`;
+    // Los asteriscos son negrita en WhatsApp.
+    return `🃏 ${i + 1}. *${l.nombre}*${datos} — ${conMoneda(l.monto, l.moneda)}`;
   });
 
   const total = totalesPorMoneda(lineas)
@@ -95,7 +109,7 @@ export function armarMensaje({
   return [
     saludo.trim(),
     items.join("\n"),
-    `Total: ${total}`,
+    `💰 *Total: ${total}*`,
     lineaEntrega(entrega, fecha),
     cierre.trim(),
   ]
