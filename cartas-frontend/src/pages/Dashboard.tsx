@@ -6,6 +6,7 @@ import { TopBar } from "../components/TopBar";
 import { StatCard } from "../components/StatCard";
 import { Icono, type NombreIcono } from "../components/Iconos";
 import { CURRENCY_SYMBOL, fechaCorta, montoCorto } from "../format";
+import { NombreVendedor } from "../components/NombreVendedor";
 
 const usd = (n: number) => `US$ ${montoCorto(n)}`;
 
@@ -152,9 +153,114 @@ export function Dashboard() {
               ))}
             </Panel>
           </div>
+
+          <ComprasPorVendedor vendedores={data.vendedores} />
         </>
       )}
     </div>
+  );
+}
+
+const CRITERIOS = [
+  { id: "compras", nombre: "Frecuencia" },
+  { id: "gastadoUsd", nombre: "Plata gastada" },
+  { id: "cartas", nombre: "Cartas" },
+] as const;
+const CUANTOS_VENDEDORES = 10;
+
+/**
+ * A quién se le compra: los vendedores ordenados por frecuencia, plata o
+ * cartas, con una barra que compara y el porcentaje sobre el total.
+ */
+function ComprasPorVendedor({ vendedores }: { vendedores: DashboardSummary["vendedores"] }) {
+  const [criterio, setCriterio] = useState<(typeof CRITERIOS)[number]["id"]>("compras");
+  const [todos, setTodos] = useState(false);
+  const ordenados = [...vendedores].sort((a, b) => b[criterio] - a[criterio] || b.gastadoUsd - a.gastadoUsd);
+  const visibles = todos ? ordenados : ordenados.slice(0, CUANTOS_VENDEDORES);
+  const total = vendedores.reduce((a, v) => a + v[criterio], 0);
+  const maximo = ordenados[0]?.[criterio] || 1;
+  const compras = vendedores.reduce((a, v) => a + v.compras, 0);
+  const gastado = vendedores.reduce((a, v) => a + v.gastadoUsd, 0);
+
+  return (
+    <section className="bg-surface border border-border rounded-lg shadow-card mt-4">
+      <header className="flex flex-wrap items-center gap-3 px-5 py-3.5 border-b border-border">
+        <span className="text-gold-dark">
+          <Icono nombre="vendedores" />
+        </span>
+        <div className="min-w-0">
+          <h2 className="font-medium">Compras por vendedor</h2>
+          <p className="text-xs text-ink-muted">
+            {vendedores.length} vendedor(es) · {compras} compra(s) · {usd(gastado)} sin envíos · desde siempre
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-1.5 sm:ml-auto" role="group" aria-label="Ordenar vendedores por">
+          {CRITERIOS.map((c) => (
+            <button
+              key={c.id}
+              onClick={() => setCriterio(c.id)}
+              aria-pressed={criterio === c.id}
+              className={`text-xs border rounded-md px-2.5 py-1 ${
+                criterio === c.id ? "bg-ink border-ink text-white" : "border-border text-ink-muted hover:text-ink"
+              }`}
+            >
+              {c.nombre}
+            </button>
+          ))}
+        </div>
+      </header>
+      {vendedores.length === 0 ? (
+        <p className="px-5 py-6 text-sm text-ink-muted">Todavía no hay compras cargadas.</p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead className="bg-paper border-b border-border text-ink-muted">
+              <tr>
+                <th className="px-5 py-2 text-left font-medium">Vendedor</th>
+                <th className="px-3 py-2 text-left font-medium w-1/3 hidden sm:table-cell">Del total</th>
+                <th className="px-3 py-2 text-right font-medium">Compras</th>
+                <th className="px-3 py-2 text-right font-medium">Cartas</th>
+                <th className="px-3 py-2 text-right font-medium">Gastado</th>
+                <th className="px-5 py-2 text-right font-medium hidden md:table-cell">Última compra</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visibles.map((v) => (
+                <tr key={v.id} className="border-b border-border last:border-0">
+                  <td className="px-5 py-2">
+                    <NombreVendedor seller={v} />
+                  </td>
+                  <td className="px-3 py-2 hidden sm:table-cell">
+                    <div className="flex items-center gap-2">
+                      <div className="flex-1 h-2 rounded-full bg-paper overflow-hidden">
+                        <div className="h-full rounded-full bg-gold" style={{ width: `${(v[criterio] / maximo) * 100}%` }} />
+                      </div>
+                      <span className="text-xs text-ink-muted w-10 text-right">
+                        {total > 0 ? Math.round((v[criterio] / total) * 100) : 0}%
+                      </span>
+                    </div>
+                  </td>
+                  <td className="px-3 py-2 text-right">{v.compras}</td>
+                  <td className="px-3 py-2 text-right">{v.cartas}</td>
+                  <td className="px-3 py-2 text-right whitespace-nowrap">{usd(v.gastadoUsd)}</td>
+                  <td className="px-5 py-2 text-right whitespace-nowrap text-ink-muted hidden md:table-cell">
+                    {fechaCorta(v.ultima)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {vendedores.length > CUANTOS_VENDEDORES && (
+        <button
+          onClick={() => setTodos((t) => !t)}
+          className="w-full border-t border-border py-2.5 text-xs text-gold-dark hover:bg-paper/60"
+        >
+          {todos ? "Ver solo los primeros 10" : `Ver los ${vendedores.length} vendedores`}
+        </button>
+      )}
+    </section>
   );
 }
 

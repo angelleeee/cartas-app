@@ -1,6 +1,6 @@
 import { prisma } from "../lib/prisma";
 import { divisorLote } from "./lots.service";
-import { ES_MARITIMO } from "./maritimo.service";
+import { ES_MARITIMO, costoCompraUsd } from "./maritimo.service";
 
 // Lo que el Dashboard muestra además de los números del mes: qué falta cobrar,
 // lo último que se vendió, los lotes sin cargar y los barcos que no llegaron.
@@ -118,7 +118,46 @@ async function barcosSinLlegar() {
   }));
 }
 
+/**
+ * Cuánto se le compró a cada vendedor, desde siempre: compras, cartas (un lote
+ * cuenta por su cantidad comprada) y lo pagado en USD, sin envíos.
+ */
+async function comprasPorVendedor() {
+  const compras = await prisma.purchase.findMany({
+    select: {
+      date: true,
+      isLot: true,
+      lotQuantity: true,
+      lotTotalOriginal: true,
+      exchangeRate: true,
+      currency: true,
+      seller: { select: { id: true, name: true, cardhobbyId: true } },
+      items: { select: { quantity: true, unitPriceUsd: true } },
+    },
+  });
+  const porVendedor = new Map<
+    string,
+    { id: string; name: string; cardhobbyId: string | null; compras: number; cartas: number; gastadoUsd: number; ultima: Date }
+  >();
+  for (const c of compras) {
+    const v = porVendedor.get(c.seller.id) ?? { ...c.seller, compras: 0, cartas: 0, gastadoUsd: 0, ultima: c.date };
+    const cargadas = c.items.reduce((a, i) => a + i.quantity, 0);
+    v.compras++;
+    v.cartas += c.isLot ? divisorLote(cargadas, c.lotQuantity) : cargadas;
+    v.gastadoUsd += costoCompraUsd(c);
+    if (c.date > v.ultima) v.ultima = c.date;
+    porVendedor.set(v.id, v);
+  }
+  return [...porVendedor.values()].map((v) => ({ ...v, gastadoUsd: r2(v.gastadoUsd) }));
+}
+
 export async function resumenDePendientes() {
-  const [cobrar, ventas, lotes, barcos] = await Promise.all([porCobrar(), ultimasVentas(), lotesPorCargar(), barcosSinLlegar()]);
-  return { porCobrar: cobrar, ultimasVentas: ventas, lotesPorCargar: lotes, barcos };
+  const [cobrar, ventas, lotes, barcos, vendedores] = await Promise.all([
+    porCobrar(),
+    ultimasVentas(),
+    lotesPorCargar(),
+    barcosSinLlegar(),
+    comprasPorVendedor(),
+  ]);
+  return { porCobrar: cobrar, ultimasVentas: ventas, lotesPorCargar: lotes, barcos, vendedores };
 }

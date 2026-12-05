@@ -20,6 +20,7 @@ import { VenderVariasModal } from "../components/VenderVariasModal";
 import { PayModal } from "../components/PayModal";
 import { ExportSheetsModal } from "../components/ExportSheetsModal";
 import { VenderLoteModal } from "../components/VenderLoteModal";
+import { EditarCartaModal } from "./Compras";
 import { Paginacion } from "../components/Paginacion";
 import { usePaginacion, type Paginado } from "../usePaginacion";
 import { montoExacto, CURRENCY_SYMBOL, fechaCorta, montoCorto } from "../format";
@@ -128,6 +129,7 @@ export function Inventario() {
   const [seleccion, setSeleccion] = useState<Map<string, Product>>(new Map());
   const [vendiendoVarias, setVendiendoVarias] = useState(false);
   const [venderLote, setVenderLote] = useState<FilaLote | null>(null);
+  const [editando, setEditando] = useState<string | null>(null); // id de la carta
   const [flash, avisar] = useAviso();
   const [exportando, setExportando] = useState(false);
   // Quién busca cada carta (lista de deseos de Clientes).
@@ -239,7 +241,7 @@ export function Inventario() {
   }
 
   useEffect(() => {
-    api.get<Facets>("/products/facets").catch(() => undefined).then((f) => f && setFacets(f));
+    loadFacets();
     loadCustomers();
     api
       .get<WishMatch[]>("/wishes/matches")
@@ -256,6 +258,10 @@ export function Inventario() {
       })
       .catch(() => undefined);
   }, []);
+
+  function loadFacets() {
+    api.get<Facets>("/products/facets").catch(() => undefined).then((f) => f && setFacets(f));
+  }
 
   function loadCustomers() {
     api.get<Customer[]>("/customers").then(setCustomers).catch(() => undefined);
@@ -333,6 +339,7 @@ export function Inventario() {
     setError,
     setSellFor,
     setPayFor,
+    editar: setEditando,
   };
 
   const limpiarFiltros = () => {
@@ -378,7 +385,7 @@ export function Inventario() {
           // estaba vacio hasta que llegaba la respuesta.
           loading
             ? "Cargando..."
-            : `${totalProductos} productos · las cartas se editan desde Compras`
+            : `${totalProductos} productos · tocá ✎ para editar una carta`
         }
         action={
           <div className="flex flex-wrap gap-2">
@@ -675,6 +682,19 @@ export function Inventario() {
 
       {exportando && <ExportSheetsModal onClose={() => setExportando(false)} />}
 
+      {editando && (
+        <EditarCartaModal
+          productId={editando}
+          onClose={() => setEditando(null)}
+          onDone={(msg) => {
+            setEditando(null);
+            load();
+            loadFacets();
+            avisar(msg);
+          }}
+        />
+      )}
+
       {venderLote && (
         <VenderLoteModal
           purchaseId={venderLote.purchaseId}
@@ -729,6 +749,7 @@ interface AccionesFila {
   setError: (msg: string) => void;
   setSellFor: (v: { productId: string; card: string; disponibles: number }) => void;
   setPayFor: (v: { saleId: string; buyer: string; card: string }) => void;
+  editar: (productId: string) => void;
 }
 
 const FilaProducto = memo(function FilaProducto({
@@ -764,7 +785,17 @@ const FilaProducto = memo(function FilaProducto({
           />
         )}
       </td>
-      <td className={`px-4 py-2.5 ${enLote ? "pl-9" : ""}`}>{p.name}</td>
+      <td className={`px-4 py-2.5 ${enLote ? "pl-9" : ""}`}>
+        {p.name}
+        <button
+          onClick={() => acciones.current.editar(p.id)}
+          className="ml-1.5 text-ink-muted hover:text-ink"
+          title={p.type === "CARTA" ? "Editar carta" : "Editar producto"}
+          aria-label={`Editar ${cardName}`}
+        >
+          ✎
+        </button>
+      </td>
       <td className="px-4 py-2.5 text-ink-muted">
         {p.type === "ACCESORIO"
           ? p.description || "Accesorio"

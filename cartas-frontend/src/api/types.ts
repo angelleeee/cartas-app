@@ -81,6 +81,8 @@ export interface Product {
 export interface Seller {
   id: string;
   name: string;
+  // Cuántas veces se le compró (viene en la lista de vendedores).
+  compras?: number;
   // Número de vendedor en CardHobby: con él, el nombre es link a su perfil.
   cardhobbyId?: string | null;
   platform?: string | null;
@@ -179,6 +181,16 @@ export interface DashboardSummary {
     total: number;
     lista: { id: string; nombre: string; vendedor: string; fecha: string; cargadas: number; cantidad: number | null; faltan: number }[];
   };
+  // Lo comprado a cada vendedor desde siempre (sin envíos).
+  vendedores: {
+    id: string;
+    name: string;
+    cardhobbyId: string | null;
+    compras: number;
+    cartas: number;
+    gastadoUsd: number;
+    ultima: string;
+  }[];
   // Envíos marítimos que todavía no llegaron.
   barcos: { id: string; name: string; status: "PENDIENTE" | "EN_TRANSITO"; departureDate: string | null; cartas: number }[];
 }

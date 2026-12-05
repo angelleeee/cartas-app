@@ -351,7 +351,17 @@ productsRouter.get(
         // moneda se compró la carta (ej: al venderla, sin ir a Compras).
         purchaseItems: {
           include: {
-            purchase: { select: { date: true, currency: true, seller: { select: { name: true } } } },
+            // (lo de lote y cantidad de cartas lo usa la edición desde Inventario).
+            purchase: {
+              select: {
+                date: true,
+                currency: true,
+                isLot: true,
+                lotName: true,
+                seller: { select: { name: true } },
+                _count: { select: { items: true } },
+              },
+            },
           },
         },
       },

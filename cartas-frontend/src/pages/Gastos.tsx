@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
+import { etiquetaVendedor, porFrecuencia } from "../vendedores";
 import { traerTasa } from "../api/tasas";
 import { CURRENCY_SYMBOL, fechaCorta, montoCorto } from "../format";
 import { useAviso } from "../useAviso";
@@ -260,9 +261,9 @@ export function Gastos() {
           {mostrarVendedor && (
             <select value={form.sellerId} onChange={(e) => patch({ sellerId: e.target.value })} className={inputCls}>
               <option value="">Vendedor...</option>
-              {sellers.map((s) => (
+              {porFrecuencia(sellers).map((s) => (
                 <option key={s.id} value={s.id}>
-                  {s.name}
+                  {etiquetaVendedor(s, sellers)}
                 </option>
               ))}
             </select>

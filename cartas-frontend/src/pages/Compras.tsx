@@ -4,6 +4,7 @@ import { NombreVendedor } from "../components/NombreVendedor";
 import { VenderLoteModal } from "../components/VenderLoteModal";
 import { usePaginacion, type Paginado } from "../usePaginacion";
 import { api } from "../api/client";
+import { etiquetaVendedor, porFrecuencia } from "../vendedores";
 import { useAviso } from "../useAviso";
 import { traerTasa } from "../api/tasas";
 import { CARD_CATEGORIES } from "../api/types";
@@ -651,6 +652,57 @@ const ListadoCompras = memo(function ListadoCompras({
   );
 });
 
+/**
+ * Las sugerencias de los campos de una carta, armadas con las colecciones del
+ * checklist y los jugadores ya cargados.
+ */
+function useOpcionesDeCarta(sets: CardSetRef[], playersRef: { player: string | null; sport: string | null }[]): ChecklistOpts {
+  const findSet = (name: string) => sets.find((s) => s.name.toLowerCase() === name.trim().toLowerCase());
+  // Colección: si hay un deporte elegido, se filtran las colecciones de ese
+  // deporte; si no, se muestran todas.
+  const setOptionsFor = (sport: string) => {
+    const sp = sport.trim().toLowerCase();
+    const list = sp ? sets.filter((s) => (s.sport ?? "").toLowerCase() === sp) : sets;
+    return list.map((s) => s.name);
+  };
+  // Insert/Paralela: si la colección elegida existe en el checklist, se
+  // muestran SOLO sus inserts/paralelas; si es nueva, se sugiere la unión
+  // global para no dejar el selector vacío.
+  const allInserts = useMemo(() => [...new Set(sets.flatMap((s) => s.inserts))].sort(), [sets]);
+  const allParallels = useMemo(() => [...new Set(sets.flatMap((s) => s.parallels))].sort(), [sets]);
+
+  // Jugador: se sugieren los que ya se cargaron alguna vez, para no volver a
+  // tipear (y de paso escribirlos siempre igual). Vienen de /purchases/players,
+  // que los trae de TODAS las compras: antes salían de tener todas las compras
+  // en pantalla, y al pedir solo el mes la lista se habría achicado al mes.
+  const playersBySport = useMemo(() => {
+    const todos = new Set<string>();
+    const porDeporte = new Map<string, Set<string>>();
+    for (const { player, sport } of playersRef) {
+      const name = player?.trim();
+      if (!name) continue; // accesorios y lotes sin detalle
+      todos.add(name);
+      const sp = (sport ?? "").trim().toLowerCase();
+      if (!sp) continue;
+      if (!porDeporte.has(sp)) porDeporte.set(sp, new Set());
+      porDeporte.get(sp)!.add(name);
+    }
+    const ordenar = (set: Set<string>) => [...set].sort((a, b) => a.localeCompare(b, "es"));
+    return { todos: ordenar(todos), porDeporte: new Map([...porDeporte].map(([k, v]) => [k, ordenar(v)])) };
+  }, [playersRef]);
+
+  // Con una categoría elegida se muestran solo sus jugadores; si esa categoría
+  // todavía no tiene ninguno (o la carta está mal etiquetada), se cae a la
+  // lista completa para no esconder un nombre que sí existe.
+  const playerOptionsFor = (sport: string) => {
+    const sp = sport.trim().toLowerCase();
+    const delDeporte = sp ? playersBySport.porDeporte.get(sp) : undefined;
+    return delDeporte?.length ? delDeporte : playersBySport.todos;
+  };
+
+  return { setOptionsFor, playerOptionsFor, findSet, allInserts, allParallels };
+}
+
 export function Compras() {
   // Solo las compras del mes que se está mirando (el servidor las filtra).
   const [pagina, setPagina] = useState<PaginaCompras | null>(null);
@@ -836,50 +888,8 @@ export function Compras() {
   }
 
   // ---- Opciones contextuales para los selectores (estilo checklist) ----
-  const findSet = (name: string) => sets.find((s) => s.name.toLowerCase() === name.trim().toLowerCase());
-  // Colección: si hay un deporte elegido, se filtran las colecciones de ese
-  // deporte; si no, se muestran todas.
-  const setOptionsFor = (sport: string) => {
-    const sp = sport.trim().toLowerCase();
-    const list = sp ? sets.filter((s) => (s.sport ?? "").toLowerCase() === sp) : sets;
-    return list.map((s) => s.name);
-  };
-  // Insert/Paralela: si la colección elegida existe en el checklist, se
-  // muestran SOLO sus inserts/paralelas; si es nueva, se sugiere la unión
-  // global para no dejar el selector vacío.
-  const allInserts = useMemo(() => [...new Set(sets.flatMap((s) => s.inserts))].sort(), [sets]);
-  const allParallels = useMemo(() => [...new Set(sets.flatMap((s) => s.parallels))].sort(), [sets]);
-
-  // Jugador: se sugieren los que ya se cargaron alguna vez, para no volver a
-  // tipear (y de paso escribirlos siempre igual). Vienen de /purchases/players,
-  // que los trae de TODAS las compras: antes salían de tener todas las compras
-  // en pantalla, y al pedir solo el mes la lista se habría achicado al mes.
-  const playersBySport = useMemo(() => {
-    const todos = new Set<string>();
-    const porDeporte = new Map<string, Set<string>>();
-    for (const { player, sport } of playersRef) {
-      const name = player?.trim();
-      if (!name) continue; // accesorios y lotes sin detalle
-      todos.add(name);
-      const sp = (sport ?? "").trim().toLowerCase();
-      if (!sp) continue;
-      if (!porDeporte.has(sp)) porDeporte.set(sp, new Set());
-      porDeporte.get(sp)!.add(name);
-    }
-    const ordenar = (set: Set<string>) => [...set].sort((a, b) => a.localeCompare(b, "es"));
-    return { todos: ordenar(todos), porDeporte: new Map([...porDeporte].map(([k, v]) => [k, ordenar(v)])) };
-  }, [playersRef]);
-
-  // Con una categoría elegida se muestran solo sus jugadores; si esa categoría
-  // todavía no tiene ninguno (o la carta está mal etiquetada), se cae a la
-  // lista completa para no esconder un nombre que sí existe.
-  const playerOptionsFor = (sport: string) => {
-    const sp = sport.trim().toLowerCase();
-    const delDeporte = sp ? playersBySport.porDeporte.get(sp) : undefined;
-    return delDeporte?.length ? delDeporte : playersBySport.todos;
-  };
-
-  const checklist: ChecklistOpts = { setOptionsFor, playerOptionsFor, findSet, allInserts, allParallels };
+  const checklist = useOpcionesDeCarta(sets, playersRef);
+  const { findSet, setOptionsFor, allInserts, allParallels } = checklist;
 
   // ---- Lote completo ----
   // De qué colección es el set que se está comprando entero (bases o insert).
@@ -1270,9 +1280,9 @@ export function Compras() {
           </select>
           <select value={form.sellerId} onChange={(e) => patch({ sellerId: e.target.value })} className={inputCls}>
             <option value="">Vendedor...</option>
-            {sellers.map((s) => (
+            {porFrecuencia(sellers).map((s) => (
               <option key={s.id} value={s.id}>
-                {s.name}
+                {etiquetaVendedor(s, sellers)}
               </option>
             ))}
           </select>
@@ -2314,7 +2324,8 @@ function EditarItemModal({
   item: PurchaseRow["items"][number];
   opts: ChecklistOpts;
   onClose: () => void;
-  onEliminarCompra: () => void;
+  // Sin esto no se ofrece borrar la compra (ej: al editar desde Inventario).
+  onEliminarCompra?: () => void;
   onDone: (msg: string) => void;
 }) {
   const esAccesorio = item.product.type !== "CARTA";
@@ -2378,7 +2389,7 @@ function EditarItemModal({
         )}
         {err && <p className="text-negative text-sm">{err}</p>}
         <div className="flex flex-wrap justify-between gap-2 pt-1">
-          {purchase.isLot || purchase.itemsCount > 1 ? (
+          {onEliminarCompra && (purchase.isLot || purchase.itemsCount > 1) ? (
             <button onClick={onEliminarCompra} disabled={saving} className="text-sm text-negative hover:underline disabled:opacity-50">
               {purchase.isLot ? "Eliminar lote completo" : `Eliminar compra completa (${purchase.itemsCount} cartas)`}
             </button>
@@ -2400,6 +2411,63 @@ function EditarItemModal({
         </div>
       </div>
     </Modal>
+  );
+}
+
+/** Lo que devuelve GET /products/:id que hace falta para editar la carta. */
+interface ProductoParaEditar extends Omit<ItemCompra["product"], "saleItems"> {
+  purchaseItems: (Omit<ItemCompra, "product"> & {
+    purchase: Omit<CompraDeFila, "itemsCount"> & { _count: { items: number } };
+  })[];
+}
+
+/**
+ * Editar una carta desde Inventario: la misma ventana que en Compras (mismos
+ * campos y sugerencias), cargando lo que necesita a partir de la carta.
+ */
+export function EditarCartaModal({
+  productId,
+  onClose,
+  onDone,
+}: {
+  productId: string;
+  onClose: () => void;
+  onDone: (msg: string) => void;
+}) {
+  const [producto, setProducto] = useState<ProductoParaEditar | null>(null);
+  const [sets, setSets] = useState<CardSetRef[]>([]);
+  const [players, setPlayers] = useState<{ player: string | null; sport: string | null }[]>([]);
+  const [err, setErr] = useState<string | null>(null);
+  const opts = useOpcionesDeCarta(sets, players);
+
+  useEffect(() => {
+    api.get<ProductoParaEditar>(`/products/${productId}`).then(setProducto).catch((e) => setErr(e.message));
+    api.get<CardSetRef[]>("/checklists/sets").then(setSets).catch(() => undefined);
+    api
+      .get<{ player: string | null; sport: string | null }[]>("/purchases/players")
+      .then(setPlayers)
+      .catch(() => undefined);
+  }, [productId]);
+
+  const item = producto?.purchaseItems[producto.purchaseItems.length - 1];
+  if (!producto || !item) {
+    return (
+      <Modal title="Editar carta" onClose={onClose}>
+        <p className={`text-sm ${err || producto ? "text-negative" : "text-ink-muted"}`}>
+          {err ?? (producto ? "Este producto no está en ninguna compra, así que no se puede editar." : "Cargando...")}
+        </p>
+      </Modal>
+    );
+  }
+  const { _count, ...purchase } = item.purchase;
+  return (
+    <EditarItemModal
+      purchase={{ ...purchase, itemsCount: _count.items }}
+      item={{ ...item, product: producto }}
+      opts={opts}
+      onClose={onClose}
+      onDone={onDone}
+    />
   );
 }
 

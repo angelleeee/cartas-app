@@ -29,7 +29,12 @@ function conCardhobbyId(body: Record<string, unknown>) {
 sellersRouter.get(
   "/",
   asyncHandler(async (_req, res) => {
-    res.json(await prisma.seller.findMany({ orderBy: { name: "asc" } }));
+    // `compras`: cuántas veces se le compró (los selectores ordenan por eso).
+    const vendedores = await prisma.seller.findMany({
+      orderBy: { name: "asc" },
+      include: { _count: { select: { purchases: true } } },
+    });
+    res.json(vendedores.map(({ _count, ...v }) => ({ ...v, compras: _count.purchases })));
   })
 );
 
