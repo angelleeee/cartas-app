@@ -47,6 +47,9 @@ interface PurchaseRow {
   lotMissingQty: number;
   // Lote desarmado: sus cartas se venden sueltas y ya no se muestra en Lotes.
   lotDisassembledAt: string | null;
+  // Precio anotado en Inventario para vender el lote entero.
+  lotSalePrice?: number | string | null;
+  lotSalePriceCurrency?: "ARS" | "USD" | null;
   // Envío de Card Hobby que cubre al lote (Gastos -> Recalcular).
   lotShipping: { expense: { date: string; amount: number; currency: Currency } } | null;
   items: {
@@ -1954,6 +1957,11 @@ function VenderLoteDeCompras({
       yaVendidas={lote.items.length - vendibles.length}
       // Lo que costaron: lo pagado al vendedor más su parte del envío.
       costoUsd={vendibles.reduce((a, i) => a + Number(i.unitPriceUsd) * i.quantity + Number(i.envioUsd ?? 0), 0)}
+      precio={
+        lote.lotSalePrice != null && lote.lotSalePriceCurrency
+          ? { amount: Number(lote.lotSalePrice), currency: lote.lotSalePriceCurrency }
+          : null
+      }
       onClose={onClose}
       onDone={onDone}
     />

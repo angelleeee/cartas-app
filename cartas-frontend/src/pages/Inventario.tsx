@@ -21,10 +21,11 @@ import { PayModal } from "../components/PayModal";
 import { ExportSheetsModal } from "../components/ExportSheetsModal";
 import { VenderLoteModal } from "../components/VenderLoteModal";
 import { PrecioModal, type Precio } from "../components/PrecioModal";
+import { traerTasa } from "../api/tasas";
 import { EditarCartaModal } from "./Compras";
 import { Paginacion } from "../components/Paginacion";
 import { usePaginacion, type Paginado } from "../usePaginacion";
-import { montoExacto, CURRENCY_SYMBOL, fechaCorta, montoCorto } from "../format";
+import { montoExacto, CURRENCY_SYMBOL, fechaCorta, montoCorto, enPesos } from "../format";
 import { Link, useSearchParams } from "react-router-dom";
 
 const STATUS_LABEL: Record<ProductStatus, string> = {
@@ -89,6 +90,8 @@ interface FilaLote {
   // lote»), sin importar los filtros, y lo que costaron.
   libres: number;
   costoLibresUsd: number;
+  // Precio anotado para vender el lote entero.
+  precio: Precio | null;
   // Vendidas entre las que coinciden, y cuántas de ellas no se están mostrando.
   vendidas: number;
   ocultas: number;
@@ -124,7 +127,10 @@ export function Inventario() {
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [sellFor, setSellFor] = useState<{ productId: string; card: string; disponibles: number; precio: Precio | null } | null>(null);
-  const [anotandoPrecio, setAnotandoPrecio] = useState<Product | null>(null); // carta a la que se le anota el precio
+  const [anotandoPrecio, setAnotandoPrecio] = useState<Product | null>(null);
+  const [precioLote, setPrecioLote] = useState<FilaLote | null>(null); // lote al que se le anota el precio
+  // Pesos por dólar de hoy, para mostrar lo que valen en pesos los precios en USD.
+  const [tasa, setTasa] = useState<number | null>(null); // carta a la que se le anota el precio
   const [payFor, setPayFor] = useState<{ saleId: string; buyer: string; card: string } | null>(null);
   // Cartas elegidas para vender juntas. Se guardan enteras para que la selección
   // siga en pie aunque un filtro las saque de la tabla.
@@ -258,6 +264,12 @@ export function Inventario() {
         }
         setBuscadaPor(porCarta);
       })
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    traerTasa("ARS")
+      .then((t) => setTasa(t.unidadesPorDolar))
       .catch(() => undefined);
   }, []);
 
@@ -596,6 +608,8 @@ export function Inventario() {
                     hayFiltros={hayFiltros}
                     onAlternar={() => alternarLote(f.purchaseId)}
                     onVender={() => setVenderLote(f)}
+                    onPrecio={() => setPrecioLote(f)}
+                    tasa={tasa}
                   />
                   {abiertos.has(f.purchaseId) &&
                     (cartasDeLote.has(f.purchaseId) ? (
@@ -606,6 +620,7 @@ export function Inventario() {
                           elegida={seleccion.has(p.id)}
                           buscadores={buscadaPor.get(p.id)}
                           acciones={acciones}
+                          tasa={tasa}
                           enLote
                         />
                       ))
@@ -624,6 +639,7 @@ export function Inventario() {
                   elegida={seleccion.has(f.id)}
                   buscadores={buscadaPor.get(f.id)}
                   acciones={acciones}
+                  tasa={tasa}
                 />
               )
             )}
@@ -689,8 +705,8 @@ export function Inventario() {
 
       {anotandoPrecio && (
         <PrecioModal
-          productId={anotandoPrecio.id}
           nombre={anotandoPrecio.player || anotandoPrecio.name}
+          ruta={`/products/${anotandoPrecio.id}/price`}
           actual={precioDe(anotandoPrecio)}
           costoUsd={anotandoPrecio.costo ? Number(anotandoPrecio.costo.costoRealUnitarioUsd) : null}
           onClose={() => setAnotandoPrecio(null)}
@@ -703,6 +719,23 @@ export function Inventario() {
             setCartasDeLote((m) => new Map([...m].map(([lote, cartas]) => [lote, cartas.map(poner)])));
             setAnotandoPrecio(null);
             avisar(precio ? "Precio anotado" : "Precio quitado");
+          }}
+        />
+      )}
+
+      {precioLote && (
+        <PrecioModal
+          ruta={`/purchases/lots/${precioLote.purchaseId}/price`}
+          nombre={precioLote.lotName}
+          etiqueta="Precio del lote"
+          actual={precioLote.precio}
+          costoUsd={precioLote.costoLibresUsd}
+          onClose={() => setPrecioLote(null)}
+          onDone={(precio) => {
+            const id = precioLote.purchaseId;
+            setProducts((ps) => ps.map((f) => (esLote(f) && f.purchaseId === id ? { ...f, precio } : f)));
+            setPrecioLote(null);
+            avisar(precio ? "Precio del lote anotado" : "Precio del lote quitado");
           }}
         />
       )}
@@ -727,6 +760,7 @@ export function Inventario() {
           libres={venderLote.libres}
           yaVendidas={venderLote.cartasDelLote - venderLote.libres}
           costoUsd={venderLote.costoLibresUsd}
+          precio={venderLote.precio}
           onClose={() => setVenderLote(null)}
           onDone={(msg) => {
             setVenderLote(null);
@@ -783,12 +817,14 @@ const FilaProducto = memo(function FilaProducto({
   elegida,
   buscadores,
   acciones,
+  tasa,
   enLote = false,
 }: {
   p: Product;
   elegida: boolean;
   buscadores: string[] | undefined;
   acciones: RefObject<AccionesFila>;
+  tasa: number | null;
   // Es una carta de un lote desplegado: va con sangría debajo del lote.
   enLote?: boolean;
 }) {
@@ -883,7 +919,11 @@ const FilaProducto = memo(function FilaProducto({
         <CeldaCosto costo={p.costo} />
       </td>
       <td className="px-4 py-2.5 whitespace-nowrap">
-        <CeldaPrecio p={p} onAnotar={() => acciones.current.anotarPrecio(p)} />
+        <CeldaPrecio
+          precio={p.status === "VENDIDO" ? undefined : precioDe(p)}
+          tasa={tasa}
+          onAnotar={() => acciones.current.anotarPrecio(p)}
+        />
       </td>
       <td className="px-4 py-2.5">
         {stock ? (
@@ -1046,29 +1086,58 @@ function VentasConStock({
 const precioDe = (p: Product): Precio | null =>
   p.salePrice != null && p.salePriceCurrency ? { amount: Number(p.salePrice), currency: p.salePriceCurrency } : null;
 
-/** El precio al que se ofrece, o un botón para anotarlo. Tocarlo lo cambia. */
-function CeldaPrecio({ p, onAnotar }: { p: Product; onAnotar: () => void }) {
-  if (p.status === "VENDIDO") return <span className="text-xs text-ink-muted">—</span>;
-  const precio = precioDe(p);
+/**
+ * El precio al que se ofrece, o un botón para anotarlo. Tocarlo lo cambia. En
+ * dólares muestra debajo lo que son en pesos al dólar de hoy. Un lote lleva el
+ * precio total y lo que sale cada carta.
+ */
+function CeldaPrecio({
+  precio,
+  tasa,
+  onAnotar,
+  etiqueta = "Precio",
+  porCarta,
+}: {
+  // undefined: no corresponde (ej: la carta ya está vendida).
+  precio: Precio | null | undefined;
+  tasa: number | null;
+  onAnotar: () => void;
+  etiqueta?: string;
+  porCarta?: number;
+}) {
+  if (precio === undefined) return <span className="text-xs text-ink-muted">—</span>;
   if (!precio) {
     return (
       <button
         onClick={onAnotar}
         className="text-xs border border-dashed border-border rounded-md px-2 py-1 text-ink-muted hover:text-ink hover:border-ink/40 whitespace-nowrap"
-        title="Anotar a cuánto se ofrece (en pesos o dólares)"
+        title={`Anotar el ${etiqueta.toLowerCase()} (en pesos o dólares)`}
       >
-        + Precio
+        + {etiqueta}
       </button>
     );
   }
+  const porUnidad = porCarta && porCarta > 1 ? precio.amount / porCarta : null;
   return (
-    <button
-      onClick={onAnotar}
-      className="text-sm font-medium hover:underline whitespace-nowrap"
-      title="Cambiar el precio"
-    >
-      {CURRENCY_SYMBOL[precio.currency]} {montoCorto(precio.amount)}
-    </button>
+    <div>
+      <button
+        onClick={onAnotar}
+        className="text-sm font-medium hover:underline whitespace-nowrap"
+        title={`Cambiar el ${etiqueta.toLowerCase()}`}
+      >
+        {CURRENCY_SYMBOL[precio.currency]} {montoCorto(precio.amount)}
+      </button>
+      {precio.currency === "USD" && tasa && (
+        <div className="text-xs text-ink-muted" title={`Al dólar de hoy ($${montoCorto(tasa)})`}>
+          ≈ $ {montoCorto(enPesos(precio.amount, tasa))}
+        </div>
+      )}
+      {porUnidad != null && (
+        <div className="text-xs text-ink-muted">
+          {CURRENCY_SYMBOL[precio.currency]} {montoCorto(porUnidad)} c/u
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -1116,12 +1185,16 @@ function FilaDeLote({
   hayFiltros,
   onAlternar,
   onVender,
+  onPrecio,
+  tasa,
 }: {
   lote: FilaLote;
   abierto: boolean;
   hayFiltros: boolean;
   onAlternar: () => void;
   onVender: () => void;
+  onPrecio: () => void;
+  tasa: number | null;
 }) {
   const estados = Object.entries(lote.estados) as [ProductStatus, number][];
   const reservadas = lote.estados.RESERVADO ?? 0;
@@ -1181,10 +1254,18 @@ function FilaDeLote({
           <span className="block text-xs text-ink-muted">US$ {montoCorto(lote.costoUsd / lote.cartas)} c/u</span>
         )}
       </td>
-      <td className="px-4 py-2.5">
-        <span className="text-xs text-ink-muted" title="El precio se anota en cada carta, al desplegar el lote">
-          —
-        </span>
+      <td className="px-4 py-2.5 whitespace-nowrap">
+        {lote.libres > 0 ? (
+          <CeldaPrecio
+            precio={lote.precio}
+            tasa={tasa}
+            onAnotar={onPrecio}
+            etiqueta="Precio del lote"
+            porCarta={lote.libres}
+          />
+        ) : (
+          <span className="text-xs text-ink-muted">—</span>
+        )}
       </td>
       <td className="px-4 py-2.5 text-xs whitespace-nowrap">
         <div className="flex flex-col items-start gap-1">

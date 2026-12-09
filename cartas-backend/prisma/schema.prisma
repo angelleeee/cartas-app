@@ -247,6 +247,10 @@ model Purchase {
   // Lote desarmado: sus cartas se venden sueltas y deja de mostrarse en la
   // sección de Lotes. Sigue siendo lote para los costos (precio y envíos).
   lotDisassembledAt DateTime?
+  // Precio al que se ofrece el lote entero (todas sus cartas libres juntas), en
+  // pesos o dólares. Se anota desde Inventario y arranca la venta del lote.
+  lotSalePrice         Decimal?  @db.Decimal(14, 4)
+  lotSalePriceCurrency Currency?
 
   createdAt    DateTime           @default(now())
 

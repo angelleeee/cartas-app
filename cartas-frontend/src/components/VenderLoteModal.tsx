@@ -18,6 +18,7 @@ export function VenderLoteModal({
   libres,
   yaVendidas,
   costoUsd,
+  precio = null,
   onClose,
   onDone,
 }: {
@@ -29,13 +30,15 @@ export function VenderLoteModal({
   yaVendidas: number;
   // Lo que costaron las libres: lo pagado al vendedor más su parte del envío.
   costoUsd: number;
+  // Precio anotado del lote: la venta arranca con ese monto y esa moneda.
+  precio?: { amount: number; currency: Currency } | null;
   onClose: () => void;
   onDone: (msg: string) => void;
 }) {
   const [buyerName, setBuyerName] = useState("");
   const [buyerContact, setBuyerContact] = useState("");
-  const [amount, setAmount] = useState("");
-  const [currency, setCurrency] = useState<Currency>("ARS");
+  const [amount, setAmount] = useState(precio ? String(precio.amount) : "");
+  const [currency, setCurrency] = useState<Currency>(precio?.currency ?? "ARS");
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);

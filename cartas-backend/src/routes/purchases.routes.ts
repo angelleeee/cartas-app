@@ -537,6 +537,32 @@ purchasesRouter.post(
 );
 
 /**
+ * PUT /purchases/lots/:id/price  { amount: number | null, currency: "ARS" | "USD" }
+ * Anota a cuánto se ofrece el lote entero (o lo quita con amount null). Es solo
+ * una referencia para vender: no cambia el costo.
+ */
+purchasesRouter.put(
+  "/lots/:id/price",
+  asyncHandler(async (req, res) => {
+    const { amount, currency } = req.body as { amount?: number | string | null; currency?: string };
+    const lote = await prisma.purchase.findUniqueOrThrow({ where: { id: req.params.id }, select: { isLot: true } });
+    if (!lote.isLot) throw httpError(400, "Esta compra no es un lote.");
+    const select = { id: true, lotSalePrice: true, lotSalePriceCurrency: true } as const;
+    if (amount === null || amount === undefined || amount === "") {
+      return res.json(
+        await prisma.purchase.update({ where: { id: req.params.id }, data: { lotSalePrice: null, lotSalePriceCurrency: null }, select })
+      );
+    }
+    const monto = Number(amount);
+    if (!Number.isFinite(monto) || monto < 0) throw httpError(400, "El precio no es válido.");
+    if (currency !== "ARS" && currency !== "USD") throw httpError(400, "La moneda tiene que ser pesos (ARS) o dólares (USD).");
+    res.json(
+      await prisma.purchase.update({ where: { id: req.params.id }, data: { lotSalePrice: monto, lotSalePriceCurrency: currency }, select })
+    );
+  })
+);
+
+/**
  * PUT /purchases/lots/:id/disassemble
  * body: { disassembled: boolean }
  * Desarma el lote (sus cartas pasan a venderse sueltas y deja de aparecer en

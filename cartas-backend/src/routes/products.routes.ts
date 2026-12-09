@@ -150,6 +150,8 @@ async function filasDeLotes(lotes: { purchaseId: string; ids: string[]; vendidas
         id: true,
         lotName: true,
         lotSet: true,
+        lotSalePrice: true,
+        lotSalePriceCurrency: true,
         date: true,
         seller: { select: { name: true } },
         shipment: { select: { id: true, name: true } },
@@ -205,6 +207,8 @@ async function filasDeLotes(lotes: { purchaseId: string; ids: string[]; vendidas
       disponibles,
       costoUsd: Math.round(costoUsd * 100) / 100,
       // Las que se venderían con «Vender lote» y lo que costaron.
+      // Precio anotado para vender el lote entero.
+      precio: c.lotSalePrice != null && c.lotSalePriceCurrency ? { amount: Number(c.lotSalePrice), currency: c.lotSalePriceCurrency } : null,
       libres: libresDe.get(c.id)?.cartas ?? 0,
       costoLibresUsd: Math.round((libresDe.get(c.id)?.costoUsd ?? 0) * 100) / 100,
       envio: c.lotShipping?.expense ?? null,

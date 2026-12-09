@@ -3,7 +3,7 @@ import { api } from "../api/client";
 import { traerTasa } from "../api/tasas";
 import type { Currency } from "../api/types";
 import { Modal } from "./Modal";
-import { CURRENCY_SYMBOL, montoCorto } from "../format";
+import { CURRENCY_SYMBOL, enPesos, montoCorto } from "../format";
 
 export type MonedaDePrecio = Extract<Currency, "ARS" | "USD">;
 export interface Precio {
@@ -12,19 +12,24 @@ export interface Precio {
 }
 
 /**
- * Anotar a cuánto se ofrece una carta: en pesos o en dólares. Después se usa
- * de entrada al venderla. Muestra lo que costó, para ver cuánto queda.
+ * Anotar a cuánto se ofrece una carta, o un lote entero: en pesos o en
+ * dólares. Después se usa de entrada al venderla. Muestra lo que costó, para
+ * ver cuánto queda, y el valor en la otra moneda al dólar de hoy.
  */
 export function PrecioModal({
-  productId,
+  ruta,
   nombre,
+  etiqueta = "Precio",
   actual,
   costoUsd,
   onClose,
   onDone,
 }: {
-  productId: string;
+  // A dónde se guarda: /products/<id>/price o /purchases/lots/<id>/price.
+  ruta: string;
   nombre: string;
+  // "Precio" para una carta; «Precio del lote (total)» para un lote.
+  etiqueta?: string;
   actual: Precio | null;
   // Lo que costó una unidad (compra + envío), en USD.
   costoUsd: number | null;
@@ -54,7 +59,7 @@ export function PrecioModal({
     if (!quitar && !hayValor) return setErr("Poné el precio.");
     setSaving(true);
     try {
-      await api.put(`/products/${productId}/price`, quitar ? { amount: null } : { amount: valor, currency: moneda });
+      await api.put(ruta, quitar ? { amount: null } : { amount: valor, currency: moneda });
       onDone(quitar ? null : { amount: valor, currency: moneda });
     } catch (e) {
       setErr(e instanceof Error ? e.message : "No se pudo guardar el precio.");
@@ -65,7 +70,7 @@ export function PrecioModal({
   const cls = "border border-border rounded-md px-3 py-2 text-sm w-full focus:outline-none focus:ring-2 focus:ring-gold/40";
 
   return (
-    <Modal title={`Precio · ${nombre}`} onClose={onClose}>
+    <Modal title={`${etiqueta} · ${nombre}`} onClose={onClose}>
       <form
         className="space-y-3"
         onSubmit={(e) => {
@@ -80,7 +85,7 @@ export function PrecioModal({
             step="any"
             min="0"
             autoFocus
-            placeholder={`Precio (${CURRENCY_SYMBOL[moneda]})`}
+            placeholder={`${etiqueta} (${CURRENCY_SYMBOL[moneda]})`}
             aria-label="Precio"
             value={monto}
             onChange={(e) => setMonto(e.target.value)}
@@ -102,8 +107,18 @@ export function PrecioModal({
 
         <div className="text-xs text-ink-muted border-t border-border pt-2 space-y-0.5">
           {costoUsd != null && costoUsd > 0 && <div>Costo: <b className="text-ink">US$ {montoCorto(costoUsd)}</b> (con envío)</div>}
-          {moneda === "ARS" && hayValor && (
-            <div>{tasa ? <>≈ US$ {montoCorto(valor / tasa)} al dólar de hoy (${montoCorto(tasa)})</> : "No hay cotización del dólar cargada."}</div>
+          {hayValor && (
+            <div>
+              {!tasa ? (
+                "No hay cotización del dólar cargada."
+              ) : moneda === "ARS" ? (
+                <>≈ US$ {montoCorto(valor / tasa)} al dólar de hoy (${montoCorto(tasa)})</>
+              ) : (
+                <>
+                  ≈ <b className="text-ink">${montoCorto(enPesos(valor, tasa))}</b> al dólar de hoy (${montoCorto(tasa)})
+                </>
+              )}
+            </div>
           )}
           {ganancia != null && (
             <div>
