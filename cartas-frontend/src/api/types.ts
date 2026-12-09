@@ -61,6 +61,9 @@ export interface Product {
   cardNumber?: string | null;
   language?: string | null;
   hasDetails?: boolean;
+  // Precio al que se ofrece una unidad (pesos o dólares), si se anotó.
+  salePrice?: number | string | null;
+  salePriceCurrency?: "ARS" | "USD" | null;
   // Envío de Card Hobby en el que vino (su grupo en Gastos).
   envio?: { id: string; date: string; seller: { name: string } | null } | null;
   // Envío marítimo (barco) en el que viaja la compra de la carta.

@@ -26,6 +26,8 @@ const PRODUCT_SELECT = {
   insertName: true,
   parallel: true,
   description: true,
+  salePrice: true,
+  salePriceCurrency: true,
 } as const;
 type ProductoBase = Prisma.ProductGetPayload<{ select: typeof PRODUCT_SELECT }>;
 
@@ -308,6 +310,36 @@ productsRouter.get(
       .map((u) => (u.tipo === "producto" ? sueltaDe.get(u.id) : lotes.get(u.purchaseId)))
       .filter(Boolean);
     res.json(paginado(items, filas.length, pagina, { totalProductos: mostradas, vendidas }));
+  })
+);
+
+/**
+ * PUT /products/:id/price  { amount: number | null, currency: "ARS" | "USD" }
+ * Anota el precio al que se ofrece una unidad del producto (o lo quita con
+ * amount null). Va aparte de la edición de la carta: no toca ni la compra ni el costo.
+ */
+productsRouter.put(
+  "/:id/price",
+  asyncHandler(async (req, res) => {
+    const { amount, currency } = req.body as { amount?: number | string | null; currency?: string };
+    if (amount === null || amount === undefined || amount === "") {
+      const p = await prisma.product.update({
+        where: { id: req.params.id },
+        data: { salePrice: null, salePriceCurrency: null },
+        select: { id: true, salePrice: true, salePriceCurrency: true },
+      });
+      return res.json(p);
+    }
+    const monto = Number(amount);
+    if (!Number.isFinite(monto) || monto < 0) throw httpError(400, "El precio no es válido.");
+    // Los precios al público son en pesos o en dólares; el yuan es solo para compras.
+    if (currency !== "ARS" && currency !== "USD") throw httpError(400, "La moneda tiene que ser pesos (ARS) o dólares (USD).");
+    const p = await prisma.product.update({
+      where: { id: req.params.id },
+      data: { salePrice: monto, salePriceCurrency: currency },
+      select: { id: true, salePrice: true, salePriceCurrency: true },
+    });
+    res.json(p);
   })
 );
 

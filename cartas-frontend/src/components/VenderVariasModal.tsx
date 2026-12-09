@@ -32,12 +32,22 @@ export function VenderVariasModal({
   onDone: (cartas: number, comprador: string) => void;
 }) {
   const comprador = useComprador(customers);
-  const [precios, setPrecios] = useState<Record<string, string>>({});
+  // Las cartas con precio anotado arrancan con él. La moneda es una sola para
+  // toda la venta: es la de la primera carta con precio, y solo se prellenan
+  // las que están en esa moneda (los otros precios quedan para poner a mano).
+  const monedaInicial = cards.find((c) => c.salePriceCurrency)?.salePriceCurrency ?? "ARS";
+  const [precios, setPrecios] = useState<Record<string, string>>(() =>
+    Object.fromEntries(
+      cards
+        .filter((c) => c.salePrice != null && c.salePriceCurrency === monedaInicial)
+        .map((c) => [c.id, String(Number(c.salePrice))])
+    )
+  );
   // Cuántas unidades de cada producto con stock (las cartas son siempre 1).
   const [cantidades, setCantidades] = useState<Record<string, string>>({});
   const cantidadDe = (c: Product) => (disponiblesDe(c) > 1 ? Number(cantidades[c.id] ?? "1") : 1);
   const [costos, setCostos] = useState<Record<string, number>>({});
-  const [currency, setCurrency] = useState<Currency>("ARS");
+  const [currency, setCurrency] = useState<Currency>(monedaInicial);
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);

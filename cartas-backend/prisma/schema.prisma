@@ -163,6 +163,11 @@ model Product {
   photoUrl String?
   weightGrams Decimal?   @db.Decimal(10, 2) // usado para distribución "por peso"
 
+  // Precio al que se ofrece (por unidad), en pesos o dólares. Se anota desde
+  // Inventario y se usa de entrada al vender.
+  salePrice         Decimal?  @db.Decimal(14, 4)
+  salePriceCurrency Currency?
+
   // --- Campos específicos de CARTA ---
   sport          String?
   year           String?

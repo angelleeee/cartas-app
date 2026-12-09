@@ -20,6 +20,7 @@ import { VenderVariasModal } from "../components/VenderVariasModal";
 import { PayModal } from "../components/PayModal";
 import { ExportSheetsModal } from "../components/ExportSheetsModal";
 import { VenderLoteModal } from "../components/VenderLoteModal";
+import { PrecioModal, type Precio } from "../components/PrecioModal";
 import { EditarCartaModal } from "./Compras";
 import { Paginacion } from "../components/Paginacion";
 import { usePaginacion, type Paginado } from "../usePaginacion";
@@ -122,7 +123,8 @@ export function Inventario() {
   const [syncing, setSyncing] = useState(false);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const [customers, setCustomers] = useState<Customer[]>([]);
-  const [sellFor, setSellFor] = useState<{ productId: string; card: string; disponibles: number } | null>(null);
+  const [sellFor, setSellFor] = useState<{ productId: string; card: string; disponibles: number; precio: Precio | null } | null>(null);
+  const [anotandoPrecio, setAnotandoPrecio] = useState<Product | null>(null); // carta a la que se le anota el precio
   const [payFor, setPayFor] = useState<{ saleId: string; buyer: string; card: string } | null>(null);
   // Cartas elegidas para vender juntas. Se guardan enteras para que la selección
   // siga en pie aunque un filtro las saque de la tabla.
@@ -340,6 +342,7 @@ export function Inventario() {
     setSellFor,
     setPayFor,
     editar: setEditando,
+    anotarPrecio: setAnotandoPrecio,
   };
 
   const limpiarFiltros = () => {
@@ -578,6 +581,7 @@ export function Inventario() {
               <th className="px-4 py-2.5 font-medium">Cantidad</th>
               <th className="px-4 py-2.5 font-medium">Estado</th>
               <th className="px-4 py-2.5 font-medium whitespace-nowrap">Costo</th>
+              <th className="px-4 py-2.5 font-medium">Precio</th>
               <th className="px-4 py-2.5 font-medium">Venta</th>
               <th className="px-4 py-2.5 font-medium">Envío</th>
             </tr>
@@ -607,7 +611,7 @@ export function Inventario() {
                       ))
                     ) : (
                       <tr className="border-b border-border">
-                        <td colSpan={9} className="px-4 py-3 pl-12 text-xs text-ink-muted">
+                        <td colSpan={10} className="px-4 py-3 pl-12 text-xs text-ink-muted">
                           Cargando las cartas del lote...
                         </td>
                       </tr>
@@ -625,7 +629,7 @@ export function Inventario() {
             )}
             {!loading && products.length === 0 && (
               <tr>
-                <td colSpan={9} className="px-4 py-8 text-center text-ink-muted">
+                <td colSpan={10} className="px-4 py-8 text-center text-ink-muted">
                   No hay productos que coincidan con la búsqueda.
                 </td>
               </tr>
@@ -648,6 +652,7 @@ export function Inventario() {
           card={sellFor.card}
           productId={sellFor.productId}
           disponibles={sellFor.disponibles}
+          precio={sellFor.precio}
           customers={customers}
           onClose={() => setSellFor(null)}
           onDone={() => {
@@ -681,6 +686,26 @@ export function Inventario() {
       )}
 
       {exportando && <ExportSheetsModal onClose={() => setExportando(false)} />}
+
+      {anotandoPrecio && (
+        <PrecioModal
+          productId={anotandoPrecio.id}
+          nombre={anotandoPrecio.player || anotandoPrecio.name}
+          actual={precioDe(anotandoPrecio)}
+          costoUsd={anotandoPrecio.costo ? Number(anotandoPrecio.costo.costoRealUnitarioUsd) : null}
+          onClose={() => setAnotandoPrecio(null)}
+          onDone={(precio) => {
+            const id = anotandoPrecio.id;
+            // Se actualiza la fila sin volver a pedir toda la lista.
+            const poner = (x: Product): Product =>
+              x.id === id ? { ...x, salePrice: precio?.amount ?? null, salePriceCurrency: precio?.currency ?? null } : x;
+            setProducts((ps) => ps.map((f) => (esLote(f) ? f : poner(f))));
+            setCartasDeLote((m) => new Map([...m].map(([lote, cartas]) => [lote, cartas.map(poner)])));
+            setAnotandoPrecio(null);
+            avisar(precio ? "Precio anotado" : "Precio quitado");
+          }}
+        />
+      )}
 
       {editando && (
         <EditarCartaModal
@@ -747,7 +772,8 @@ interface AccionesFila {
   cancelarVenta: (saleId: string) => void;
   marcarDetalles: (productId: string, hasDetails: boolean) => void;
   setError: (msg: string) => void;
-  setSellFor: (v: { productId: string; card: string; disponibles: number }) => void;
+  setSellFor: (v: { productId: string; card: string; disponibles: number; precio: Precio | null }) => void;
+  anotarPrecio: (p: Product) => void;
   setPayFor: (v: { saleId: string; buyer: string; card: string }) => void;
   editar: (productId: string) => void;
 }
@@ -856,13 +882,16 @@ const FilaProducto = memo(function FilaProducto({
       <td className="px-4 py-2.5 whitespace-nowrap">
         <CeldaCosto costo={p.costo} />
       </td>
+      <td className="px-4 py-2.5 whitespace-nowrap">
+        <CeldaPrecio p={p} onAnotar={() => acciones.current.anotarPrecio(p)} />
+      </td>
       <td className="px-4 py-2.5">
         {stock ? (
           <VentasConStock p={p} cardName={cardName} disponibles={stock.disponibles} acciones={acciones} />
         ) : (
           <SaleCell
             venta={venta}
-            onSell={() => acciones.current.setSellFor({ productId: p.id, card: cardName, disponibles: 1 })}
+            onSell={() => acciones.current.setSellFor({ productId: p.id, card: cardName, disponibles: 1, precio: precioDe(p) })}
             onPay={() =>
               venta &&
               acciones.current.setPayFor({ saleId: venta.sale.id, buyer: venta.sale.buyerName ?? "", card: cardName })
@@ -964,7 +993,7 @@ function VentasConStock({
     <div className="flex flex-col gap-1.5 items-start">
       {disponibles > 0 && (
         <button
-          onClick={() => acciones.current.setSellFor({ productId: p.id, card: cardName, disponibles })}
+          onClick={() => acciones.current.setSellFor({ productId: p.id, card: cardName, disponibles, precio: precioDe(p) })}
           className="text-xs border border-border rounded-md px-2.5 py-1 hover:bg-paper text-ink-muted hover:text-ink"
         >
           Vender
@@ -1010,6 +1039,36 @@ function VentasConStock({
         </span>
       )}
     </div>
+  );
+}
+
+/** El precio anotado de una carta, si lo tiene. */
+const precioDe = (p: Product): Precio | null =>
+  p.salePrice != null && p.salePriceCurrency ? { amount: Number(p.salePrice), currency: p.salePriceCurrency } : null;
+
+/** El precio al que se ofrece, o un botón para anotarlo. Tocarlo lo cambia. */
+function CeldaPrecio({ p, onAnotar }: { p: Product; onAnotar: () => void }) {
+  if (p.status === "VENDIDO") return <span className="text-xs text-ink-muted">—</span>;
+  const precio = precioDe(p);
+  if (!precio) {
+    return (
+      <button
+        onClick={onAnotar}
+        className="text-xs border border-dashed border-border rounded-md px-2 py-1 text-ink-muted hover:text-ink hover:border-ink/40 whitespace-nowrap"
+        title="Anotar a cuánto se ofrece (en pesos o dólares)"
+      >
+        + Precio
+      </button>
+    );
+  }
+  return (
+    <button
+      onClick={onAnotar}
+      className="text-sm font-medium hover:underline whitespace-nowrap"
+      title="Cambiar el precio"
+    >
+      {CURRENCY_SYMBOL[precio.currency]} {montoCorto(precio.amount)}
+    </button>
   );
 }
 
@@ -1121,6 +1180,11 @@ function FilaDeLote({
         {lote.cartas > 0 && (
           <span className="block text-xs text-ink-muted">US$ {montoCorto(lote.costoUsd / lote.cartas)} c/u</span>
         )}
+      </td>
+      <td className="px-4 py-2.5">
+        <span className="text-xs text-ink-muted" title="El precio se anota en cada carta, al desplegar el lote">
+          —
+        </span>
       </td>
       <td className="px-4 py-2.5 text-xs whitespace-nowrap">
         <div className="flex flex-col items-start gap-1">

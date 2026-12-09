@@ -25,6 +25,7 @@ export function SellModal({
   card,
   productId,
   disponibles = 1,
+  precio = null,
   customers,
   onClose,
   onDone,
@@ -32,18 +33,20 @@ export function SellModal({
   card: string;
   productId: string;
   disponibles?: number;
+  // Precio anotado en Inventario: la venta arranca con ese monto y esa moneda.
+  precio?: { amount: number; currency: Currency } | null;
   customers: Customer[];
   onClose: () => void;
   onDone: () => void;
 }) {
   const comprador = useComprador(customers);
   const { buyerName, buyerContact, customerId } = comprador;
-  const [amount, setAmount] = useState("");
+  const [amount, setAmount] = useState(precio ? String(precio.amount) : "");
   const [cantidad, setCantidad] = useState("1");
   const conStock = disponibles > 1;
   const unidades = Number(cantidad);
   const cantidadValida = Number.isInteger(unidades) && unidades >= 1 && unidades <= disponibles;
-  const [currency, setCurrency] = useState<Currency>("ARS");
+  const [currency, setCurrency] = useState<Currency>(precio?.currency ?? "ARS");
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
