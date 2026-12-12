@@ -83,6 +83,8 @@ interface FilaLote {
   date: string;
   cartas: number; // las que coinciden con los filtros
   cartasDelLote: number; // todas las cargadas
+  compradas: number | null;
+  porCargar: number | null; // las que faltan cargar en Compras
   estados: Partial<Record<ProductStatus, number>>;
   disponibles: number;
   costoUsd: number;
@@ -438,7 +440,7 @@ export function Inventario() {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar por jugador, set, insert..."
+            placeholder="Buscar por varios datos a la vez: lautaro national treasure, messi prizm silver..."
             aria-label="Buscar"
             className={`${claseFiltro(!!search)} !pl-9`}
           />
@@ -1199,27 +1201,34 @@ function FilaDeLote({
   const estados = Object.entries(lote.estados) as [ProductStatus, number][];
   const reservadas = lote.estados.RESERVADO ?? 0;
   const vendidas = lote.vendidas;
+  const sinCartas = lote.cartasDelLote === 0;
   const filtradas = hayFiltros && lote.cartas + lote.ocultas < lote.cartasDelLote;
   return (
     <tr className={`border-b border-border ${abierto ? "bg-gold-soft/15" : "hover:bg-paper/60"}`}>
       <td className="pl-4 py-2.5">
-        <button
-          onClick={onAlternar}
-          className="text-ink-muted hover:text-ink w-5"
-          aria-expanded={abierto}
-          title={abierto ? "Ocultar las cartas del lote" : "Ver las cartas del lote"}
-        >
-          {abierto ? "▾" : "▸"}
-        </button>
+        {!sinCartas && (
+          <button
+            onClick={onAlternar}
+            className="text-ink-muted hover:text-ink w-5"
+            aria-expanded={abierto}
+            title={abierto ? "Ocultar las cartas del lote" : "Ver las cartas del lote"}
+          >
+            {abierto ? "▾" : "▸"}
+          </button>
+        )}
       </td>
       <td className="px-4 py-2.5" colSpan={2}>
-        <button
-          onClick={onAlternar}
-          className="text-left font-medium hover:underline underline-offset-2"
-          title={abierto ? "Ocultar las cartas del lote" : "Ver las cartas del lote"}
-        >
-          📦 Lote «{lote.lotName}»
-        </button>
+        {sinCartas ? (
+          <span className="font-medium">📦 Lote «{lote.lotName}»</span>
+        ) : (
+          <button
+            onClick={onAlternar}
+            className="text-left font-medium hover:underline underline-offset-2"
+            title={abierto ? "Ocultar las cartas del lote" : "Ver las cartas del lote"}
+          >
+            📦 Lote «{lote.lotName}»
+          </button>
+        )}
         <div className="text-xs text-ink-muted mt-0.5">
           {[lote.seller?.name, fechaCorta(lote.date), filtradas && `${lote.cartas} de ${lote.cartasDelLote} coinciden con la búsqueda`]
             .filter(Boolean)
@@ -1230,10 +1239,21 @@ function FilaDeLote({
         <span className="text-xs text-ink-muted">—</span>
       </td>
       <td className="px-4 py-2.5 whitespace-nowrap">
-        <div>
-          <b>{lote.disponibles}</b> <span className="text-ink-muted">de {lote.cartas}</span>
-        </div>
-        <div className="text-xs text-ink-muted">disponible{lote.disponibles === 1 ? "" : "s"}</div>
+        {sinCartas ? (
+          <div>{lote.compradas != null ? `${lote.compradas} cartas` : "—"}</div>
+        ) : (
+          <>
+            <div>
+              <b>{lote.disponibles}</b> <span className="text-ink-muted">de {lote.cartas}</span>
+            </div>
+            <div className="text-xs text-ink-muted">disponible{lote.disponibles === 1 ? "" : "s"}</div>
+          </>
+        )}
+        {(sinCartas || (lote.porCargar ?? 0) > 0) && (
+          <Link to="/compras" className="text-xs text-gold-dark hover:underline" title="Las cartas del lote se cargan en Compras">
+            {sinCartas ? "sin cargar →" : `faltan cargar ${lote.porCargar} →`}
+          </Link>
+        )}
       </td>
       <td className="px-4 py-2.5">
         <div className="flex flex-col items-start gap-1">
@@ -1252,6 +1272,11 @@ function FilaDeLote({
         US$ {montoCorto(lote.costoUsd)}
         {lote.cartas > 0 && (
           <span className="block text-xs text-ink-muted">US$ {montoCorto(lote.costoUsd / lote.cartas)} c/u</span>
+        )}
+        {sinCartas && !!lote.compradas && (
+          <span className="block text-xs text-ink-muted" title="Sin el envío: se reparte al cargar las cartas">
+            US$ {montoCorto(lote.costoUsd / lote.compradas)} c/u
+          </span>
         )}
       </td>
       <td className="px-4 py-2.5 whitespace-nowrap">

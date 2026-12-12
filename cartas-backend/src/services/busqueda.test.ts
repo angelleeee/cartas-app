@@ -29,3 +29,12 @@ test("sin texto no hay filtro", () => {
   assert.equal(hayFiltroDeTexto({ search: "  " }), false);
   assert.equal(hayFiltroDeTexto({ player: "a" }), true);
 });
+
+test("el buscador combina palabras de distintos datos, en cualquier orden", () => {
+  const lautaro = { ...carta, name: "Lautaro Martínez", player: "Lautaro Martínez", set: "National Treasure 2026", parallel: "Ruby /49", cardNumber: "12" };
+  assert.ok(coincideTexto({ search: "lautaro national treasure" }, lautaro));
+  assert.ok(coincideTexto({ search: "ruby  lautaro /49 #12" }, lautaro));
+  assert.ok(coincideTexto({ search: "martinez futbol 2026" }, lautaro));
+  assert.ok(!coincideTexto({ search: "lautaro prizm" }, lautaro));
+  assert.ok(!coincideTexto({ search: "messi national treasure" }, lautaro));
+});

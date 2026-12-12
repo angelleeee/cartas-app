@@ -5,8 +5,9 @@ import { ajustarPagina, leerPagina, paginado, pidePagina } from "../lib/paginaci
 import { asyncHandler, httpError } from "../middleware/errorHandler";
 import { coincideTexto, hayFiltroDeTexto } from "../services/busqueda.service";
 import { rangoDelMes } from "../lib/mes";
+import { costoCompraUsd } from "../services/maritimo.service";
 import { calcularCostoReal, costoVacio, costosReales } from "../services/distribution.service";
-import { PURCHASE_STATUS_FOR, removeIfOrphan, syncProductFromPurchase } from "../services/inventory-sync.service";
+import { PRODUCT_STATUS_FOR, PURCHASE_STATUS_FOR, removeIfOrphan, syncProductFromPurchase } from "../services/inventory-sync.service";
 
 export const productsRouter = Router();
 
@@ -46,9 +47,65 @@ async function filtrosDeInventario(q: Record<string, string>): Promise<Prisma.Pr
   // las que pasan los demás filtros, y se sigue la consulta con esas ids.
   const candidatas = await prisma.product.findMany({
     where: base,
-    select: { id: true, name: true, player: true, sport: true, set: true, insertName: true, parallel: true },
+    select: {
+      id: true,
+      name: true,
+      player: true,
+      sport: true,
+      set: true,
+      insertName: true,
+      parallel: true,
+      cardNumber: true,
+      language: true,
+      year: true,
+      brand: true,
+      team: true,
+      description: true,
+    },
   });
   return { ...base, id: { in: candidatas.filter((p) => coincideTexto(q, p)).map((p) => p.id) } };
+}
+
+/**
+ * Los lotes comprados que todavía no tienen ninguna carta cargada y coinciden
+ * con los filtros. Inventario lista cartas, así que sin esto no figuraban.
+ */
+async function lotesSinCartas(q: Record<string, string>) {
+  if (q.type && q.type !== "CARTA") return [];
+  const lotes = await prisma.purchase.findMany({
+    where: {
+      isLot: true,
+      lotDisassembledAt: null,
+      items: { none: {} },
+      ...(q.mes ? { date: rangoDelMes(q.mes) } : {}),
+    },
+    select: {
+      id: true,
+      status: true,
+      createdAt: true,
+      lotName: true,
+      lotSport: true,
+      lotSet: true,
+      lotInsert: true,
+      lotParallel: true,
+      lotQuantity: true,
+      lotMissingQty: true,
+    },
+  });
+  return lotes.filter(
+    (l) =>
+      // Si no llegó ninguna, no queda nada por cargar.
+      (l.lotQuantity == null || l.lotQuantity > l.lotMissingQty) &&
+      (!q.status || PRODUCT_STATUS_FOR[l.status] === q.status) &&
+      coincideTexto(q, {
+        name: l.lotName ?? "",
+        player: null,
+        sport: l.lotSport,
+        set: l.lotSet,
+        insertName: l.lotInsert,
+        parallel: l.lotParallel,
+      })
+  );
 }
 
 // El id desempata: con fechas iguales el orden tiene que ser fijo para que
@@ -150,6 +207,13 @@ async function filasDeLotes(lotes: { purchaseId: string; ids: string[]; vendidas
         id: true,
         lotName: true,
         lotSet: true,
+        status: true,
+        isLot: true,
+        lotQuantity: true,
+        lotMissingQty: true,
+        lotTotalOriginal: true,
+        currency: true,
+        exchangeRate: true,
         lotSalePrice: true,
         lotSalePriceCurrency: true,
         date: true,
@@ -192,6 +256,12 @@ async function filasDeLotes(lotes: { purchaseId: string; ids: string[]; vendidas
       if (p.quantity - (reservadasDe.get(id) ?? 0) > 0) disponibles++;
       costoUsd += costos.get(id)?.costoRealUnitarioUsd ?? 0;
     }
+    // Sin ninguna carta cargada, el lote muestra su propio estado y lo que costó.
+    const sinCartas = c._count.items === 0;
+    if (sinCartas) {
+      estados[PRODUCT_STATUS_FOR[c.status]] = 1;
+      costoUsd = costoCompraUsd({ ...c, items: [] });
+    }
     filas.set(l.purchaseId, {
       tipo: "lote" as const,
       purchaseId: c.id,
@@ -203,6 +273,9 @@ async function filasDeLotes(lotes: { purchaseId: string; ids: string[]; vendidas
       vendidas: l.vendidas,
       ocultas: l.ocultas,
       cartasDelLote: c._count.items,
+      // Cuántas se compraron y cuántas faltan cargar (sin las que no llegaron).
+      compradas: c.lotQuantity,
+      porCargar: c.lotQuantity == null ? null : Math.max(c.lotQuantity - c._count.items - c.lotMissingQty, 0),
       estados,
       disponibles,
       costoUsd: Math.round(costoUsd * 100) / 100,
@@ -224,7 +297,8 @@ async function filasDeLotes(lotes: { purchaseId: string; ids: string[]; vendidas
  * ve, con el total ya filtrado. Sin `page`, la lista entera.
  * Con `agruparLotes=true` (Inventario), las cartas de cada lote (no desarmado)
  * van juntas en una sola fila { tipo: "lote", ... } y la paginación cuenta
- * filas: un lote es una. `totalProductos` es cuántas cartas coinciden.
+ * filas: un lote es una, aunque todavía no tenga cartas cargadas.
+ * `totalProductos` es cuántas cartas coinciden.
  * Con `lote=<id de compra>`, solo las cartas de ese lote (para desplegarlo).
  * Con `ocultarVendidas=true` las vendidas no se listan (salvo que se filtre
  * por un estado); `vendidas` dice cuántas de las que coinciden están vendidas.
@@ -263,6 +337,7 @@ productsRouter.get(
       select: {
         id: true,
         status: true,
+        createdAt: true,
         purchaseItems: {
           where: { purchase: { isLot: true, lotDisassembledAt: null } },
           select: { purchaseId: true },
@@ -271,8 +346,9 @@ productsRouter.get(
       },
       orderBy: ORDEN_INVENTARIO,
     });
-    type Lote = { tipo: "lote"; purchaseId: string; ids: string[]; vendidas: number; ocultas: number };
-    type Unidad = { tipo: "producto"; id: string } | Lote;
+    // `fecha` ordena las filas: la de la carta, o la de la más nueva del lote.
+    type Lote = { tipo: "lote"; purchaseId: string; ids: string[]; vendidas: number; ocultas: number; fecha: Date };
+    type Unidad = { tipo: "producto"; id: string; fecha: Date } | Lote;
     const unidades: Unidad[] = [];
     const loteDe = new Map<string, Lote>();
     let vendidas = 0;
@@ -284,12 +360,12 @@ productsRouter.get(
       if (!oculta) mostradas++;
       const purchaseId = p.purchaseItems[0]?.purchaseId;
       if (!purchaseId) {
-        if (!oculta) unidades.push({ tipo: "producto", id: p.id });
+        if (!oculta) unidades.push({ tipo: "producto", id: p.id, fecha: p.createdAt });
         continue;
       }
       let lote = loteDe.get(purchaseId);
       if (!lote) {
-        lote = { tipo: "lote", purchaseId, ids: [], vendidas: 0, ocultas: 0 };
+        lote = { tipo: "lote", purchaseId, ids: [], vendidas: 0, ocultas: 0, fecha: p.createdAt };
         loteDe.set(purchaseId, lote);
         unidades.push(lote);
       }
@@ -299,6 +375,11 @@ productsRouter.get(
     }
     // Un lote con todas sus cartas ocultas no ocupa fila.
     const filas = unidades.filter((u) => u.tipo === "producto" || u.ids.length > 0);
+    // Los lotes sin cartas cargadas van en su lugar por fecha de carga.
+    for (const l of await lotesSinCartas(q)) {
+      filas.push({ tipo: "lote", purchaseId: l.id, ids: [], vendidas: 0, ocultas: 0, fecha: l.createdAt });
+    }
+    filas.sort((a, b) => b.fecha.getTime() - a.fecha.getTime());
 
     const pagina = ajustarPagina(leerPagina(req.query), filas.length);
     const enPagina = filas.slice(pagina.skip, pagina.skip + pagina.take);
