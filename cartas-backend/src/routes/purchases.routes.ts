@@ -7,7 +7,7 @@ import { toUsd, round4 } from "../services/currency.service";
 import { Currency, PurchaseItemStatus, Prisma } from "@prisma/client";
 import { guardarChecklistDelSet, registerCardChecklist } from "../services/checklist.service";
 import { PRODUCT_STATUS_FOR, removeIfOrphan, syncProductFromPurchase } from "../services/inventory-sync.service";
-import { actualizarEnviosDeCompra, repartirGasto, repartirLote, seleccionDeGasto } from "../services/lots.service";
+import { actualizarEnviosDeCompra, repartirGasto, repartirLote, seleccionDeGasto, soltarSiSeCompleto } from "../services/lots.service";
 import { TX_MARCAR, marcarCompra, marcarItem } from "../services/status.service";
 import { ES_MARITIMO, repartirEnvioMaritimo } from "../services/maritimo.service";
 
@@ -636,7 +636,8 @@ purchasesRouter.put(
       });
       await repartirLote(tx, purchase.id);
       await actualizarEnviosDeCompra(tx, purchase.id);
-      return purchase;
+      await soltarSiSeCompleto(tx, purchase.id, { ...actual, cargadas });
+      return tx.purchase.findUniqueOrThrow({ where: { id: purchase.id } });
     }, TX_MARCAR);
     res.json(lote);
   })
@@ -649,6 +650,7 @@ purchasesRouter.put(
  * `noLlegaron` suma cartas que no llegaron: ocupan su lugar en el lote (el
  * precio se sigue dividiendo por la cantidad comprada) pero no van al
  * inventario. Cargadas + no llegaron no puede pasar la cantidad comprada.
+ * Al completarse un lote sin detalle, sus cartas pasan a ser individuales.
  */
 purchasesRouter.post(
   "/lots/:id/cards",
@@ -684,6 +686,7 @@ purchasesRouter.post(
 
       await repartirLote(tx, purchase.id);
       await actualizarEnviosDeCompra(tx, purchase.id);
+      await soltarSiSeCompleto(tx, purchase.id, { ...purchase, cargadas });
       return tx.purchase.findUniqueOrThrow({ where: { id: purchase.id }, include: { items: true } });
     }, TX_MARCAR);
     res.status(201).json(lote);

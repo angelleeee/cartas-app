@@ -61,6 +61,48 @@ export async function repartirLote(tx: Tx, purchaseId: string) {
   }
 }
 
+interface EstadoDeLote {
+  lotSet: string | null;
+  lotQuantity: number | null;
+  lotMissingQty: number;
+  lotDisassembledAt: Date | null;
+}
+
+const lugarEnLote = (l: EstadoDeLote, cargadas: number) =>
+  l.lotQuantity == null ? null : l.lotQuantity - cargadas - l.lotMissingQty;
+
+/**
+ * Un lote sin detalle es un lote solo hasta saber qué cartas trae: al cargar
+ * la última (o anotar que no llegó) sus cartas pasan a ser individuales. Los
+ * lotes completos (con colección) siguen siendo lotes. Solo cuenta el paso de
+ * "faltan cartas" a "no falta ninguna": un lote que ya estaba completo, o que
+ * se volvió a armar a mano, no se toca.
+ */
+export function pasaACartasSueltas(
+  antes: EstadoDeLote & { cargadas: number },
+  despues: EstadoDeLote & { cargadas: number }
+) {
+  if (despues.lotSet || despues.lotDisassembledAt || despues.cargadas === 0) return false;
+  const faltaban = lugarEnLote(antes, antes.cargadas);
+  return faltaban !== null && faltaban > 0 && lugarEnLote(despues, despues.cargadas) === 0;
+}
+
+/** Aplica `pasaACartasSueltas` al lote, comparando con cómo estaba antes del cambio. */
+export async function soltarSiSeCompleto(tx: Tx, purchaseId: string, antes: EstadoDeLote & { cargadas: number }) {
+  const { _count, ...lote } = await tx.purchase.findUniqueOrThrow({
+    where: { id: purchaseId },
+    select: {
+      lotSet: true,
+      lotQuantity: true,
+      lotMissingQty: true,
+      lotDisassembledAt: true,
+      _count: { select: { items: true } },
+    },
+  });
+  if (!pasaACartasSueltas(antes, { ...lote, cargadas: _count.items })) return;
+  await tx.purchase.update({ where: { id: purchaseId }, data: { lotDisassembledAt: new Date() } });
+}
+
 /** Qué cubre hoy un envío: cartas sueltas elegidas + lotes enteros. */
 export async function seleccionDeGasto(tx: Tx, expenseId: string) {
   const [lotes, dists] = await Promise.all([

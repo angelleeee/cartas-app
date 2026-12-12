@@ -372,6 +372,10 @@ const lotePendiente = (p: PurchaseRow) =>
 const loteActivo = (p: PurchaseRow) =>
   !p.lotDisassembledAt && (lotePendiente(p) || cartasVendibles(p).length > 0);
 
+// Un lote sin detalle, al completarse, deja de ser lote: lo avisa al guardar.
+const avisoSueltas = (antes: PurchaseRow, guardado: { lotDisassembledAt: string | null }) =>
+  !antes.lotDisassembledAt && guardado.lotDisassembledAt ? " Ya no falta ninguna: las cartas del lote ahora son individuales." : "";
+
 const inputCls =
   "border border-border rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gold/40";
 
@@ -595,7 +599,7 @@ const ListadoCompras = memo(function ListadoCompras({
                       />
                     </div>
                   )}
-                  {p.isLot && (
+                  {p.isLot && !p.lotDisassembledAt && (
                     <button
                       onClick={() => acciones.current.editarLoteDe(p.id)}
                       className="mt-0.5 text-[11px] text-gold-dark hover:underline"
@@ -2111,7 +2115,7 @@ function CargarLoteModal({
     setErr(null);
     setSaving(true);
     try {
-      await api.post(`/purchases/lots/${lote.id}/cards`, {
+      const guardado = await api.post<{ lotDisassembledAt: string | null }>(`/purchases/lots/${lote.id}/cards`, {
         cards: completas.map(({ uid: _uid, ...c }) => c),
         noLlegaron,
       });
@@ -2119,7 +2123,7 @@ function CargarLoteModal({
         completas.length > 0 && `${completas.length} carta(s) agregadas`,
         noLlegaron > 0 && `${noLlegaron} anotada(s) como que no llegaron`,
       ].filter(Boolean);
-      onDone(`${partes.join(" y ")}.`);
+      onDone(`${partes.join(" y ")}.${avisoSueltas(lote, guardado)}`);
     } catch (e: any) {
       setErr(e.message);
       setSaving(false);
@@ -2127,6 +2131,14 @@ function CargarLoteModal({
   }
 
   const sinLugar = lote.lotQuantity != null && lugares === 0;
+  // Con esta carga no queda ninguna por cargar: el lote sin detalle se termina.
+  const seCompleta =
+    !lote.lotSet &&
+    !lote.lotDisassembledAt &&
+    lote.lotQuantity != null &&
+    !sinLugar &&
+    cargadas + completas.length > 0 &&
+    completas.length + noLlegaron === lugares;
 
   return (
     <Modal title={`Cargar cartas · ${lote.lotName || "lote"}`} onClose={onClose} wide>
@@ -2200,6 +2212,11 @@ function CargarLoteModal({
           </button>
         )}
 
+        {seCompleta && (
+          <p className="text-xs text-gold-dark">
+            Con estas no queda ninguna por cargar: al guardar, el lote sale de acá y sus cartas pasan a ser individuales.
+          </p>
+        )}
         {err && <p className="text-negative text-sm">{err}</p>}
         <div className="flex justify-end gap-2 pt-1">
           <button onClick={onClose} className="text-sm px-4 py-2 rounded-md border border-border hover:bg-paper">
@@ -2250,14 +2267,17 @@ function EditarLoteModal({
     setErr(null);
     setSaving(true);
     try {
-      await api.put(`/purchases/lots/${lote.id}`, {
+      const guardado = await api.put<{ lotDisassembledAt: string | null }>(`/purchases/lots/${lote.id}`, {
         name,
         date,
         totalPrice: Number(price),
         quantity: Number(quantity),
         missingQty: Number(missing) || 0,
       });
-      onDone(lote.items.length > 0 ? "Lote actualizado: se volvió a repartir el costo" : "Lote actualizado");
+      onDone(
+        (lote.items.length > 0 ? "Lote actualizado: se volvió a repartir el costo." : "Lote actualizado.") +
+          avisoSueltas(lote, guardado)
+      );
     } catch (e: any) {
       setErr(e.message);
       setSaving(false);
