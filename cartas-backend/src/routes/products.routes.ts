@@ -71,7 +71,7 @@ async function filtrosDeInventario(q: Record<string, string>): Promise<Prisma.Pr
  * con los filtros. Inventario lista cartas, así que sin esto no figuraban.
  */
 async function lotesSinCartas(q: Record<string, string>) {
-  if (q.type && q.type !== "CARTA") return [];
+  if (q.lote || (q.type && q.type !== "CARTA")) return [];
   const lotes = await prisma.purchase.findMany({
     where: {
       isLot: true,

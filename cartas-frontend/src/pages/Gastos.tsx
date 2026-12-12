@@ -1252,7 +1252,6 @@ interface ArrivalLote {
   cargadas: number;
   noLlegaron: number;
   status: string;
-  cartas: string[];
 }
 
 interface ArrivalsResponse {
@@ -1292,6 +1291,44 @@ function SelectorLlegada({ value, onChange }: { value: EstadoLlegada; onChange: 
         </button>
       ))}
     </div>
+  );
+}
+
+/** Una carta o un lote del envío: qué es, en dos renglones, y sus botones siempre a la vista. */
+function FilaLlegada({
+  titulo,
+  cantidad,
+  detalle,
+  vendida,
+  value,
+  onChange,
+}: {
+  titulo: string;
+  cantidad?: string | false;
+  detalle: string;
+  vendida: boolean;
+  value: EstadoLlegada;
+  onChange: (v: EstadoLlegada) => void;
+}) {
+  return (
+    <li className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-4 gap-y-1.5 px-3 py-2">
+      <div className="min-w-0 w-full sm:w-auto sm:flex-1">
+        <div className="flex gap-1.5 text-sm">
+          <span className="truncate" title={titulo}>
+            {titulo}
+          </span>
+          {cantidad && <span className="text-ink-muted shrink-0">· {cantidad}</span>}
+        </div>
+        <div className="text-xs text-ink-muted truncate" title={detalle}>
+          {detalle}
+        </div>
+      </div>
+      {vendida ? (
+        <span className="text-xs text-ink-muted shrink-0">Vendida</span>
+      ) : (
+        <SelectorLlegada value={value} onChange={onChange} />
+      )}
+    </li>
   );
 }
 
@@ -1407,7 +1444,16 @@ function LlegadasModal({
     }
   }
 
-  const detalle = (c: ArrivalCard) => [c.sport, c.set, c.insertName, c.parallel].filter(Boolean).join(" · ") || "—";
+  const detalle = (c: ArrivalCard) =>
+    [[c.set, c.insertName, c.parallel].filter(Boolean).join(" · ") || c.sport, fechaCorta(c.purchaseDate)].filter(Boolean).join(" · ");
+  const detalleLote = (l: ArrivalLote) =>
+    [
+      fechaCorta(l.purchaseDate),
+      l.cargadas + l.noLlegaron < l.cantidad && `${l.cargadas} de ${l.cantidad} cargadas`,
+      l.noLlegaron > 0 && `${l.noLlegaron} no llegaron`,
+    ]
+      .filter(Boolean)
+      .join(" · ");
   const vacio = !!data && data.cards.length === 0 && data.lotes.length === 0;
 
   /**
@@ -1449,12 +1495,11 @@ function LlegadasModal({
   }
 
   return (
-    <Modal title="Llegadas del envío" onClose={onClose}>
+    <Modal title="Llegadas del envío" onClose={onClose} medium>
       <div className="space-y-3">
-        <p className="text-xs text-ink-muted">
-          Cartas y lotes que cubre este envío de <b>{data?.expense.seller?.name ?? "—"}</b>
-          {data ? ` del ${fechaCorta(data.expense.date)}` : ""}. Marcá cuáles llegaron: lo que está en un envío
-          pagado se muestra «En camino» hasta que digas lo contrario. Cuando terminaste, tocá <b>Completado</b>.
+        <p className="text-sm text-ink-muted -mt-3">
+          {data?.expense.seller?.name ?? "—"}
+          {data && ` · ${fechaCorta(data.expense.date)}`}
         </p>
 
         {err && <p className="text-negative text-sm">{err}</p>}
@@ -1493,72 +1538,44 @@ function LlegadasModal({
               </button>
             </div>
 
-            <div className="border border-border rounded-md max-h-72 overflow-y-auto">
-              <table className="w-full text-sm">
-                <tbody>
-                  {data.lotes.map((l) => (
-                    <tr key={l.purchaseId} className="border-b border-border last:border-0 bg-gold-soft/30">
-                      <td className="px-3 py-2">
-                        <div>
-                          Lote «{l.name}» <span className="text-ink-muted">· {l.cantidad} cartas</span>
-                        </div>
-                        <div className="text-xs text-ink-muted">
-                          {fechaCorta(l.purchaseDate)} · {l.cargadas} de {l.cantidad} cargadas
-                          {l.noLlegaron > 0 && ` · ${l.noLlegaron} no llegaron`}
-                        </div>
-                        {l.cartas.length > 0 && (
-                          <div className="text-[11px] text-ink-muted truncate" title={l.cartas.join(", ")}>
-                            {l.cartas.join(", ")}
-                          </div>
-                        )}
-                      </td>
-                      <td className="px-3 py-2 text-right">
-                        {l.status === "VENDIDO" ? (
-                          <span className="text-xs text-ink-muted">Vendido</span>
-                        ) : (
-                          <SelectorLlegada
-                            value={estados[l.purchaseId] ?? "ENVIADO_DEPOSITO"}
-                            onChange={(v) => marcar({ [l.purchaseId]: v })}
-                          />
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                  {data.cards.map((c) => (
-                    <tr key={c.itemId} className="border-b border-border last:border-0">
-                      <td className="px-3 py-2">
-                        <div>
-                          {c.player || c.name}
-                          {c.quantity > 1 && <span className="text-ink-muted"> · x{c.quantity}</span>}
-                        </div>
-                        <div className="text-xs text-ink-muted">{detalle(c)}</div>
-                        <div className="text-[11px] text-ink-muted">{fechaCorta(c.purchaseDate)}</div>
-                      </td>
-                      <td className="px-3 py-2 text-right">
-                        {c.status === "VENDIDO" ? (
-                          <span className="text-xs text-ink-muted">Vendido</span>
-                        ) : (
-                          <SelectorLlegada
-                            value={estados[c.itemId] ?? "ENVIADO_DEPOSITO"}
-                            onChange={(v) => marcar({ [c.itemId]: v })}
-                          />
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <ul className="border border-border rounded-md max-h-[50vh] overflow-y-auto divide-y divide-border">
+              {data.lotes.map((l) => (
+                <FilaLlegada
+                  key={l.purchaseId}
+                  titulo={`📦 ${l.name}`}
+                  cantidad={`${l.cantidad} cartas`}
+                  detalle={detalleLote(l)}
+                  vendida={l.status === "VENDIDO"}
+                  value={estados[l.purchaseId] ?? "ENVIADO_DEPOSITO"}
+                  onChange={(v) => marcar({ [l.purchaseId]: v })}
+                />
+              ))}
+              {data.cards.map((c) => (
+                <FilaLlegada
+                  key={c.itemId}
+                  titulo={c.player || c.name}
+                  cantidad={c.quantity > 1 && `x${c.quantity}`}
+                  detalle={detalle(c)}
+                  vendida={c.status === "VENDIDO"}
+                  value={estados[c.itemId] ?? "ENVIADO_DEPOSITO"}
+                  onChange={(v) => marcar({ [c.itemId]: v })}
+                />
+              ))}
+            </ul>
           </>
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-          <span className="text-sm text-ink-muted">
-            {cuenta("RECIBIDO_DEPOSITO")} llegada(s) · {cuenta("NO_LLEGADO")} sin llegar ·{" "}
-            {cuenta("ENVIADO_DEPOSITO")} en camino
-            <span className="block text-xs">
-              {guardando > 0 ? "Guardando..." : "Cada cambio se guarda solo."}
-            </span>
+          <span className="text-xs text-ink-muted" title="Cada cambio se guarda solo">
+            {guardando > 0
+              ? "Guardando..."
+              : [
+                  `${cuenta("RECIBIDO_DEPOSITO")} llegaron`,
+                  cuenta("ENVIADO_DEPOSITO") > 0 && `${cuenta("ENVIADO_DEPOSITO")} en camino`,
+                  cuenta("NO_LLEGADO") > 0 && `${cuenta("NO_LLEGADO")} no llegaron`,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
           </span>
           <div className="flex gap-2">
             <button onClick={onClose} className="text-sm px-4 py-2 rounded-md border border-border hover:bg-paper">

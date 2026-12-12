@@ -7,13 +7,15 @@ interface ModalProps {
   children: ReactNode;
   // Más ancha, para formularios con varias columnas.
   wide?: boolean;
+  // Intermedia, para listas con botones en cada fila.
+  medium?: boolean;
 }
 
 // Ventanas abiertas, en orden de apertura. Escape cierra solo la de arriba:
 // si alguna vez se abre una sobre otra, no se cierran las dos de un saque.
 const abiertas: symbol[] = [];
 
-export function Modal({ title, onClose, children, wide }: ModalProps) {
+export function Modal({ title, onClose, children, wide, medium }: ModalProps) {
   // Por referencia: el efecto del Escape se engancha una sola vez, aunque el
   // onClose venga como función nueva en cada render.
   const onCloseRef = useRef(onClose);
@@ -55,7 +57,7 @@ export function Modal({ title, onClose, children, wide }: ModalProps) {
       }}
     >
       <div
-        className={`bg-surface border border-border rounded-lg p-4 sm:p-5 w-full ${wide ? "max-w-4xl" : "max-w-md"} max-h-[calc(100dvh-2rem)] overflow-y-auto shadow-xl`}
+        className={`bg-surface border border-border rounded-lg p-4 sm:p-5 w-full ${wide ? "max-w-4xl" : medium ? "max-w-2xl" : "max-w-md"} max-h-[calc(100dvh-2rem)] overflow-y-auto shadow-xl`}
       >
         <div className="flex items-center justify-between mb-4">
           <h2 className="font-medium text-lg">{title}</h2>

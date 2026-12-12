@@ -371,7 +371,6 @@ async function contenidoDelEnvio(expense: {
         cargadas,
         noLlegaron: p.lotMissingQty,
         status: p.status,
-        cartas: p.items.map((i) => i.product.player || i.product.name),
       };
     }),
   };
