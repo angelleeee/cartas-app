@@ -6,6 +6,7 @@ import { cancelarVenta, crearVenta, repartirProporcional, resolverCliente } from
 import { bloquearCliente } from "../services/customers.service";
 import { calcularCostoReal, costosUnitarios } from "../services/distribution.service";
 import { round2, round4 } from "../services/currency.service";
+import { exigirLlegadas, sinLlegar } from "../services/llegadas.service";
 import { TX_MARCAR } from "../services/status.service";
 import { actualizarEstadoPorVentas, unidadesDisponibles } from "../services/inventory-sync.service";
 import { Prisma, ProductStatus, Currency, SaleChannel, PurchaseItemStatus } from "@prisma/client";
@@ -192,10 +193,17 @@ salesRouter.post(
 
 /**
  * Cobra una venta: reparte el monto entre sus cartas, congela el costo, calcula
- * la ganancia y deja las cartas VENDIDAS.
+ * la ganancia y deja las cartas VENDIDAS. Si alguna no figura como llegada no
+ * se puede, salvo que se pida marcarla (`marcarLlegada`).
  */
-async function cobrarVenta(tx: Prisma.TransactionClient, saleId: string, amountUsd: number, paidDate?: string) {
+async function cobrarVenta(
+  tx: Prisma.TransactionClient,
+  saleId: string,
+  amountUsd: number,
+  { paidDate, marcarLlegada = false }: { paidDate?: string; marcarLlegada?: boolean }
+) {
   const items = await tx.saleItem.findMany({ where: { saleId }, orderBy: { id: "asc" } });
+  await exigirLlegadas(tx, items.map((i) => i.productId), marcarLlegada);
   // El costo se congela ACÁ, al cobrar, no al reservar: entre la reserva y
   // el pago puede haberse repartido el envío sobre la carta, y esa plata
   // también es costo. Después de cobrada ya no se recalcula.
@@ -251,16 +259,22 @@ async function cobrarVenta(tx: Prisma.TransactionClient, saleId: string, amountU
  * PUT /sales/:id/pay -> "Me pagó": registra el monto recibido en USD, calcula
  * la ganancia (USD − costo real) y marca la venta PAGADO. Recién acá cuenta
  * como ingreso. La carta pasa a VENDIDO.
- * body: { amountUsd, paidDate? }
+ * Con `marcarLlegada` marca como llegadas las cartas que no lo estaban.
+ * body: { amountUsd, paidDate?, marcarLlegada? }
  */
 salesRouter.put(
   "/:id/pay",
   asyncHandler(async (req, res) => {
-    const { amountUsd, paidDate } = req.body as { amountUsd: number; paidDate?: string };
+    const { amountUsd, paidDate, marcarLlegada } = req.body as {
+      amountUsd: number;
+      paidDate?: string;
+      marcarLlegada?: boolean;
+    };
     // 0 vale (carta regalada); negativo o vacío no.
     if (!(Number(amountUsd) >= 0)) throw httpError(400, "Poné el monto recibido en USD.");
 
-    const sale = await prisma.$transaction((tx) => cobrarVenta(tx, req.params.id, amountUsd, paidDate), TX_MARCAR);
+    const opciones = { paidDate, marcarLlegada: marcarLlegada === true };
+    const sale = await prisma.$transaction((tx) => cobrarVenta(tx, req.params.id, amountUsd, opciones), TX_MARCAR);
 
     res.json(sale);
   })
@@ -269,14 +283,15 @@ salesRouter.put(
 /**
  * POST /sales/pay-batch -> "Me pagó todo": cobra juntas varias ventas de un
  * cliente, cada una con su monto en USD. Se cobran todas o ninguna.
- * body: { pagos: [{ saleId, amountUsd }], paidDate? }
+ * body: { pagos: [{ saleId, amountUsd }], paidDate?, marcarLlegada? }
  */
 salesRouter.post(
   "/pay-batch",
   asyncHandler(async (req, res) => {
-    const { pagos = [], paidDate } = req.body as {
+    const { pagos = [], paidDate, marcarLlegada } = req.body as {
       pagos?: { saleId: string; amountUsd: number }[];
       paidDate?: string;
+      marcarLlegada?: boolean;
     };
     if (pagos.length === 0) throw httpError(400, "No hay ventas para cobrar.");
     if (pagos.some((p) => !(Number(p.amountUsd) >= 0))) throw httpError(400, "Cada venta necesita su monto en USD.");
@@ -288,7 +303,8 @@ salesRouter.post(
       });
       if (ventas.length !== pagos.length) throw httpError(404, "Una de las ventas ya no existe.");
       if (ventas.some((v) => v.status !== "PENDIENTE")) throw httpError(409, "Una de las ventas ya estaba cobrada.");
-      for (const p of pagos) await cobrarVenta(tx, p.saleId, Number(p.amountUsd), paidDate);
+      const opciones = { paidDate, marcarLlegada: marcarLlegada === true };
+      for (const p of pagos) await cobrarVenta(tx, p.saleId, Number(p.amountUsd), opciones);
       return pagos.length;
     }, TX_MARCAR);
 
@@ -393,16 +409,26 @@ salesRouter.get(
   "/",
   asyncHandler(async (req, res) => {
     const { channel, customerId, status } = req.query as Record<string, string>;
+    const ventas = await prisma.sale.findMany({
+      where: {
+        ...(channel ? { channel: channel as any } : {}),
+        ...(customerId ? { customerId } : {}),
+        ...(status ? { status } : {}),
+      },
+      include: { items: { include: { product: true } }, customer: true },
+      orderBy: { date: "desc" },
+    });
+    // Las pendientes viajan con los nombres de sus cartas que todavía no
+    // llegaron: para cobrarlas hay que marcar antes su llegada.
+    const pendientes = ventas.filter((v) => v.status === "PENDIENTE");
+    const faltan = new Map(
+      (await sinLlegar(prisma, pendientes.flatMap((v) => v.items.map((i) => i.productId)))).map((f) => [f.id, f.nombre])
+    );
     res.json(
-      await prisma.sale.findMany({
-        where: {
-          ...(channel ? { channel: channel as any } : {}),
-          ...(customerId ? { customerId } : {}),
-          ...(status ? { status } : {}),
-        },
-        include: { items: { include: { product: true } }, customer: true },
-        orderBy: { date: "desc" },
-      })
+      ventas.map((v) => ({
+        ...v,
+        sinLlegar: v.status === "PENDIENTE" ? v.items.flatMap((i) => faltan.get(i.productId) ?? []) : [],
+      }))
     );
   })
 );
@@ -503,16 +529,22 @@ salesRouter.get(
   })
 );
 
-// GET /sales/:id -> moneda y precios acordados, para cobrarla.
+// GET /sales/:id -> moneda y precios acordados, para cobrarla, y los nombres
+// de sus cartas que todavía no figuran como llegadas.
 salesRouter.get(
   "/:id",
   asyncHandler(async (req, res) => {
-    res.json(
-      await prisma.sale.findUniqueOrThrow({
-        where: { id: req.params.id },
-        select: { id: true, currency: true, status: true, items: { select: { quantity: true, unitPriceOriginal: true } } },
-      })
-    );
+    const sale = await prisma.sale.findUniqueOrThrow({
+      where: { id: req.params.id },
+      select: {
+        id: true,
+        currency: true,
+        status: true,
+        items: { select: { productId: true, quantity: true, unitPriceOriginal: true } },
+      },
+    });
+    const faltan = sale.status === "PENDIENTE" ? await sinLlegar(prisma, sale.items.map((i) => i.productId)) : [];
+    res.json({ ...sale, sinLlegar: faltan.map((f) => f.nombre) });
   })
 );
 

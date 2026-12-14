@@ -19,6 +19,7 @@ export function VenderLoteModal({
   yaVendidas,
   costoUsd,
   precio = null,
+  sinLlegar = 0,
   onClose,
   onDone,
 }: {
@@ -32,6 +33,8 @@ export function VenderLoteModal({
   costoUsd: number;
   // Precio anotado del lote: la venta arranca con ese monto y esa moneda.
   precio?: { amount: number; currency: Currency } | null;
+  // De las libres, cuántas no están disponibles: con alguna, el lote se reserva.
+  sinLlegar?: number;
   onClose: () => void;
   onDone: (msg: string) => void;
 }) {
@@ -43,6 +46,7 @@ export function VenderLoteModal({
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
+  const reservar = sinLlegar > 0;
   const monto = Number(amount) || 0;
   const porCarta = libres > 0 ? monto / libres : 0;
   // La ganancia solo se puede anticipar si el precio ya está en dólares; en
@@ -63,7 +67,7 @@ export function VenderLoteModal({
         currency,
         date,
       });
-      onDone(`Lote vendido a ${buyerName.trim()}: ${r.cartas} carta(s) reservadas, a cobrar`);
+      onDone(`Lote ${reservar ? "reservado para" : "vendido a"} ${buyerName.trim()}: ${r.cartas} carta(s) reservadas, a cobrar`);
     } catch (e: any) {
       setErr(e.message);
       setSaving(false);
@@ -73,14 +77,20 @@ export function VenderLoteModal({
   const cls = "border border-border rounded-md px-3 py-2 text-sm w-full focus:outline-none focus:ring-2 focus:ring-gold/40";
 
   return (
-    <Modal title={`Vender lote · ${nombre}`} onClose={onClose}>
+    <Modal title={`${reservar ? "Reservar" : "Vender"} lote · ${nombre}`} onClose={onClose}>
       <div className="space-y-3">
         <p className="text-xs text-ink-muted">
-          Se venden juntas las <b>{libres} carta(s)</b> libres del lote
+          Se {reservar ? "reservan" : "venden"} juntas las <b>{libres} carta(s)</b> libres del lote
           {yaVendidas > 0 && <> (hay {yaVendidas} que ya vendiste o reservaste suelta(s) y no entran)</>}. El precio
           se reparte entre ellas según lo que costó cada una. Queda a cobrar: recién cuando registres el pago cuenta
           como ingreso.
         </p>
+        {reservar && (
+          <p className="text-xs text-gold-dark">
+            {sinLlegar === libres ? "Todavía no figura como llegado" : `${sinLlegar} todavía no figuran como llegadas`}: queda
+            reservado y lo vas a poder cobrar cuando llegue.
+          </p>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <input
@@ -147,7 +157,7 @@ export function VenderLoteModal({
             disabled={saving || libres === 0}
             className="text-sm px-4 py-2 rounded-md bg-ink text-white font-medium hover:bg-ink-soft disabled:opacity-50"
           >
-            {saving ? "Guardando..." : "Vender lote"}
+            {saving ? "Guardando..." : reservar ? "Reservar lote" : "Vender lote"}
           </button>
         </div>
       </div>

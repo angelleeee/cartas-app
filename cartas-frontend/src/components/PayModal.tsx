@@ -6,6 +6,31 @@ import { CURRENCY_SYMBOL, montoExacto, pesosAUsd } from "../format";
 import { Modal } from "./Modal";
 
 /**
+ * Solo se vende lo que está disponible: si alguna carta no figura como llegada,
+ * avisa que al confirmar el pago también se marca su llegada.
+ */
+export function AvisoSinLlegar({ nombres }: { nombres: string[] }) {
+  if (nombres.length === 0) return null;
+  return (
+    <p className="text-xs bg-gold-soft/50 text-gold-dark border border-gold-soft rounded-md px-3 py-2">
+      ⚠{" "}
+      {nombres.length === 1 ? (
+        <>
+          <b>{nombres[0]}</b> todavía no figura como llegada.
+        </>
+      ) : (
+        <>
+          <b>{nombres.length} cartas</b> todavía no figuran como llegadas
+          {nombres.length <= 5 && <>: {nombres.join(", ")}</>}.
+        </>
+      )}{" "}
+      Si ya {nombres.length === 1 ? "la tenés" : "las tenés"}, al confirmar se {nombres.length === 1 ? "marca" : "marcan"} como{" "}
+      {nombres.length === 1 ? "llegada" : "llegadas"} y se {nombres.length === 1 ? "cobra" : "cobran"}. Si no, cancelá.
+    </p>
+  );
+}
+
+/**
  * "Me pagó": cierra una venta pendiente. Viene completo con lo acordado; si fue
  * en pesos se pasa solo a USD con el dólar blue (venta) del día. Se puede
  * cambiar si pagó otro monto o en otra moneda. Recién en ese momento la venta
@@ -28,6 +53,8 @@ export function PayModal({
   const [monto, setMonto] = useState("");
   const [tasa, setTasa] = useState<{ pesosPorDolar: number | null; deDolarhoy: boolean } | null>(null);
   const [paidDate, setPaidDate] = useState(new Date().toISOString().slice(0, 10));
+  // Cartas de la venta que no figuran como llegadas: se marcan al cobrar.
+  const [sinLlegar, setSinLlegar] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const cls = "border border-border rounded-md px-3 py-2 text-sm w-full focus:outline-none focus:ring-2 focus:ring-gold/40";
@@ -35,12 +62,15 @@ export function PayModal({
   useEffect(() => {
     let vigente = true;
     api
-      .get<{ currency: Currency; items: { quantity: number; unitPriceOriginal: number }[] }>(`/sales/${saleId}`)
+      .get<{ currency: Currency; sinLlegar: string[]; items: { quantity: number; unitPriceOriginal: number }[] }>(
+        `/sales/${saleId}`
+      )
       .then((s) => {
         if (!vigente) return;
         const acordado = s.items.reduce((a, i) => a + Number(i.unitPriceOriginal) * i.quantity, 0);
         setMoneda(s.currency === "USD" ? "USD" : "ARS");
         if (acordado > 0) setMonto(String(acordado));
+        setSinLlegar(s.sinLlegar);
       })
       .catch(() => undefined);
     traerTasa("ARS")
@@ -62,7 +92,7 @@ export function PayModal({
     setSaving(true);
     setErr(null);
     try {
-      await api.put(`/sales/${saleId}/pay`, { amountUsd, paidDate });
+      await api.put(`/sales/${saleId}/pay`, { amountUsd, paidDate, marcarLlegada: sinLlegar.length > 0 });
       onDone();
     } catch (e: any) {
       setErr(e.message);
@@ -134,11 +164,12 @@ export function PayModal({
             )}
           </div>
         )}
+        <AvisoSinLlegar nombres={sinLlegar} />
         {err && <p className="text-negative text-sm">{err}</p>}
         <div className="flex justify-end gap-2 pt-1">
           <button onClick={onClose} className="text-sm px-4 py-2 rounded-md border border-border hover:bg-paper">Cancelar</button>
           <button onClick={submit} disabled={saving} className="text-sm px-4 py-2 rounded-md bg-ink text-white font-medium hover:bg-ink-soft disabled:opacity-50">
-            {saving ? "Guardando..." : "Confirmar pago"}
+            {saving ? "Guardando..." : sinLlegar.length > 0 ? "Ya llegó: marcar y cobrar" : "Confirmar pago"}
           </button>
         </div>
       </div>

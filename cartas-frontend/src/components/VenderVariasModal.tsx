@@ -13,6 +13,13 @@ const disponiblesDe = (c: Product) =>
     0
   );
 
+/** «Vender», «Reservar» o las dos, según si las cartas están disponibles. */
+export function accionDeVenta(cards: Product[]) {
+  const sinLlegar = cards.filter((c) => c.status !== "DISPONIBLE").length;
+  if (sinLlegar === 0) return "Vender";
+  return sinLlegar === cards.length ? "Reservar" : "Vender / reservar";
+}
+
 /**
  * Vender varias cartas a un mismo cliente: comprador, moneda y fecha son los
  * mismos para todas, y cada carta lleva su propio precio. Cada una queda como
@@ -68,6 +75,7 @@ export function VenderVariasModal({
     };
   }, [idsIniciales]);
 
+  const accion = accionDeVenta(cards);
   const total = cards.reduce((acc, c) => acc + (Number(precios[c.id]) || 0) * (cantidadDe(c) || 0), 0);
 
   async function submit() {
@@ -100,11 +108,20 @@ export function VenderVariasModal({
   }
 
   return (
-    <Modal title={`Vender ${cards.length} carta(s)`} onClose={onClose}>
+    <Modal title={`${accion} ${cards.length} carta(s)`} onClose={onClose}>
       <div className="space-y-3">
         <p className="text-xs text-ink-muted">
-          Anotá a quién se las vendés y el precio de cada una. Quedan <b>pendientes de pago</b>; el ingreso en USD lo
-          cargás cuando te paguen.
+          {accion === "Vender" ? (
+            <>
+              Anotá a quién se las vendés y el precio de cada una. Quedan <b>pendientes de pago</b>; el ingreso en USD lo
+              cargás cuando te paguen.
+            </>
+          ) : (
+            <>
+              Anotá para quién son y el precio de cada una. Las que todavía no llegaron quedan <b>reservadas</b>: las vas
+              a poder cobrar cuando lleguen.
+            </>
+          )}
         </p>
 
         <CamposComprador comprador={comprador} customers={customers} cls={cls} />
@@ -130,6 +147,7 @@ export function VenderVariasModal({
                 <div className="text-xs text-ink-muted">
                   {costos[c.id] != null && <>Costo US$ {montoCorto(costos[c.id])}{disponiblesDe(c) > 1 && " c/u"}</>}
                   {c.hasDetails && <span className="text-negative"> ⚠ Con detalles</span>}
+                  {c.status !== "DISPONIBLE" && <span className="text-gold-dark"> · se reserva, no llegó</span>}
                 </div>
               </div>
               {disponiblesDe(c) > 1 && (
@@ -181,7 +199,7 @@ export function VenderVariasModal({
             disabled={saving}
             className="text-sm px-4 py-2 rounded-md bg-ink text-white font-medium hover:bg-ink-soft disabled:opacity-50"
           >
-            {saving ? "Guardando..." : "Anotar venta"}
+            {saving ? "Guardando..." : accion === "Reservar" ? "Reservar" : "Anotar venta"}
           </button>
         </div>
       </div>

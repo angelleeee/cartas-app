@@ -18,6 +18,7 @@ interface ProductDetail {
 /**
  * "Se la vendí a alguien": anota comprador y monto acordado. La venta queda
  * pendiente de pago (la carta reservada) hasta que se registre el cobro.
+ * Si todavía no llegó (`reservar`) es lo mismo, pero se presenta como reserva.
  * De un producto con stock (`disponibles` > 1) se elige cuántas unidades y el
  * precio es por unidad.
  */
@@ -26,6 +27,7 @@ export function SellModal({
   productId,
   disponibles = 1,
   precio = null,
+  reservar = false,
   customers,
   onClose,
   onDone,
@@ -35,6 +37,8 @@ export function SellModal({
   disponibles?: number;
   // Precio anotado en Inventario: la venta arranca con ese monto y esa moneda.
   precio?: { amount: number; currency: Currency } | null;
+  // Todavía no está disponible: se reserva en vez de venderse.
+  reservar?: boolean;
   customers: Customer[];
   onClose: () => void;
   onDone: () => void;
@@ -97,10 +101,20 @@ export function SellModal({
   }
 
   return (
-    <Modal title={`Vender · ${card}`} onClose={onClose}>
+    <Modal title={`${reservar ? "Reservar" : "Vender"} · ${card}`} onClose={onClose}>
       <div className="space-y-3">
         <p className="text-xs text-ink-muted">
-          Anotá a quién se la vendés y el monto acordado. Queda <b>pendiente de pago</b>; el ingreso en USD lo cargás cuando te pague.
+          {reservar ? (
+            <>
+              Todavía no figura como llegada, así que queda <b>reservada</b>: anotá para quién y el monto acordado. La
+              vas a poder cobrar cuando llegue.
+            </>
+          ) : (
+            <>
+              Anotá a quién se la vendés y el monto acordado. Queda <b>pendiente de pago</b>; el ingreso en USD lo cargás
+              cuando te pague.
+            </>
+          )}
         </p>
 
         {compra && (
@@ -154,7 +168,7 @@ export function SellModal({
         <div className="flex justify-end gap-2 pt-1">
           <button onClick={onClose} className="text-sm px-4 py-2 rounded-md border border-border hover:bg-paper">Cancelar</button>
           <button onClick={submit} disabled={saving} className="text-sm px-4 py-2 rounded-md bg-ink text-white font-medium hover:bg-ink-soft disabled:opacity-50">
-            {saving ? "Guardando..." : "Anotar venta"}
+            {saving ? "Guardando..." : reservar ? "Reservar" : "Anotar venta"}
           </button>
         </div>
       </div>

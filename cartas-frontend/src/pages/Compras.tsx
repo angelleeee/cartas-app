@@ -363,6 +363,9 @@ const aUsd = (p: PurchaseRow, monto: number) => (p.currency === "USD" ? monto : 
 // Cartas del lote que siguen libres: las que ya se vendieron (o están
 // reservadas) sueltas no entran en la venta del lote.
 const cartasVendibles = (p: PurchaseRow) => p.items.filter((i) => (i.product.saleItems?.length ?? 0) === 0);
+// De esas, las que no están disponibles: con alguna, el lote se reserva en vez de venderse.
+const vendiblesSinLlegar = (p: PurchaseRow) =>
+  cartasVendibles(p).filter((i) => i.status !== "RECIBIDO_DEPOSITO" && i.status !== "DISPONIBLE").length;
 // Pendiente = todavía no se cargaron todas sus cartas.
 const lotePendiente = (p: PurchaseRow) =>
   p.lotQuantity != null ? lugarEnLote(p) > 0 : p.items.length === 0;
@@ -1912,10 +1915,12 @@ function LoteCard({
           title={
             vendibles.length === 0
               ? "El lote no tiene cartas libres: cargá sus cartas o ya se vendieron todas"
-              : "Vender todo el lote junto, a un solo comprador"
+              : vendiblesSinLlegar(lote) > 0
+                ? "Todavía no llegó: reservar todo el lote para un comprador"
+                : "Vender todo el lote junto, a un solo comprador"
           }
         >
-          Vender lote{vendibles.length > 0 ? ` (${vendibles.length})` : ""}
+          {vendiblesSinLlegar(lote) > 0 ? "Reservar" : "Vender"} lote{vendibles.length > 0 ? ` (${vendibles.length})` : ""}
         </button>
         <div className="flex sm:ml-auto" title="Llegada del lote entero (las cartas ya vendidas no se tocan)">
           {LLEGADAS_LOTE.map((l, i) => (
@@ -1959,6 +1964,7 @@ function VenderLoteDeCompras({
       nombre={lote.lotName || "lote"}
       libres={vendibles.length}
       yaVendidas={lote.items.length - vendibles.length}
+      sinLlegar={vendiblesSinLlegar(lote)}
       // Lo que costaron: lo pagado al vendedor más su parte del envío.
       costoUsd={vendibles.reduce((a, i) => a + Number(i.unitPriceUsd) * i.quantity + Number(i.envioUsd ?? 0), 0)}
       precio={

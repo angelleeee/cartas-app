@@ -197,7 +197,7 @@ async function filasDeLotes(lotes: { purchaseId: string; ids: string[]; vendidas
   // con la misma regla que POST /sales/lot (sin ninguna venta y con stock).
   const itemsDeLotes = await prisma.purchaseItem.findMany({
     where: { purchaseId: { in: lotes.map((l) => l.purchaseId) } },
-    select: { purchaseId: true, productId: true, product: { select: { quantity: true, _count: { select: { saleItems: true } } } } },
+    select: { purchaseId: true, productId: true, product: { select: { quantity: true, status: true, _count: { select: { saleItems: true } } } } },
   });
   const libres = itemsDeLotes.filter((i) => i.product.quantity > 0 && i.product._count.saleItems === 0);
   const [compras, productos, ventas, costos, costosLibres] = await Promise.all([
@@ -231,10 +231,11 @@ async function filasDeLotes(lotes: { purchaseId: string; ids: string[]; vendidas
     costosReales(todas),
     costosReales(libres.map((i) => i.productId)),
   ]);
-  const libresDe = new Map<string, { cartas: number; costoUsd: number }>();
+  const libresDe = new Map<string, { cartas: number; costoUsd: number; sinLlegar: number }>();
   for (const i of libres) {
-    const l = libresDe.get(i.purchaseId) ?? { cartas: 0, costoUsd: 0 };
+    const l = libresDe.get(i.purchaseId) ?? { cartas: 0, costoUsd: 0, sinLlegar: 0 };
     l.cartas++;
+    if (i.product.status !== "DISPONIBLE") l.sinLlegar++;
     l.costoUsd += costosLibres.get(i.productId)?.costoRealUnitarioUsd ?? 0;
     libresDe.set(i.purchaseId, l);
   }
@@ -283,6 +284,8 @@ async function filasDeLotes(lotes: { purchaseId: string; ids: string[]; vendidas
       // Precio anotado para vender el lote entero.
       precio: c.lotSalePrice != null && c.lotSalePriceCurrency ? { amount: Number(c.lotSalePrice), currency: c.lotSalePriceCurrency } : null,
       libres: libresDe.get(c.id)?.cartas ?? 0,
+      // De las libres, las que no están disponibles: el lote se reserva, no se vende.
+      libresSinLlegar: libresDe.get(c.id)?.sinLlegar ?? 0,
       costoLibresUsd: Math.round((libresDe.get(c.id)?.costoUsd ?? 0) * 100) / 100,
       envio: c.lotShipping?.expense ?? null,
       barco: c.shipment ?? null,

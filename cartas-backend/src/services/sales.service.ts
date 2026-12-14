@@ -4,6 +4,7 @@ import { Currency, Prisma, ProductStatus, PurchaseItemStatus, SaleChannel } from
 import { costosUnitarios } from "./distribution.service";
 import { toUsd, round2, round4 } from "./currency.service";
 import { removeIfOrphan, syncProductFromPurchase } from "./inventory-sync.service";
+import { exigirLlegadas } from "./llegadas.service";
 
 export interface CrearVentaInput {
   date: Date;
@@ -32,6 +33,7 @@ export async function crearVenta(input: CrearVentaInput) {
     throw httpError(400, "Falta el tipo de cambio para convertir el monto a USD.");
   }
   return prisma.$transaction(async (tx) => {
+    await exigirLlegadas(tx, input.items.map((i) => i.productId), false);
     const sale = await tx.sale.create({
       data: {
         date: input.date,

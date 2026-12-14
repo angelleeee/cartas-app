@@ -8,7 +8,7 @@ import { useAviso } from "../useAviso";
 import type { Currency, SaleChannel } from "../api/types";
 import { TopBar } from "../components/TopBar";
 import { CURRENCY_SYMBOL, montoExacto, pesosAUsd, fechaCorta, montoCorto } from "../format";
-import { PayModal } from "../components/PayModal";
+import { AvisoSinLlegar, PayModal } from "../components/PayModal";
 import { AvisoModal } from "../components/AvisoModal";
 import { Modal } from "../components/Modal";
 import { conMoneda, telefonoWhatsapp, type LineaAviso } from "../aviso";
@@ -23,6 +23,8 @@ interface SaleRow {
   buyerContact: string | null;
   customerId: string | null;
   customer: { id: string; name: string; contact: string | null; blocked: boolean } | null;
+  // Nombres de sus cartas que todavía no figuran como llegadas (solo en las pendientes).
+  sinLlegar?: string[];
   items: {
     quantity: number;
     unitPriceOriginal: number;
@@ -775,6 +777,7 @@ function CobrarTodo({
     const usd = s.currency === "USD" ? acordado : tasa ? pesosAUsd(acordado, tasa) : null;
     return { sale: s, titulo: filasDe(s).map((f) => f.titulo).join(", "), acordado, usd };
   });
+  const sinLlegar = grupo.ventas.flatMap((s) => s.sinLlegar ?? []);
   const faltaTasa = pagos.some((p) => p.usd == null);
   const totalUsd = Math.round(pagos.reduce((a, p) => a + (p.usd ?? 0), 0) * 1000) / 1000;
   const tasaArs = tasaDe("ARS");
@@ -786,6 +789,7 @@ function CobrarTodo({
       const r = await api.post<{ cobradas: number }>("/sales/pay-batch", {
         pagos: pagos.map((p) => ({ saleId: p.sale.id, amountUsd: p.usd })),
         paidDate,
+        marcarLlegada: sinLlegar.length > 0,
       });
       onDone(r.cobradas);
     } catch (e: any) {
@@ -835,6 +839,7 @@ function CobrarTodo({
             className="border border-border rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gold/40"
           />
         </div>
+        <AvisoSinLlegar nombres={sinLlegar} />
         {faltaTasa && <p className="text-negative text-sm">Falta la cotización del dólar para pasar los pesos a USD.</p>}
         {err && <p className="text-negative text-sm">{err}</p>}
         <div className="flex justify-end gap-2 pt-1">
@@ -846,7 +851,7 @@ function CobrarTodo({
             disabled={saving || faltaTasa}
             className="text-sm px-4 py-2 rounded-md bg-ink text-white font-medium hover:bg-ink-soft disabled:opacity-50"
           >
-            {saving ? "Guardando..." : "Confirmar pago"}
+            {saving ? "Guardando..." : sinLlegar.length > 0 ? "Ya llegó todo: marcar y cobrar" : "Confirmar pago"}
           </button>
         </div>
       </div>

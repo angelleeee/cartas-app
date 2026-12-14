@@ -16,7 +16,7 @@ import { ComboBox } from "../components/ComboBox";
 import { Filtro } from "../components/Filtro";
 import { claseFiltro } from "../claseFiltro";
 import { SellModal } from "../components/SellModal";
-import { VenderVariasModal } from "../components/VenderVariasModal";
+import { accionDeVenta, VenderVariasModal } from "../components/VenderVariasModal";
 import { PayModal } from "../components/PayModal";
 import { ExportSheetsModal } from "../components/ExportSheetsModal";
 import { VenderLoteModal } from "../components/VenderLoteModal";
@@ -91,6 +91,7 @@ interface FilaLote {
   // Las cartas de todo el lote sin ninguna venta (las que se van con «Vender
   // lote»), sin importar los filtros, y lo que costaron.
   libres: number;
+  libresSinLlegar: number; // de las libres, las que no están disponibles
   costoLibresUsd: number;
   // Precio anotado para vender el lote entero.
   precio: Precio | null;
@@ -103,6 +104,10 @@ interface FilaLote {
 type FilaInventario = Product | FilaLote;
 const esLote = (f: FilaInventario): f is FilaLote => "tipo" in f && f.tipo === "lote";
 const sePuedeVender = (p: Product) => unidadesDe(p).disponibles > 0;
+// Solo se vende lo que está disponible; lo que todavía no llegó se reserva.
+const seReserva = (p: Product) => p.status !== "DISPONIBLE";
+const AVISO_RESERVA =
+  "Todavía no figura como llegada: se anota como reserva. La llegada se marca en Gastos → Llegadas";
 
 export function Inventario() {
   // Solo la página que se ve; `total` es cuántos hay con los filtros puestos.
@@ -128,7 +133,7 @@ export function Inventario() {
   const [syncing, setSyncing] = useState(false);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const [customers, setCustomers] = useState<Customer[]>([]);
-  const [sellFor, setSellFor] = useState<{ productId: string; card: string; disponibles: number; precio: Precio | null } | null>(null);
+  const [sellFor, setSellFor] = useState<{ productId: string; card: string; disponibles: number; precio: Precio | null; reservar: boolean } | null>(null);
   const [anotandoPrecio, setAnotandoPrecio] = useState<Product | null>(null);
   const [precioLote, setPrecioLote] = useState<FilaLote | null>(null); // lote al que se le anota el precio
   // Pesos por dólar de hoy, para mostrar lo que valen en pesos los precios en USD.
@@ -563,7 +568,7 @@ export function Inventario() {
             onClick={() => setVendiendoVarias(true)}
             className="ml-auto text-xs font-medium bg-surface text-ink rounded-md px-3 py-1.5 hover:bg-paper"
           >
-            Vender a un cliente
+            {accionDeVenta([...seleccion.values()])} a un cliente
           </button>
         </div>
       )}
@@ -671,13 +676,14 @@ export function Inventario() {
           productId={sellFor.productId}
           disponibles={sellFor.disponibles}
           precio={sellFor.precio}
+          reservar={sellFor.reservar}
           customers={customers}
           onClose={() => setSellFor(null)}
           onDone={() => {
             setSellFor(null);
             load();
             loadCustomers();
-            avisar("Venta anotada (pendiente de pago)");
+            avisar(sellFor.reservar ? "Reserva anotada: la cobrás cuando llegue" : "Venta anotada (pendiente de pago)");
           }}
         />
       )}
@@ -761,6 +767,7 @@ export function Inventario() {
           nombre={venderLote.lotName}
           libres={venderLote.libres}
           yaVendidas={venderLote.cartasDelLote - venderLote.libres}
+          sinLlegar={venderLote.libresSinLlegar}
           costoUsd={venderLote.costoLibresUsd}
           precio={venderLote.precio}
           onClose={() => setVenderLote(null)}
@@ -808,7 +815,7 @@ interface AccionesFila {
   cancelarVenta: (saleId: string) => void;
   marcarDetalles: (productId: string, hasDetails: boolean) => void;
   setError: (msg: string) => void;
-  setSellFor: (v: { productId: string; card: string; disponibles: number; precio: Precio | null }) => void;
+  setSellFor: (v: { productId: string; card: string; disponibles: number; precio: Precio | null; reservar: boolean }) => void;
   anotarPrecio: (p: Product) => void;
   setPayFor: (v: { saleId: string; buyer: string; card: string }) => void;
   editar: (productId: string) => void;
@@ -933,7 +940,8 @@ const FilaProducto = memo(function FilaProducto({
         ) : (
           <SaleCell
             venta={venta}
-            onSell={() => acciones.current.setSellFor({ productId: p.id, card: cardName, disponibles: 1, precio: precioDe(p) })}
+            onSell={() => acciones.current.setSellFor({ productId: p.id, card: cardName, disponibles: 1, precio: precioDe(p), reservar: seReserva(p) })}
+            reservar={seReserva(p)}
             onPay={() =>
               venta &&
               acciones.current.setPayFor({ saleId: venta.sale.id, buyer: venta.sale.buyerName ?? "", card: cardName })
@@ -949,17 +957,27 @@ const FilaProducto = memo(function FilaProducto({
   );
 });
 
+/** El botón «Vender»; «Reservar» va en dorado para distinguirlo de un vistazo. */
+const claseVender = (reservar: boolean) =>
+  `text-xs border rounded-md px-2.5 py-1 ${
+    reservar
+      ? "border-gold-soft text-gold-dark hover:bg-gold-soft/40"
+      : "border-border text-ink-muted hover:bg-paper hover:text-ink"
+  }`;
+
 /**
- * Estado de venta de una carta: se puede vender, está reservada esperando el
+ * Estado de venta de una carta: se puede vender (o reservar, si no llegó), está reservada esperando el
  * pago, o ya se cobró.
  */
 function SaleCell({
   venta,
+  reservar,
   onSell,
   onPay,
   onCancel,
 }: {
   venta: ProductSaleItem | undefined;
+  reservar: boolean; // todavía no está disponible
   onSell: () => void;
   onPay: () => void;
   onCancel: () => void;
@@ -968,9 +986,10 @@ function SaleCell({
     return (
       <button
         onClick={onSell}
-        className="text-xs border border-border rounded-md px-2.5 py-1 hover:bg-paper text-ink-muted hover:text-ink"
+        className={claseVender(reservar)}
+        title={reservar ? AVISO_RESERVA : undefined}
       >
-        Vender
+        {reservar ? "Reservar" : "Vender"}
       </button>
     );
   }
@@ -1035,10 +1054,11 @@ function VentasConStock({
     <div className="flex flex-col gap-1.5 items-start">
       {disponibles > 0 && (
         <button
-          onClick={() => acciones.current.setSellFor({ productId: p.id, card: cardName, disponibles, precio: precioDe(p) })}
-          className="text-xs border border-border rounded-md px-2.5 py-1 hover:bg-paper text-ink-muted hover:text-ink"
+          onClick={() => acciones.current.setSellFor({ productId: p.id, card: cardName, disponibles, precio: precioDe(p), reservar: seReserva(p) })}
+          className={claseVender(seReserva(p))}
+          title={seReserva(p) ? AVISO_RESERVA : undefined}
         >
-          Vender
+          {seReserva(p) ? "Reservar" : "Vender"}
         </button>
       )}
       {pendientes.map((v) => (
@@ -1297,10 +1317,14 @@ function FilaDeLote({
           {lote.libres > 0 && (
             <button
               onClick={onVender}
-              className="text-xs border border-border rounded-md px-2.5 py-1 hover:bg-paper text-ink-muted hover:text-ink"
-              title={`Vender juntas las ${lote.libres} cartas libres del lote a un mismo comprador`}
+              className={claseVender(lote.libresSinLlegar > 0)}
+              title={
+                lote.libresSinLlegar > 0
+                  ? `Todavía no llegó: reservar juntas las ${lote.libres} cartas libres del lote para un mismo comprador`
+                  : `Vender juntas las ${lote.libres} cartas libres del lote a un mismo comprador`
+              }
             >
-              Vender lote
+              {lote.libresSinLlegar > 0 ? "Reservar lote" : "Vender lote"}
             </button>
           )}
           {reservadas > 0 && <span className="text-gold-dark">⏳ {reservadas} reservada(s)</span>}
