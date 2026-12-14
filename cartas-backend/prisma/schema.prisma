@@ -186,6 +186,8 @@ model Product {
   grade          String?
   condition      String?
   hasDetails     Boolean @default(false) // la carta tiene algún detalle (golpe, marca...)
+  // Me la regalaron: no tiene compra ni costo. Se carga al venderla (Ventas -> Regalos).
+  isGift         Boolean @default(false)
 
   // --- Campos específicos de ACCESORIO ---
   accessoryType String?

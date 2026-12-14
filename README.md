@@ -57,7 +57,7 @@ El frontend manda `/api/*` al backend (ver `vite.config.ts`).
 | **Compras** | Carga de cartas por vendedor, lotes (completos o sin detalle) y accesorios, con sugerencias de colección, insert y paralela. Estado de llegada de cada compra. Al cargar la última carta de un lote sin detalle, sus cartas pasan a ser individuales. |
 | **Envíos marítimos** | Cada barco junta sus compras y sus gastos, y muestra lo invertido y lo recuperado. |
 | **Vendedores** | Alta y edición. Con el ID de Card Hobby, el nombre abre su perfil. |
-| **Ventas** | *A concretar*: un renglón por cliente, con el detalle, el cobro y el aviso por WhatsApp. *Concretadas*: por cliente, con costo, cobrado y ganancia. |
+| **Ventas** | *A concretar*: un renglón por cliente, con el detalle, el cobro y el aviso por WhatsApp. *Concretadas*: por cliente, con costo, cobrado y ganancia. *Regalos*: ventas de cartas que te regalaron, sin costo; se cargan ahí mismo. |
 | **Gastos** | Envíos de Card Hobby (se reparten entre las cartas), seguimiento y llegadas, y demás gastos. |
 | **Clientes** | Historial, bloqueo y lista de deseos: «Para ofrecer» arma el mensaje con las cartas que busca cada uno. |
 

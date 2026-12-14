@@ -925,7 +925,7 @@ const FilaProducto = memo(function FilaProducto({
         </span>
       </td>
       <td className="px-4 py-2.5 whitespace-nowrap">
-        <CeldaCosto costo={p.costo} />
+        {p.isGift ? <span className="text-xs text-ink-muted whitespace-nowrap">🎁 Regalo</span> : <CeldaCosto costo={p.costo} />}
       </td>
       <td className="px-4 py-2.5 whitespace-nowrap">
         <CeldaPrecio

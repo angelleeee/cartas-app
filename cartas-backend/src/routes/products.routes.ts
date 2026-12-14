@@ -24,6 +24,7 @@ const PRODUCT_SELECT = {
   cardNumber: true,
   language: true,
   hasDetails: true,
+  isGift: true,
   insertName: true,
   parallel: true,
   description: true,

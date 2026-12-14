@@ -61,6 +61,8 @@ export interface Product {
   cardNumber?: string | null;
   language?: string | null;
   hasDetails?: boolean;
+  // Me la regalaron: no tiene compra ni costo.
+  isGift?: boolean;
   // Precio al que se ofrece una unidad (pesos o dólares), si se anotó.
   salePrice?: number | string | null;
   salePriceCurrency?: "ARS" | "USD" | null;

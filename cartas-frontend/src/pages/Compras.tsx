@@ -148,7 +148,7 @@ const emptyForm = (rateUnitsPerUsd: string) => ({
 
 // Una carta del lote. Un lote puede traer cartas de distintas colecciones y
 // jugadores, así que cada una tiene sus propios datos.
-interface CardValues {
+export interface CardValues {
   player: string;
   set: string;
   cardNumber: string;
@@ -178,7 +178,7 @@ interface ChecklistOpts {
  * y la paralela acá es la rareza y la variante. Son los mismos campos con otro
  * nombre, así que cambian solo los carteles del formulario.
  */
-const esPokemon = (sport: string) => sport.trim().toLowerCase().startsWith("pok");
+export const esPokemon = (sport: string) => sport.trim().toLowerCase().startsWith("pok");
 const esMarvel = (sport: string) => sport.trim().toLowerCase() === "marvel";
 
 // Idiomas en los que sale una carta de Pokémon.
@@ -666,7 +666,7 @@ const ListadoCompras = memo(function ListadoCompras({
  * Las sugerencias de los campos de una carta, armadas con las colecciones del
  * checklist y los jugadores ya cargados.
  */
-function useOpcionesDeCarta(sets: CardSetRef[], playersRef: { player: string | null; sport: string | null }[]): ChecklistOpts {
+export function useOpcionesDeCarta(sets: CardSetRef[], playersRef: { player: string | null; sport: string | null }[]): ChecklistOpts {
   const findSet = (name: string) => sets.find((s) => s.name.toLowerCase() === name.trim().toLowerCase());
   // Colección: si hay un deporte elegido, se filtran las colecciones de ese
   // deporte; si no, se muestran todas.
@@ -711,6 +711,20 @@ function useOpcionesDeCarta(sets: CardSetRef[], playersRef: { player: string | n
   };
 
   return { setOptionsFor, playerOptionsFor, findSet, allInserts, allParallels };
+}
+
+/** Las sugerencias de una carta para usar fuera de Compras: trae lo que necesitan. */
+export function useSugerenciasDeCarta(): ChecklistOpts {
+  const [sets, setSets] = useState<CardSetRef[]>([]);
+  const [players, setPlayers] = useState<{ player: string | null; sport: string | null }[]>([]);
+  useEffect(() => {
+    api.get<CardSetRef[]>("/checklists/sets").then(setSets).catch(() => undefined);
+    api
+      .get<{ player: string | null; sport: string | null }[]>("/purchases/players")
+      .then(setPlayers)
+      .catch(() => undefined);
+  }, []);
+  return useOpcionesDeCarta(sets, players);
 }
 
 export function Compras() {
@@ -1740,7 +1754,7 @@ const firmaDeListas = (cards: Pick<CardValues, "sport" | "set">[]) => {
   return JSON.stringify([...pares.values()]);
 };
 
-function CardFields({
+export function CardFields({
   card,
   onChange,
   opts,
@@ -2450,9 +2464,108 @@ function EditarItemModal({
 
 /** Lo que devuelve GET /products/:id que hace falta para editar la carta. */
 interface ProductoParaEditar extends Omit<ItemCompra["product"], "saleItems"> {
+  isGift?: boolean;
+  saleItems?: { id: string }[];
   purchaseItems: (Omit<ItemCompra, "product"> & {
     purchase: Omit<CompraDeFila, "itemsCount"> & { _count: { items: number } };
   })[];
+}
+
+/** Editar una carta de regalo: solo sus datos, porque no tiene compra ni precio pagado. */
+function EditarRegaloModal({
+  producto,
+  opts,
+  onClose,
+  onDone,
+}: {
+  producto: ProductoParaEditar;
+  opts: ChecklistOpts;
+  onClose: () => void;
+  onDone: (msg: string) => void;
+}) {
+  const [card, setCard] = useState<CardValues>({
+    player: producto.player ?? producto.name,
+    set: producto.set ?? "",
+    cardNumber: producto.cardNumber ?? "",
+    language: producto.language ?? "",
+    insertName: producto.insertName ?? "",
+    parallel: producto.parallel ?? "",
+    sport: producto.sport ?? "",
+  });
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const conVenta = (producto.saleItems?.length ?? 0) > 0;
+
+  async function hacer(accion: () => Promise<unknown>, msg: string) {
+    setErr(null);
+    setSaving(true);
+    try {
+      await accion();
+      onDone(msg);
+    } catch (e: any) {
+      setErr(e.message);
+      setSaving(false);
+    }
+  }
+  function guardar() {
+    const player = card.player.trim();
+    if (!player) return setErr("Cargá el nombre del jugador.");
+    if (!card.sport) return setErr("Elegí la categoría.");
+    const pokemon = esPokemon(card.sport);
+    hacer(
+      () =>
+        api.put(`/products/${producto.id}`, {
+          name: player,
+          player,
+          sport: card.sport,
+          set: card.set.trim() || null,
+          cardNumber: (pokemon && card.cardNumber.trim()) || null,
+          language: (pokemon && card.language) || null,
+          insertName: card.insertName.trim() || "Base",
+          parallel: card.parallel.trim() || null,
+        }),
+      "Carta actualizada"
+    );
+  }
+
+  return (
+    <Modal title="Editar carta de regalo" onClose={onClose}>
+      <div className="space-y-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <CardFields card={card} onChange={(p) => setCard((c) => ({ ...c, ...p }))} opts={opts} cls={modalInputCls} />
+        </div>
+        {err && <p className="text-negative text-sm">{err}</p>}
+        <div className="flex flex-wrap justify-between gap-2 pt-1">
+          {conVenta ? (
+            <span className="text-xs text-ink-muted self-center">Para borrarla, anulá antes su venta.</span>
+          ) : (
+            <button
+              onClick={() =>
+                confirm("¿Borrar esta carta de regalo? No se puede deshacer.") &&
+                hacer(() => api.del(`/products/${producto.id}`), "Carta borrada")
+              }
+              disabled={saving}
+              className="text-sm text-negative hover:underline disabled:opacity-50"
+            >
+              Borrar carta
+            </button>
+          )}
+          <div className="flex gap-2">
+            <button onClick={onClose} className="text-sm px-4 py-2 rounded-md border border-border hover:bg-paper">
+              Cancelar
+            </button>
+            <button
+              onClick={guardar}
+              disabled={saving}
+              className="text-sm px-4 py-2 rounded-md bg-ink text-white font-medium hover:bg-ink-soft disabled:opacity-50"
+            >
+              {saving ? "Guardando..." : "Guardar"}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Modal>
+  );
 }
 
 /**
@@ -2469,20 +2582,14 @@ export function EditarCartaModal({
   onDone: (msg: string) => void;
 }) {
   const [producto, setProducto] = useState<ProductoParaEditar | null>(null);
-  const [sets, setSets] = useState<CardSetRef[]>([]);
-  const [players, setPlayers] = useState<{ player: string | null; sport: string | null }[]>([]);
   const [err, setErr] = useState<string | null>(null);
-  const opts = useOpcionesDeCarta(sets, players);
+  const opts = useSugerenciasDeCarta();
 
   useEffect(() => {
     api.get<ProductoParaEditar>(`/products/${productId}`).then(setProducto).catch((e) => setErr(e.message));
-    api.get<CardSetRef[]>("/checklists/sets").then(setSets).catch(() => undefined);
-    api
-      .get<{ player: string | null; sport: string | null }[]>("/purchases/players")
-      .then(setPlayers)
-      .catch(() => undefined);
   }, [productId]);
 
+  if (producto?.isGift) return <EditarRegaloModal producto={producto} opts={opts} onClose={onClose} onDone={onDone} />;
   const item = producto?.purchaseItems[producto.purchaseItems.length - 1];
   if (!producto || !item) {
     return (

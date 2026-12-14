@@ -5,6 +5,7 @@ import { rangoDelMes } from "../lib/mes";
 import { ajustarPagina, leerPagina, paginado } from "../lib/paginacion";
 import { toUsd, round4 } from "../services/currency.service";
 import { Currency, PurchaseItemStatus, Prisma } from "@prisma/client";
+import { cardProductData, type CardInput } from "../services/cards.service";
 import { guardarChecklistDelSet, registerCardChecklist } from "../services/checklist.service";
 import { PRODUCT_STATUS_FOR, removeIfOrphan, syncProductFromPurchase } from "../services/inventory-sync.service";
 import { actualizarEnviosDeCompra, repartirGasto, repartirLote, seleccionDeGasto, soltarSiSeCompleto } from "../services/lots.service";
@@ -203,7 +204,7 @@ purchasesRouter.get(
   "/players",
   asyncHandler(async (_req, res) => {
     const rows = await prisma.product.findMany({
-      where: { player: { not: null }, purchaseItems: { some: {} } },
+      where: { player: { not: null }, OR: [{ purchaseItems: { some: {} } }, { isGift: true }] },
       distinct: ["player", "sport"],
       select: { player: true, sport: true },
       orderBy: { player: "asc" },
@@ -315,31 +316,6 @@ purchasesRouter.post(
     res.status(201).json(result);
   })
 );
-
-interface CardInput {
-  player: string;
-  set: string;
-  // Número impreso en la carta. En Pokémon es parte de su identidad ("12/103"):
-  // dos Meowth del mismo set solo se distinguen por acá.
-  cardNumber?: string;
-  // Idioma de la edición (Pokémon: Inglés, Japonés, Chino...).
-  language?: string;
-  insertName?: string;
-  parallel?: string;
-  sport: string;
-}
-
-const cardProductData = (c: CardInput) => ({
-  name: c.player.trim(),
-  player: c.player.trim(),
-  sport: c.sport?.trim() || null,
-  set: c.set?.trim() || null,
-  cardNumber: c.cardNumber?.trim() || null,
-  language: c.language?.trim() || null,
-  // Sin insert = carta base.
-  insertName: c.insertName?.trim() || "Base",
-  parallel: c.parallel?.trim() || null,
-});
 
 function validarCarta(c: Partial<CardInput>, pre = "") {
   if (!c.player?.trim()) throw httpError(400, `${pre}cargá el nombre del jugador.`);

@@ -3,6 +3,8 @@ import { prisma } from "../lib/prisma";
 import { asyncHandler, httpError } from "../middleware/errorHandler";
 import { ajustarPagina, leerPagina, paginado } from "../lib/paginacion";
 import { cancelarVenta, crearVenta, repartirProporcional, resolverCliente } from "../services/sales.service";
+import { cardProductData, type CardInput } from "../services/cards.service";
+import { registerCardChecklist } from "../services/checklist.service";
 import { bloquearCliente } from "../services/customers.service";
 import { calcularCostoReal, costosUnitarios } from "../services/distribution.service";
 import { round2, round4 } from "../services/currency.service";
@@ -254,6 +256,81 @@ async function cobrarVenta(
   for (const productId of new Set(items.map((i) => i.productId))) await actualizarEstadoPorVentas(tx, productId);
   return cobrada;
 }
+
+/**
+ * POST /sales/gift -> vender una carta que me regalaron. No viene de ninguna
+ * compra, así que se crea acá con sus datos y sin costo: todo lo cobrado es
+ * ganancia. Queda a cobrar como cualquier venta, o ya cobrada si viene
+ * `amountUsd` (lo recibido, en dólares).
+ * body: { card: CardInput, customerId?, buyerName?, buyerContact?, amountOriginal, currency, date?, amountUsd? }
+ */
+salesRouter.post(
+  "/gift",
+  asyncHandler(async (req, res) => {
+    const { card, customerId, buyerName, buyerContact, amountOriginal, currency, date, amountUsd } = req.body as {
+      card?: Partial<CardInput>;
+      customerId?: string;
+      buyerName?: string;
+      buyerContact?: string;
+      amountOriginal: number;
+      currency: Currency;
+      date?: string;
+      amountUsd?: number;
+    };
+    if (!card?.player?.trim()) throw httpError(400, "Cargá el nombre del jugador.");
+    if (!card.sport?.trim()) throw httpError(400, "Elegí la categoría.");
+    if (!customerId && !buyerName?.trim()) throw httpError(400, "Elegí o escribí el comprador.");
+    if (!(Number(amountOriginal) > 0)) throw httpError(400, "Poné el precio de venta.");
+    if (currency !== "ARS" && currency !== "USD") throw httpError(400, "Las ventas solo pueden ser en USD o ARS.");
+    const cobrada = amountUsd !== undefined && amountUsd !== null;
+    if (cobrada && !(Number(amountUsd) >= 0)) throw httpError(400, "El monto recibido en USD no es válido.");
+
+    const sale = await prisma.$transaction(async (tx) => {
+      const comprador = await resolverCliente(tx, { customerId, buyerName, buyerContact });
+      const producto = await tx.product.create({
+        data: {
+          ...cardProductData({ ...card, player: card.player!, sport: card.sport!, set: card.set ?? "" }),
+          type: "CARTA",
+          quantity: 1,
+          status: ProductStatus.DISPONIBLE,
+          isGift: true,
+        },
+      });
+      await tx.productHistory.create({ data: { productId: producto.id, event: "CREADO", detail: "Carta de regalo" } });
+      await registerCardChecklist(tx, {
+        sport: producto.sport,
+        set: producto.set,
+        insertName: producto.insertName,
+        parallel: producto.parallel,
+      });
+      const venta = await reservarCarta(tx, {
+        productId: producto.id,
+        cantidad: 1,
+        amountOriginal: Number(amountOriginal),
+        costoUnitarioUsd: 0,
+        comprador,
+        currency,
+        date,
+      });
+      return cobrada ? cobrarVenta(tx, venta.id, Number(amountUsd), { paidDate: date }) : venta;
+    });
+    res.status(201).json(sale);
+  })
+);
+
+/** GET /sales/regalos -> las ventas de cartas de regalo, a cobrar y cobradas. Va ANTES de "/:id". */
+salesRouter.get(
+  "/regalos",
+  asyncHandler(async (_req, res) => {
+    res.json(
+      await prisma.sale.findMany({
+        where: { items: { some: { product: { isGift: true } } } },
+        include: { items: { include: { product: true } }, customer: true },
+        orderBy: [{ date: "desc" }, { id: "asc" }],
+      })
+    );
+  })
+);
 
 /**
  * PUT /sales/:id/pay -> "Me pagó": registra el monto recibido en USD, calcula

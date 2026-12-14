@@ -9,6 +9,7 @@ import type { Currency, SaleChannel } from "../api/types";
 import { TopBar } from "../components/TopBar";
 import { CURRENCY_SYMBOL, montoExacto, pesosAUsd, fechaCorta, montoCorto } from "../format";
 import { AvisoSinLlegar, PayModal } from "../components/PayModal";
+import { VenderRegaloModal } from "../components/VenderRegaloModal";
 import { AvisoModal } from "../components/AvisoModal";
 import { Modal } from "../components/Modal";
 import { conMoneda, telefonoWhatsapp, type LineaAviso } from "../aviso";
@@ -160,18 +161,24 @@ function lineasDeAviso(grupo: GrupoCliente): LineaAviso[] {
   );
 }
 
+type Vista = "PENDIENTES" | "CONCRETADAS" | "REGALOS";
+
 export function Ventas() {
   // Solo las pendientes: las concretadas vienen aparte, de a una página.
   const [sales, setSales] = useState<SaleRow[]>([]);
+  // Las ventas de cartas que me regalaron (también están en las otras dos pestañas).
+  const [regalos, setRegalos] = useState<SaleRow[]>([]);
+  const [vendiendoRegalo, setVendiendoRegalo] = useState(false);
   const [concretadas, setConcretadas] = useState<PaginaConcretadas | null>(null);
   // La pestaña va en la URL (como la página), así recargar no la pierde.
   const [params, setParams] = useSearchParams();
-  const vista = params.get("vista") === "concretadas" ? "CONCRETADAS" : "PENDIENTES";
-  const setVista = (v: "PENDIENTES" | "CONCRETADAS") =>
+  const enUrl = params.get("vista");
+  const vista: Vista = enUrl === "concretadas" ? "CONCRETADAS" : enUrl === "regalos" ? "REGALOS" : "PENDIENTES";
+  const setVista = (v: Vista) =>
     setParams((prev) => {
       const p = new URLSearchParams(prev);
-      if (v === "CONCRETADAS") p.set("vista", "concretadas");
-      else p.delete("vista");
+      if (v === "PENDIENTES") p.delete("vista");
+      else p.set("vista", v.toLowerCase());
       return p;
     });
   const pag = usePaginacion("");
@@ -189,7 +196,14 @@ export function Ventas() {
   const [avisarA, setAvisarA] = useState<string | null>(null);
   const [cobrarTodoA, setCobrarTodoA] = useState<string | null>(null);
 
+  function loadRegalos() {
+    api
+      .get<SaleRow[]>("/sales/regalos")
+      .then(setRegalos)
+      .catch((err) => setError(err instanceof Error ? err.message : "No se pudieron cargar los regalos."));
+  }
   function load() {
+    loadRegalos();
     api
       .get<SaleRow[]>("/sales?status=PENDIENTE")
       .then(setSales)
@@ -220,6 +234,7 @@ export function Ventas() {
       .get<SaleRow[]>("/sales?status=PENDIENTE")
       .then(setSales)
       .catch((err) => setError(err instanceof Error ? err.message : "No se pudieron cargar las ventas."));
+    loadRegalos();
     for (const moneda of MONEDAS_CONVERTIBLES) {
       traerTasa(moneda)
         .then((r) => {
@@ -348,6 +363,9 @@ export function Ventas() {
         <Tab active={vista === "CONCRETADAS"} onClick={() => setVista("CONCRETADAS")}>
           Concretadas{concretadas ? ` · ${concretadas.totalVentas}` : ""}
         </Tab>
+        <Tab active={vista === "REGALOS"} onClick={() => setVista("REGALOS")}>
+          🎁 Regalos{regalos.length > 0 ? ` · ${regalos.length}` : ""}
+        </Tab>
         {flash && <span className="text-positive text-sm ml-2">✓ {flash}</span>}
       </div>
 
@@ -384,7 +402,14 @@ export function Ventas() {
         </div>
       )}
 
-      {vista === "PENDIENTES" ? (
+      {vista === "REGALOS" ? (
+        <VentasDeRegalos
+          ventas={regalos}
+          onVender={() => setVendiendoRegalo(true)}
+          onCobrar={setPayFor}
+          onAnular={anular}
+        />
+      ) : vista === "PENDIENTES" ? (
         <div className="bg-surface border border-border rounded-lg overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-paper border-b border-border text-left text-ink-muted">
@@ -610,6 +635,17 @@ export function Ventas() {
         />
       )}
 
+      {vendiendoRegalo && (
+        <VenderRegaloModal
+          onClose={() => setVendiendoRegalo(false)}
+          onDone={(msg) => {
+            setVendiendoRegalo(false);
+            load();
+            avisar(msg);
+          }}
+        />
+      )}
+
       {payFor && (
         <PayModal
           card={payFor.card}
@@ -624,6 +660,114 @@ export function Ventas() {
         />
       )}
     </div>
+  );
+}
+
+/**
+ * Las ventas de cartas que me regalaron: se anotan desde acá, cargando los datos
+ * de la carta, porque no vienen de ninguna compra. No tienen costo, así que lo
+ * cobrado es todo ganancia. Se cobran y se anulan como cualquier otra.
+ */
+function VentasDeRegalos({
+  ventas,
+  onVender,
+  onCobrar,
+  onAnular,
+}: {
+  ventas: SaleRow[];
+  onVender: () => void;
+  onCobrar: (v: { saleId: string; card: string; buyer: string }) => void;
+  onAnular: (saleId: string) => void;
+}) {
+  const cobradas = ventas.filter((s) => !esPendiente(s));
+  const ganadoUsd = cobradas.reduce((a, s) => a + s.items.reduce((b, i) => b + Number(i.unitPriceUsd) * i.quantity, 0), 0);
+  const aCobrar = ventas.length - cobradas.length;
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+        <p className="text-sm text-ink-muted">
+          Cartas que te regalaron: no tienen costo, todo lo cobrado es ganancia.
+          {ventas.length > 0 && (
+            <>
+              {" "}
+              Ganaste <b className="text-positive">US$ {montoExacto(Math.round(ganadoUsd * 100) / 100)}</b>
+              {aCobrar > 0 && ` · ${aCobrar} a cobrar`}.
+            </>
+          )}
+        </p>
+        <button
+          onClick={onVender}
+          className="text-sm px-4 py-2 rounded-md bg-ink text-white font-medium hover:bg-ink-soft"
+        >
+          + Vender un regalo
+        </button>
+      </div>
+      <div className="bg-surface border border-border rounded-lg overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="bg-paper border-b border-border text-left text-ink-muted">
+            <tr>
+              <th className="px-4 py-2.5 font-medium">Fecha</th>
+              <th className="px-4 py-2.5 font-medium">Carta</th>
+              <th className="px-4 py-2.5 font-medium">Comprador</th>
+              <th className="px-4 py-2.5 font-medium">Precio</th>
+              <th className="px-4 py-2.5 font-medium">Cobrado</th>
+              <th className="px-4 py-2.5 font-medium text-right">Acciones</th>
+            </tr>
+          </thead>
+          <tbody>
+            {ventas.length === 0 && (
+              <tr>
+                <td colSpan={6} className="px-4 py-8 text-center text-ink-muted">
+                  Todavía no anotaste ventas de cartas de regalo.
+                </td>
+              </tr>
+            )}
+            {ventas.flatMap((s) =>
+              filasDe(s).map((f) => {
+                const comprador = s.customer?.name ?? s.buyerName ?? "Sin comprador anotado";
+                return (
+                  <tr key={f.key} className="border-b border-border last:border-0">
+                    <td className="px-4 py-2.5 whitespace-nowrap">{fechaCorta(s.date)}</td>
+                    <td className="px-4 py-2.5">
+                      <div>{f.titulo}</div>
+                      <div className="text-xs text-ink-muted">{f.detalle}</div>
+                    </td>
+                    <td className="px-4 py-2.5">{comprador}</td>
+                    <td className="px-4 py-2.5 whitespace-nowrap">{conMoneda(f.acordado, s.currency)}</td>
+                    <td className="px-4 py-2.5 whitespace-nowrap">
+                      {esPendiente(s) ? (
+                        <span className="text-xs text-gold-dark">⏳ a cobrar</span>
+                      ) : (
+                        <span className="text-positive">US$ {montoExacto(f.cobradoUsd)}</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-2.5 whitespace-nowrap">
+                      <div className="flex items-center justify-end gap-2">
+                        {esPendiente(s) && (
+                          <button
+                            onClick={() => onCobrar({ saleId: s.id, card: f.titulo, buyer: comprador })}
+                            className="text-xs border border-positive/40 text-positive rounded-md px-2 py-1 hover:bg-positive-soft"
+                          >
+                            Me pagó
+                          </button>
+                        )}
+                        <button
+                          onClick={() => onAnular(s.id)}
+                          className="text-xs text-ink-muted hover:text-negative"
+                          title="Anular la venta: la carta queda disponible en Inventario (desde ahí la podés editar o borrar)"
+                        >
+                          Anular
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
 
