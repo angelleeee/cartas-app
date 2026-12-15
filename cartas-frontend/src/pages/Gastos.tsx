@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
 import { etiquetaVendedor, porFrecuencia } from "../vendedores";
 import { traerTasa } from "../api/tasas";
-import { CURRENCY_SYMBOL, fechaCorta, montoConAdicionales, montoCorto, sumaPorMoneda } from "../format";
+import { CURRENCY_SYMBOL, fechaCorta, montoConAdicionales, montoCorto } from "../format";
 import { useAviso } from "../useAviso";
 import type { Currency, Seller } from "../api/types";
 import { TopBar } from "../components/TopBar";
@@ -100,71 +100,209 @@ function cambiarMonedaExtra(
     .catch(() => undefined);
 }
 
-/** Una fila de gasto adicional: descripción, monto y moneda (con su cotización si no es la del envío). */
-function FilaAdicional({
-  x,
-  monedaEnvio,
-  patchExtra,
-  onQuitar,
-  cls,
-}: {
-  x: ExtraDraft;
-  monedaEnvio: Currency;
-  patchExtra: (uid: number, p: Partial<Omit<ExtraDraft, "uid">>) => void;
-  onQuitar: () => void;
-  cls: string;
-}) {
-  const otraMoneda = x.currency !== monedaEnvio && x.currency !== "USD";
+const campoCls =
+  "border border-border rounded-md px-3 py-2 text-sm w-full bg-surface focus:outline-none focus:ring-2 focus:ring-gold/40";
+
+/** Un campo con su título arriba. */
+function Campo({ label, children, className = "" }: { label: string; children: React.ReactNode; className?: string }) {
   return (
-    <div className="space-y-1">
-      <div className="flex items-center gap-2">
-        <input
-          placeholder="Descripción (ej: aduana)"
-          value={x.description}
-          onChange={(e) => patchExtra(x.uid, { description: e.target.value })}
-          className={`${cls} flex-1 min-w-0`}
-        />
-        <input
-          type="number"
-          step="0.01"
-          placeholder={`Monto (${CURRENCY_SYMBOL[x.currency]})`}
-          value={x.amount}
-          onChange={(e) => patchExtra(x.uid, { amount: e.target.value })}
-          className={`${cls} w-28 sm:w-32`}
-        />
+    <label className={`block space-y-1 ${className}`}>
+      <span className="text-xs text-ink-muted">{label}</span>
+      {children}
+    </label>
+  );
+}
+
+/**
+ * Monto y moneda en una sola caja: «12000 | ARS». Sin `onMoneda` la moneda
+ * queda fija (al editar un gasto) y solo se muestra.
+ */
+function MontoYMoneda({
+  amount,
+  onAmount,
+  currency,
+  onMoneda,
+  placeholder,
+  ariaMoneda,
+}: {
+  amount: string;
+  onAmount: (v: string) => void;
+  currency: Currency;
+  onMoneda?: (c: Currency) => void;
+  placeholder: string;
+  ariaMoneda: string;
+}) {
+  return (
+    <div className="flex rounded-md border border-border bg-surface focus-within:ring-2 focus-within:ring-gold/40">
+      <input
+        type="number"
+        step="0.01"
+        min="0"
+        placeholder={placeholder}
+        value={amount}
+        onChange={(e) => onAmount(e.target.value)}
+        className="min-w-0 flex-1 rounded-l-md bg-transparent px-3 py-2 text-sm focus:outline-none"
+      />
+      {onMoneda ? (
         <select
-          value={x.currency}
-          onChange={(e) => cambiarMonedaExtra(x, e.target.value as Currency, patchExtra)}
-          className={`${cls} w-24`}
-          aria-label="Moneda del gasto adicional"
+          value={currency}
+          onChange={(e) => onMoneda(e.target.value as Currency)}
+          aria-label={ariaMoneda}
+          className="rounded-r-md border-l border-border bg-paper px-2 text-sm focus:outline-none"
         >
-          <option value="ARS">ARS</option>
-          <option value="USD">USD</option>
-          <option value="CNY">CNY</option>
+          <option value="ARS">$ ARS</option>
+          <option value="USD">US$</option>
+          <option value="CNY">¥ CNY</option>
         </select>
-        <button
-          type="button"
-          onClick={onQuitar}
-          className="text-ink-muted hover:text-negative text-sm px-1"
-          title="Quitar este gasto adicional"
-        >
-          ✕
-        </button>
+      ) : (
+        <span className="flex items-center rounded-r-md border-l border-border bg-paper px-3 text-sm text-ink-muted">
+          {currency}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** «1 USD = [6.5] CNY»: cuántas unidades de la moneda vale un dólar. */
+function Cotizacion({
+  value,
+  onChange,
+  currency,
+  compacta,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  currency: Currency;
+  compacta?: boolean;
+}) {
+  return (
+    <div className="flex items-center gap-1.5 text-xs text-ink-muted">
+      <span className="whitespace-nowrap">1 USD =</span>
+      <input
+        type="number"
+        step="0.0001"
+        min="0"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className={`${campoCls} ${compacta ? "!py-1.5" : ""} min-w-0`}
+        title={`Cuántos ${currency} equivalen a 1 USD`}
+        aria-label={`Cotización: cuántos ${currency} equivalen a 1 USD`}
+      />
+      <span>{currency}</span>
+    </div>
+  );
+}
+
+// Columnas de la tabla de adicionales (cuando hay lugar; si no, se apilan).
+const COLUMNAS_ADICIONAL = "@xl:grid-cols-[minmax(0,1fr)_11rem_9.5rem_5.5rem_1.5rem]";
+
+/**
+ * Los gastos adicionales de un envío como una tablita: descripción, monto con
+ * su moneda, cotización (solo si no es la del envío ni dólares) y cuánto es en
+ * dólares. Se usa al cargar el gasto y al editarlo.
+ */
+function TablaAdicionales({
+  extras,
+  setExtras,
+  monedaEnvio,
+  unitsEnvio,
+}: {
+  extras: ExtraDraft[];
+  setExtras: React.Dispatch<React.SetStateAction<ExtraDraft[]>>;
+  monedaEnvio: Currency;
+  // Cotización del envío (unidades por dólar), para lo que va en su moneda.
+  unitsEnvio: number;
+}) {
+  const patchExtra = (uid: number, p: Partial<Omit<ExtraDraft, "uid">>) =>
+    setExtras((xs) => xs.map((x) => (x.uid === uid ? { ...x, ...p } : x)));
+  const agregar = () => setExtras((xs) => [...xs, newExtra(monedaEnvio)]);
+
+  return (
+    <div className="@container rounded-lg border border-border bg-paper/60 p-3 space-y-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <span className="text-sm font-medium">Gastos adicionales</span>
+        <span className="text-xs text-ink-muted">Aduana, embalaje, courier… cada uno en su moneda. Se suman al envío.</span>
       </div>
-      {otraMoneda && (
-        <div className="flex items-center justify-end gap-1 text-xs text-ink-muted pr-7">
-          Cotización: 1 USD =
-          <input
-            type="number"
-            step="0.0001"
-            value={x.unitsPerUsd}
-            onChange={(e) => patchExtra(x.uid, { unitsPerUsd: e.target.value })}
-            className={`${cls} w-28 !py-1`}
-            title={`Cuántos ${x.currency} equivalen a 1 USD`}
-          />
-          {x.currency}
+
+      {extras.length > 0 && (
+        <div className={`hidden @xl:grid ${COLUMNAS_ADICIONAL} gap-2 px-0.5 text-xs text-ink-muted`}>
+          <span>Descripción</span>
+          <span>Monto</span>
+          <span>Cotización</span>
+          <span className="text-right">En dólares</span>
+          <span />
         </div>
       )}
+
+      {extras.map((x) => {
+        const usd = Number(x.amount) > 0 ? extraUsd(x, { currency: monedaEnvio, unitsPerUsd: unitsEnvio }) : null;
+        return (
+          <div
+            key={x.uid}
+            className={`grid grid-cols-[minmax(0,1fr)_auto_1.5rem] ${COLUMNAS_ADICIONAL} items-center gap-2 border-b border-border/60 pb-2 last:border-0 @xl:border-0 @xl:pb-0`}
+          >
+            <input
+              placeholder="Descripción (ej: aduana)"
+              value={x.description}
+              onChange={(e) => patchExtra(x.uid, { description: e.target.value })}
+              className={`${campoCls} col-span-2 @xl:col-span-1`}
+            />
+            <button
+              type="button"
+              onClick={() => setExtras((xs) => xs.filter((o) => o.uid !== x.uid))}
+              className="order-none @xl:order-last text-ink-muted hover:text-negative text-sm"
+              title="Quitar este gasto adicional"
+            >
+              ✕
+            </button>
+            <div className="col-span-3 @xl:col-span-1">
+              <MontoYMoneda
+                amount={x.amount}
+                onAmount={(v) => patchExtra(x.uid, { amount: v })}
+                currency={x.currency}
+                onMoneda={(c) => cambiarMonedaExtra(x, c, patchExtra)}
+                placeholder="Monto"
+                ariaMoneda="Moneda del gasto adicional"
+              />
+            </div>
+            <div>
+              {x.currency !== monedaEnvio && x.currency !== "USD" ? (
+                <Cotizacion
+                  value={x.unitsPerUsd}
+                  onChange={(v) => patchExtra(x.uid, { unitsPerUsd: v })}
+                  currency={x.currency}
+                  compacta
+                />
+              ) : (
+                <span className="text-xs text-ink-muted">
+                  {x.currency === "USD" ? "—" : "La del envío"}
+                </span>
+              )}
+            </div>
+            <span className="col-span-2 @xl:col-span-1 text-sm text-right whitespace-nowrap">
+              {usd != null ? (
+                <span className="text-ink-muted">US$ {montoCorto(usd)}</span>
+              ) : Number(x.amount) > 0 ? (
+                <span className="text-xs text-negative">Falta cotización</span>
+              ) : null}
+            </span>
+          </div>
+        );
+      })}
+
+      <button type="button" onClick={agregar} className="text-sm text-gold-dark hover:underline">
+        + Agregar gasto adicional
+      </button>
+    </div>
+  );
+}
+
+/** El total del gasto: por moneda y, debajo, en dólares. */
+function TotalGasto({ porMoneda, usd }: { porMoneda: string; usd: number | null }) {
+  return (
+    <div className="text-right leading-tight">
+      <div className="text-xs text-ink-muted">Total {porMoneda}</div>
+      <div className="text-lg font-semibold">{usd != null ? `≈ US$ ${montoCorto(usd)}` : "—"}</div>
     </div>
   );
 }
@@ -299,9 +437,6 @@ export function Gastos() {
     return total;
   })();
 
-  const patchExtra = (uid: number, p: Partial<Omit<ExtraDraft, "uid">>) =>
-    setExtras((xs) => xs.map((x) => (x.uid === uid ? { ...x, ...p } : x)));
-
   async function eliminar(e: ExpenseRow) {
     setError(null);
     if (!confirm("¿Eliminar este gasto? Si estaba repartido entre cartas, ese costo se les quita.")) return;
@@ -352,9 +487,6 @@ export function Gastos() {
   const generales = expenses;
   const mostrarSeguimiento = form.isPersonal || form.category !== "ENVIO_CHINA_ARGENTINA";
 
-  const inputCls =
-    "border border-border rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gold/40";
-
   return (
     <div>
       <TopBar title="Gastos" subtitle={`Gastos del negocio: US$ ${montoCorto(totalNegocio)}`} />
@@ -366,124 +498,105 @@ export function Gastos() {
         .
       </p>
 
-      <form onSubmit={submit} className="bg-surface border border-border rounded-lg p-4 mb-6 space-y-3">
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <select
-            value={form.category}
-            onChange={(e) => patch({ category: e.target.value })}
-            disabled={form.isPersonal}
-            className={`${inputCls} disabled:opacity-50`}
-          >
-            {TIPOS.map((t) => (
-              <option key={t.value} value={t.value}>
-                {t.label}
-              </option>
-            ))}
-          </select>
-          {mostrarVendedor && (
-            <select value={form.sellerId} onChange={(e) => patch({ sellerId: e.target.value })} className={inputCls}>
-              <option value="">Vendedor...</option>
-              {porFrecuencia(sellers).map((s) => (
-                <option key={s.id} value={s.id}>
-                  {etiquetaVendedor(s, sellers)}
+      <form onSubmit={submit} className="bg-surface border border-border rounded-lg p-4 mb-6 space-y-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <Campo label="Tipo de gasto">
+            <select
+              value={form.category}
+              onChange={(e) => patch({ category: e.target.value })}
+              disabled={form.isPersonal}
+              className={`${campoCls} disabled:opacity-50`}
+            >
+              {TIPOS.map((t) => (
+                <option key={t.value} value={t.value}>
+                  {t.label}
                 </option>
               ))}
             </select>
+          </Campo>
+          {mostrarVendedor && (
+            <Campo label="Vendedor">
+              <select value={form.sellerId} onChange={(e) => patch({ sellerId: e.target.value })} className={campoCls}>
+                <option value="">Elegí el vendedor...</option>
+                {porFrecuencia(sellers).map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {etiquetaVendedor(s, sellers)}
+                  </option>
+                ))}
+              </select>
+            </Campo>
           )}
-          <input
-            placeholder="Descripción"
-            value={form.description}
-            onChange={(e) => patch({ description: e.target.value })}
-            className={`${inputCls} ${mostrarVendedor ? "md:col-span-1" : "md:col-span-2"}`}
-          />
-          {mostrarSeguimiento && (
+          <Campo label="Descripción" className={mostrarVendedor ? "" : "lg:col-span-2"}>
             <input
-              placeholder="Seguimiento (opcional)"
-              value={form.trackingCode}
-              onChange={(e) => patch({ trackingCode: e.target.value })}
-              className={inputCls}
-              title="Código de seguimiento del envío; se puede completar después"
+              placeholder="Descripción"
+              value={form.description}
+              onChange={(e) => patch({ description: e.target.value })}
+              className={campoCls}
             />
+          </Campo>
+          {mostrarSeguimiento && (
+            <Campo label="Código de seguimiento">
+              <input
+                placeholder="Opcional: se completa después"
+                value={form.trackingCode}
+                onChange={(e) => patch({ trackingCode: e.target.value })}
+                className={`${campoCls} font-mono`}
+              />
+            </Campo>
           )}
         </div>
 
-        <div className="grid grid-cols-2 md:grid-cols-6 gap-3 items-center">
-          <input
-            type="number"
-            step="0.01"
-            placeholder={`Monto (${CURRENCY_SYMBOL[form.currency]})`}
-            value={form.amount}
-            onChange={(e) => patch({ amount: e.target.value })}
-            className={inputCls}
-          />
-          <select value={form.currency} onChange={(e) => cambiarMoneda(e.target.value as Currency)} className={inputCls}>
-            <option value="CNY">CNY (¥)</option>
-            <option value="USD">USD</option>
-            <option value="ARS">ARS</option>
-          </select>
-          <div className="col-span-2 md:col-span-1 flex items-center gap-1">
-            <span className="text-xs text-ink-muted whitespace-nowrap">1 USD =</span>
-            <input
-              type="number"
-              step="0.0001"
-              value={form.unitsPerUsd}
-              onChange={(e) => patch({ unitsPerUsd: e.target.value })}
-              className={`${inputCls} w-full`}
-              title={`Cuántos ${form.currency} equivalen a 1 USD`}
-              disabled={form.currency === "USD"}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+          <Campo label={mostrarAdicionales ? "Monto del envío" : "Monto"}>
+            <MontoYMoneda
+              amount={form.amount}
+              onAmount={(v) => patch({ amount: v })}
+              currency={form.currency}
+              onMoneda={cambiarMoneda}
+              placeholder={`Monto (${CURRENCY_SYMBOL[form.currency]})`}
+              ariaMoneda="Moneda del gasto"
             />
-            <span className="text-xs text-ink-muted">{form.currency}</span>
-          </div>
-          <label className="flex items-center gap-2 text-sm text-ink-muted">
+          </Campo>
+          {form.currency !== "USD" ? (
+            <Campo label="Cotización">
+              <Cotizacion
+                value={form.unitsPerUsd}
+                onChange={(v) => patch({ unitsPerUsd: v })}
+                currency={form.currency}
+              />
+            </Campo>
+          ) : (
+            <span className="hidden sm:block" />
+          )}
+          <label className="flex items-center gap-2 text-sm text-ink-muted sm:pb-2">
             <input type="checkbox" checked={form.isPersonal} onChange={(e) => patch({ isPersonal: e.target.checked })} />
-            Uso personal
+            Uso personal (no es del negocio)
           </label>
-          <div className="text-sm text-ink-muted text-right">
-            {usdPreview != null && <span>≈ US$ {montoCorto(usdPreview)}</span>}
-          </div>
         </div>
 
         {mostrarAdicionales && (
-          <div className="border-t border-border pt-3 space-y-2">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span className="text-sm font-medium">Gastos adicionales</span>
-              <span className="text-xs text-ink-muted">
-                Cada uno con su descripción y su moneda (pesos, dólares o yuanes); se suman al envío.
-              </span>
-              {adicionalesCargados.length > 0 && (
-                <span className="text-xs text-ink-muted sm:ml-auto">
-                  Subtotal: {sumaPorMoneda(adicionalesCargados)}
-                </span>
-              )}
-            </div>
-
-            {extras.map((x) => (
-              <FilaAdicional
-                key={x.uid}
-                x={x}
-                monedaEnvio={form.currency}
-                patchExtra={patchExtra}
-                onQuitar={() => setExtras((xs) => xs.filter((o) => o.uid !== x.uid))}
-                cls={inputCls}
-              />
-            ))}
-
-            <button
-              type="button"
-              onClick={() => setExtras((xs) => [...xs, newExtra(form.currency)])}
-              className="text-xs text-gold-dark hover:underline"
-            >
-              + Agregar gasto adicional
-            </button>
-          </div>
+          <TablaAdicionales
+            extras={extras}
+            setExtras={setExtras}
+            monedaEnvio={form.currency}
+            unitsEnvio={form.currency === "USD" ? 1 : Number(form.unitsPerUsd)}
+          />
         )}
 
-        <div className="flex flex-wrap items-center gap-3">
-          <button className="bg-ink text-white rounded-md px-5 py-2 text-sm font-medium hover:bg-ink-soft">
-            Registrar gasto
-          </button>
-          {flash && <span className="text-positive text-sm">✓ {flash}</span>}
-          {error && <span className="text-negative text-sm">{error}</span>}
+        <div className="flex flex-wrap items-end justify-between gap-3 border-t border-border pt-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <button className="bg-ink text-white rounded-md px-5 py-2 text-sm font-medium hover:bg-ink-soft">
+              Registrar gasto
+            </button>
+            {flash && <span className="text-positive text-sm">✓ {flash}</span>}
+            {error && <span className="text-negative text-sm">{error}</span>}
+          </div>
+          {(Number(form.amount) > 0 || adicionalesCargados.length > 0) && (
+            <TotalGasto
+              porMoneda={montoConAdicionales(Number(form.amount) || 0, form.currency, adicionalesCargados)}
+              usd={usdPreview}
+            />
+          )}
         </div>
       </form>
 
@@ -724,8 +837,6 @@ function DescripcionYMonto({ expense: e }: { expense: ExpenseRow }) {
   );
 }
 
-const modalInputCls =
-  "border border-border rounded-md px-3 py-2 text-sm w-full focus:outline-none focus:ring-2 focus:ring-gold/40";
 
 /**
  * Corregir un gasto ya cargado. Se edita lo que suele salir mal al tipear
@@ -757,7 +868,6 @@ function EditarGastoModal({
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  const sym = CURRENCY_SYMBOL[expense.currency];
   const conAdicionales = CON_GASTOS_ADICIONALES.includes(expense.category);
   // Se avisa antes de guardar: cambiar el monto mueve el envío de cada carta.
   const repartido = expense.category === "CARDHOBBY" && expense.distributions.length + (expense.lots?.length ?? 0) > 0;
@@ -767,9 +877,6 @@ function EditarGastoModal({
   const usdAdicionales = cargados.map((x) => extraUsd(x, { currency: expense.currency, unitsPerUsd: unitsEnvio }));
   const faltaCotizacion = usdAdicionales.some((u) => u == null);
   const totalUsd = (Number(amount) || 0) / unitsEnvio + usdAdicionales.reduce<number>((a, u) => a + (u ?? 0), 0);
-
-  const patchExtra = (uid: number, p: Partial<Omit<ExtraDraft, "uid">>) =>
-    setExtras((xs) => xs.map((x) => (x.uid === uid ? { ...x, ...p } : x)));
 
   async function guardar() {
     setErr(null);
@@ -792,78 +899,55 @@ function EditarGastoModal({
   }
 
   return (
-    <Modal title="Editar gasto" onClose={onClose}>
+    <Modal title="Editar gasto" onClose={onClose} medium={conAdicionales}>
       <div className="space-y-3">
         <p className="text-xs text-ink-muted">
           {tipoLabel(expense.category)}
           {expense.seller && ` · ${expense.seller.name}`}
+          {expense.currency !== "USD" && ` · cotización 1 USD = ${montoCorto(unitsEnvio)} ${expense.currency}`}
         </p>
 
-        <label className="block text-sm">
-          <span className="text-ink-muted">Monto ({sym})</span>
-          <input
-            type="number"
-            step="0.01"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-            className={`${modalInputCls} mt-1`}
-          />
-        </label>
-
-        <label className="block text-sm">
-          <span className="text-ink-muted">Descripción</span>
-          <input
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            placeholder="Descripción (opcional)"
-            className={`${modalInputCls} mt-1`}
-          />
-        </label>
-
-        {expense.category !== "ENVIO_CHINA_ARGENTINA" && (
-          <label className="block text-sm">
-            <span className="text-ink-muted">Código de seguimiento</span>
-            <input
-              value={trackingCode}
-              onChange={(e) => setTrackingCode(e.target.value)}
-              placeholder="Opcional: se completa cuando llega"
-              className={`${modalInputCls} mt-1 font-mono`}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <Campo label={conAdicionales ? "Monto del envío" : "Monto"}>
+            <MontoYMoneda
+              amount={amount}
+              onAmount={setAmount}
+              currency={expense.currency}
+              placeholder="Monto"
+              ariaMoneda="Moneda del gasto"
             />
-          </label>
-        )}
-
-        <label className="block text-sm">
-          <span className="text-ink-muted">Fecha</span>
-          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={`${modalInputCls} mt-1`} />
-        </label>
+          </Campo>
+          <Campo label="Fecha">
+            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={campoCls} />
+          </Campo>
+          <Campo label="Descripción" className={expense.category === "ENVIO_CHINA_ARGENTINA" ? "sm:col-span-2" : ""}>
+            <input
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Opcional"
+              className={campoCls}
+            />
+          </Campo>
+          {expense.category !== "ENVIO_CHINA_ARGENTINA" && (
+            <Campo label="Código de seguimiento">
+              <input
+                value={trackingCode}
+                onChange={(e) => setTrackingCode(e.target.value)}
+                placeholder="Opcional: se completa cuando llega"
+                className={`${campoCls} font-mono`}
+              />
+            </Campo>
+          )}
+        </div>
 
         {conAdicionales && (
-          <div className="space-y-2">
-            <span className="text-sm text-ink-muted">Gastos adicionales</span>
-            {extras.map((x) => (
-              <FilaAdicional
-                key={x.uid}
-                x={x}
-                monedaEnvio={expense.currency}
-                patchExtra={patchExtra}
-                onQuitar={() => setExtras((xs) => xs.filter((y) => y.uid !== x.uid))}
-                cls="border border-border rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gold/40"
-              />
-            ))}
-            <button
-              type="button"
-              onClick={() => setExtras((xs) => [...xs, newExtra(expense.currency)])}
-              className="text-xs text-gold-dark hover:underline"
-            >
-              + Agregar gasto adicional
-            </button>
-          </div>
+          <TablaAdicionales extras={extras} setExtras={setExtras} monedaEnvio={expense.currency} unitsEnvio={unitsEnvio} />
         )}
 
-        <p className="text-sm text-ink-muted">
-          Total: {montoConAdicionales(Number(amount) || 0, expense.currency, cargados)}
-          {!faltaCotizacion && (expense.currency !== "USD" || cargados.some((x) => x.currency !== "USD")) && ` · ≈ US$ ${montoCorto(totalUsd)}`}
-        </p>
+        <TotalGasto
+          porMoneda={montoConAdicionales(Number(amount) || 0, expense.currency, cargados)}
+          usd={faltaCotizacion ? null : totalUsd}
+        />
 
         {repartido && (
           <p className="text-xs text-gold-dark">
