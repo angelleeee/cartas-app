@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
 import { etiquetaVendedor, porFrecuencia } from "../vendedores";
 import { traerTasa } from "../api/tasas";
-import { CURRENCY_SYMBOL, fechaCorta, montoCorto } from "../format";
+import { CURRENCY_SYMBOL, fechaCorta, montoConAdicionales, montoCorto, sumaPorMoneda } from "../format";
 import { useAviso } from "../useAviso";
 import type { Currency, Seller } from "../api/types";
 import { TopBar } from "../components/TopBar";
@@ -17,7 +17,14 @@ interface ExpenseRow {
   category: string;
   description: string | null;
   amount: number;
-  extras: { id: string; description: string | null; amount: number }[];
+  extras: {
+    id: string;
+    description: string | null;
+    amount: number;
+    // Sin moneda: la del gasto.
+    currency: Currency | null;
+    exchangeRate: number | null;
+  }[];
   currency: Currency;
   // USD que equivale 1 unidad de la moneda original (ver currency.service).
   exchangeRate: number;
@@ -38,15 +45,129 @@ interface ExpenseRow {
 
 type PaginaGastos = Paginado<ExpenseRow> & { resumen: { totalNegocioUsd: number } };
 
-// Una fila de "gastos adicionales" del envío: descripción + monto.
+// Una fila de "gastos adicionales" del envío: descripción + monto, en su
+// moneda (puede no ser la del envío: la aduana se suele pagar en pesos).
 interface ExtraDraft {
   uid: number;
   description: string;
   amount: string;
+  currency: Currency;
+  // Cuántas unidades de su moneda son 1 USD (solo si no es la del envío).
+  unitsPerUsd: string;
 }
 
 let nextExtraUid = 1;
-const newExtra = (): ExtraDraft => ({ uid: nextExtraUid++, description: "", amount: "" });
+const newExtra = (currency: Currency): ExtraDraft => ({
+  uid: nextExtraUid++,
+  description: "",
+  amount: "",
+  currency,
+  unitsPerUsd: "",
+});
+
+/** Lo que vale un adicional en dólares; null si falta su cotización. */
+function extraUsd(x: ExtraDraft, padre: { currency: Currency; unitsPerUsd: number }): number | null {
+  const monto = Number(x.amount) || 0;
+  if (x.currency === "USD") return monto;
+  const units = x.currency === padre.currency ? padre.unitsPerUsd : Number(x.unitsPerUsd);
+  return units > 0 ? monto / units : null;
+}
+
+/** Lo que se manda al servidor de cada adicional con monto. */
+const extrasParaGuardar = (extras: ExtraDraft[], monedaEnvio: Currency) =>
+  extras
+    .filter((e) => Number(e.amount) > 0)
+    .map((e) => ({
+      description: e.description,
+      amount: Number(e.amount),
+      currency: e.currency,
+      ...(e.currency !== "USD" && e.currency !== monedaEnvio ? { exchangeRate: 1 / Number(e.unitsPerUsd) } : {}),
+    }));
+
+/**
+ * Cambiar la moneda de un adicional: trae la cotización del día (pesos: blue
+ * venta) para pasarlo a dólares.
+ */
+function cambiarMonedaExtra(
+  x: ExtraDraft,
+  currency: Currency,
+  patchExtra: (uid: number, p: Partial<Omit<ExtraDraft, "uid">>) => void
+) {
+  patchExtra(x.uid, { currency, unitsPerUsd: "" });
+  if (currency === "USD") return;
+  traerTasa(currency)
+    .then(({ unidadesPorDolar: u }) => u && patchExtra(x.uid, { unitsPerUsd: String(u) }))
+    .catch(() => undefined);
+}
+
+/** Una fila de gasto adicional: descripción, monto y moneda (con su cotización si no es la del envío). */
+function FilaAdicional({
+  x,
+  monedaEnvio,
+  patchExtra,
+  onQuitar,
+  cls,
+}: {
+  x: ExtraDraft;
+  monedaEnvio: Currency;
+  patchExtra: (uid: number, p: Partial<Omit<ExtraDraft, "uid">>) => void;
+  onQuitar: () => void;
+  cls: string;
+}) {
+  const otraMoneda = x.currency !== monedaEnvio && x.currency !== "USD";
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center gap-2">
+        <input
+          placeholder="Descripción (ej: aduana)"
+          value={x.description}
+          onChange={(e) => patchExtra(x.uid, { description: e.target.value })}
+          className={`${cls} flex-1 min-w-0`}
+        />
+        <input
+          type="number"
+          step="0.01"
+          placeholder={`Monto (${CURRENCY_SYMBOL[x.currency]})`}
+          value={x.amount}
+          onChange={(e) => patchExtra(x.uid, { amount: e.target.value })}
+          className={`${cls} w-28 sm:w-32`}
+        />
+        <select
+          value={x.currency}
+          onChange={(e) => cambiarMonedaExtra(x, e.target.value as Currency, patchExtra)}
+          className={`${cls} w-24`}
+          aria-label="Moneda del gasto adicional"
+        >
+          <option value="ARS">ARS</option>
+          <option value="USD">USD</option>
+          <option value="CNY">CNY</option>
+        </select>
+        <button
+          type="button"
+          onClick={onQuitar}
+          className="text-ink-muted hover:text-negative text-sm px-1"
+          title="Quitar este gasto adicional"
+        >
+          ✕
+        </button>
+      </div>
+      {otraMoneda && (
+        <div className="flex items-center justify-end gap-1 text-xs text-ink-muted pr-7">
+          Cotización: 1 USD =
+          <input
+            type="number"
+            step="0.0001"
+            value={x.unitsPerUsd}
+            onChange={(e) => patchExtra(x.uid, { unitsPerUsd: e.target.value })}
+            className={`${cls} w-28 !py-1`}
+            title={`Cuántos ${x.currency} equivalen a 1 USD`}
+          />
+          {x.currency}
+        </div>
+      )}
+    </div>
+  );
+}
 
 // Los tipos de gasto que se pueden elegir. Es una lista cerrada. El envío
 // marítimo no está: se anota dentro de su envío, en Envíos marítimos.
@@ -162,18 +283,21 @@ export function Gastos() {
   const mostrarVendedor = !form.isPersonal && form.category === "CARDHOBBY";
   const mostrarAdicionales = !form.isPersonal && CON_GASTOS_ADICIONALES.includes(form.category);
 
-  const totalAdicionales = useMemo(
-    () => (mostrarAdicionales ? extras.reduce((acc, e) => acc + (Number(e.amount) || 0), 0) : 0),
-    [extras, mostrarAdicionales]
-  );
+  const adicionalesCargados = mostrarAdicionales ? extras.filter((e) => Number(e.amount) > 0) : [];
 
-  const usdPreview = useMemo(() => {
-    const total = Number(form.amount || 0) + totalAdicionales;
-    if (!total) return null;
-    if (form.currency === "USD") return total;
-    const units = Number(form.unitsPerUsd);
-    return units > 0 ? total / units : null;
-  }, [form.amount, totalAdicionales, form.currency, form.unitsPerUsd]);
+  const usdPreview = (() => {
+    const monto = Number(form.amount || 0);
+    if (!monto && adicionalesCargados.length === 0) return null;
+    const units = form.currency === "USD" ? 1 : Number(form.unitsPerUsd);
+    if (!(units > 0)) return null;
+    let total = monto / units;
+    for (const x of adicionalesCargados) {
+      const usd = extraUsd(x, { currency: form.currency, unitsPerUsd: units });
+      if (usd == null) return null;
+      total += usd;
+    }
+    return total;
+  })();
 
   const patchExtra = (uid: number, p: Partial<Omit<ExtraDraft, "uid">>) =>
     setExtras((xs) => xs.map((x) => (x.uid === uid ? { ...x, ...p } : x)));
@@ -197,6 +321,8 @@ export function Gastos() {
     const units = Number(form.unitsPerUsd);
     if (form.currency !== "USD" && (!units || units <= 0))
       return setError("Cargá la tasa de cambio (ej: 6.7).");
+    if (adicionalesCargados.some((x) => extraUsd(x, { currency: form.currency, unitsPerUsd: units }) == null))
+      return setError("Cargá la cotización de los gastos adicionales en otra moneda.");
 
     const exchangeRate = form.currency === "USD" ? 1 : 1 / units;
     try {
@@ -206,11 +332,7 @@ export function Gastos() {
         description: form.description,
         trackingCode: mostrarSeguimiento ? form.trackingCode : undefined,
         amount: Number(form.amount),
-        extras: mostrarAdicionales
-          ? extras
-              .filter((e) => Number(e.amount) > 0)
-              .map((e) => ({ description: e.description, amount: Number(e.amount) }))
-          : undefined,
+        extras: mostrarAdicionales ? extrasParaGuardar(extras, form.currency) : undefined,
         currency: form.currency,
         exchangeRate,
         date: new Date().toISOString().slice(0, 10),
@@ -326,45 +448,29 @@ export function Gastos() {
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <span className="text-sm font-medium">Gastos adicionales</span>
               <span className="text-xs text-ink-muted">
-                Cada uno con su descripción; se suman al monto del envío.
+                Cada uno con su descripción y su moneda (pesos, dólares o yuanes); se suman al envío.
               </span>
-              {totalAdicionales > 0 && (
+              {adicionalesCargados.length > 0 && (
                 <span className="text-xs text-ink-muted sm:ml-auto">
-                  Subtotal: {CURRENCY_SYMBOL[form.currency]} {montoCorto(totalAdicionales)}
+                  Subtotal: {sumaPorMoneda(adicionalesCargados)}
                 </span>
               )}
             </div>
 
             {extras.map((x) => (
-              <div key={x.uid} className="grid grid-cols-2 md:grid-cols-6 gap-3 items-center">
-                <input
-                  placeholder="Descripción (ej: aduana)"
-                  value={x.description}
-                  onChange={(e) => patchExtra(x.uid, { description: e.target.value })}
-                  className={`${inputCls} col-span-2 md:col-span-3`}
-                />
-                <input
-                  type="number"
-                  step="0.01"
-                  placeholder={`Monto (${CURRENCY_SYMBOL[form.currency]})`}
-                  value={x.amount}
-                  onChange={(e) => patchExtra(x.uid, { amount: e.target.value })}
-                  className={inputCls}
-                />
-                <button
-                  type="button"
-                  onClick={() => setExtras((xs) => xs.filter((o) => o.uid !== x.uid))}
-                  className="text-ink-muted hover:text-negative text-sm justify-self-start px-2"
-                  title="Quitar este gasto adicional"
-                >
-                  ✕
-                </button>
-              </div>
+              <FilaAdicional
+                key={x.uid}
+                x={x}
+                monedaEnvio={form.currency}
+                patchExtra={patchExtra}
+                onQuitar={() => setExtras((xs) => xs.filter((o) => o.uid !== x.uid))}
+                cls={inputCls}
+              />
             ))}
 
             <button
               type="button"
-              onClick={() => setExtras((xs) => [...xs, newExtra()])}
+              onClick={() => setExtras((xs) => [...xs, newExtra(form.currency)])}
               className="text-xs text-gold-dark hover:underline"
             >
               + Agregar gasto adicional
@@ -601,7 +707,7 @@ function DescripcionYMonto({ expense: e }: { expense: ExpenseRow }) {
           <ul className="text-xs mt-0.5">
             {e.extras.map((x) => (
               <li key={x.id}>
-                + {x.description ?? "adicional"}: {CURRENCY_SYMBOL[e.currency]}{" "}
+                + {x.description ?? "adicional"}: {CURRENCY_SYMBOL[x.currency ?? e.currency]}{" "}
                 {montoCorto(Number(x.amount))}
               </li>
             ))}
@@ -609,14 +715,8 @@ function DescripcionYMonto({ expense: e }: { expense: ExpenseRow }) {
         )}
       </td>
       <td className="px-4 py-2.5 whitespace-nowrap">
-        {CURRENCY_SYMBOL[e.currency]} {montoCorto(Number(e.amount))}
-        {e.extras.length > 0 && (
-          <span className="text-ink-muted">
-            {" "}
-            + {montoCorto(e.extras.reduce((a, x) => a + Number(x.amount), 0))}
-          </span>
-        )}
-        {e.currency !== "USD" && (
+        {montoConAdicionales(Number(e.amount), e.currency, e.extras)}
+        {(e.currency !== "USD" || e.extras.some((x) => (x.currency ?? e.currency) !== "USD")) && (
           <div className="text-xs text-ink-muted">≈ US$ {montoCorto(Number(e.amountUsd))}</div>
         )}
       </td>
@@ -646,7 +746,13 @@ function EditarGastoModal({
   const [trackingCode, setTrackingCode] = useState(expense.trackingCode ?? "");
   const [date, setDate] = useState(expense.date.slice(0, 10));
   const [extras, setExtras] = useState<ExtraDraft[]>(() =>
-    expense.extras.map((x) => ({ uid: nextExtraUid++, description: x.description ?? "", amount: String(Number(x.amount)) }))
+    expense.extras.map((x) => {
+      const currency = x.currency ?? expense.currency;
+      // La cotización guardada, en el formato del formulario (unidades por dólar).
+      const rate = Number(x.exchangeRate);
+      const unitsPerUsd = currency !== expense.currency && currency !== "USD" && rate > 0 ? String(Math.round((1 / rate) * 10000) / 10000) : "";
+      return { uid: nextExtraUid++, description: x.description ?? "", amount: String(Number(x.amount)), currency, unitsPerUsd };
+    })
   );
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -656,9 +762,11 @@ function EditarGastoModal({
   // Se avisa antes de guardar: cambiar el monto mueve el envío de cada carta.
   const repartido = expense.category === "CARDHOBBY" && expense.distributions.length + (expense.lots?.length ?? 0) > 0;
 
-  const totalAdicionales = conAdicionales ? extras.reduce((a, e) => a + (Number(e.amount) || 0), 0) : 0;
-  const total = (Number(amount) || 0) + totalAdicionales;
-  const totalUsd = expense.currency === "USD" ? total : total * Number(expense.exchangeRate);
+  const cargados = conAdicionales ? extras.filter((e) => Number(e.amount) > 0) : [];
+  const unitsEnvio = expense.currency === "USD" ? 1 : 1 / Number(expense.exchangeRate);
+  const usdAdicionales = cargados.map((x) => extraUsd(x, { currency: expense.currency, unitsPerUsd: unitsEnvio }));
+  const faltaCotizacion = usdAdicionales.some((u) => u == null);
+  const totalUsd = (Number(amount) || 0) / unitsEnvio + usdAdicionales.reduce<number>((a, u) => a + (u ?? 0), 0);
 
   const patchExtra = (uid: number, p: Partial<Omit<ExtraDraft, "uid">>) =>
     setExtras((xs) => xs.map((x) => (x.uid === uid ? { ...x, ...p } : x)));
@@ -666,6 +774,7 @@ function EditarGastoModal({
   async function guardar() {
     setErr(null);
     if (!(Number(amount) > 0)) return setErr("El monto tiene que ser mayor a 0.");
+    if (faltaCotizacion) return setErr("Cargá la cotización de los gastos adicionales en otra moneda.");
     setSaving(true);
     try {
       await api.put(`/expenses/${expense.id}`, {
@@ -673,9 +782,7 @@ function EditarGastoModal({
         description,
         trackingCode,
         date,
-        extras: conAdicionales
-          ? extras.filter((e) => Number(e.amount) > 0).map((e) => ({ description: e.description, amount: Number(e.amount) }))
-          : undefined,
+        extras: conAdicionales ? extrasParaGuardar(extras, expense.currency) : undefined,
       });
       onDone(repartido ? "Gasto actualizado y envío repartido de nuevo" : "Gasto actualizado");
     } catch (e: any) {
@@ -734,34 +841,18 @@ function EditarGastoModal({
           <div className="space-y-2">
             <span className="text-sm text-ink-muted">Gastos adicionales</span>
             {extras.map((x) => (
-              <div key={x.uid} className="flex gap-2">
-                <input
-                  placeholder="Descripción"
-                  value={x.description}
-                  onChange={(e) => patchExtra(x.uid, { description: e.target.value })}
-                  className={`${modalInputCls} flex-1`}
-                />
-                <input
-                  type="number"
-                  step="0.01"
-                  placeholder={sym}
-                  value={x.amount}
-                  onChange={(e) => patchExtra(x.uid, { amount: e.target.value })}
-                  className={`${modalInputCls} w-28`}
-                />
-                <button
-                  type="button"
-                  onClick={() => setExtras((xs) => xs.filter((y) => y.uid !== x.uid))}
-                  className="text-ink-muted hover:text-negative px-1"
-                  title="Quitar"
-                >
-                  ✕
-                </button>
-              </div>
+              <FilaAdicional
+                key={x.uid}
+                x={x}
+                monedaEnvio={expense.currency}
+                patchExtra={patchExtra}
+                onQuitar={() => setExtras((xs) => xs.filter((y) => y.uid !== x.uid))}
+                cls="border border-border rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gold/40"
+              />
             ))}
             <button
               type="button"
-              onClick={() => setExtras((xs) => [...xs, newExtra()])}
+              onClick={() => setExtras((xs) => [...xs, newExtra(expense.currency)])}
               className="text-xs text-gold-dark hover:underline"
             >
               + Agregar gasto adicional
@@ -770,8 +861,8 @@ function EditarGastoModal({
         )}
 
         <p className="text-sm text-ink-muted">
-          Total: {sym} {montoCorto(total)}
-          {expense.currency !== "USD" && ` · ≈ US$ ${montoCorto(totalUsd)}`}
+          Total: {montoConAdicionales(Number(amount) || 0, expense.currency, cargados)}
+          {!faltaCotizacion && (expense.currency !== "USD" || cargados.some((x) => x.currency !== "USD")) && ` · ≈ US$ ${montoCorto(totalUsd)}`}
         </p>
 
         {repartido && (

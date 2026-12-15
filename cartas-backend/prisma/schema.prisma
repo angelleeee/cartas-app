@@ -369,14 +369,18 @@ model Expense {
   createdAt     DateTime        @default(now())
 }
 
-// Un gasto adicional de un envío: descripción + monto, en la misma moneda que
-// el gasto padre. Un envío puede tener varios (aduana, courier local, etc.).
+// Un gasto adicional de un envío: descripción + monto. Puede ir en otra moneda
+// que el envío (ej: la aduana en pesos); sin moneda propia, va en la del envío.
+// Un envío puede tener varios (aduana, courier local, etc.).
 model ExpenseExtra {
   id          String   @id @default(cuid())
   expense     Expense  @relation(fields: [expenseId], references: [id], onDelete: Cascade)
   expenseId   String
   description String?
   amount      Decimal  @db.Decimal(14, 4)
+  currency     Currency?
+  // USD que vale 1 unidad de su moneda (como en Expense.exchangeRate).
+  exchangeRate Decimal?  @db.Decimal(20, 12)
   createdAt   DateTime @default(now())
 
   @@index([expenseId])

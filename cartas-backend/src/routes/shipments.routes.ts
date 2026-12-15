@@ -160,7 +160,12 @@ shipmentsRouter.get(
       include: {
         purchases: { include: compraInclude, orderBy: { date: "asc" } },
         expenses: {
-          include: { extras: { select: { id: true, description: true, amount: true }, orderBy: { createdAt: "asc" } } },
+          include: {
+            extras: {
+              select: { id: true, description: true, amount: true, currency: true },
+              orderBy: { createdAt: "asc" },
+            },
+          },
           orderBy: { date: "asc" },
         },
       },

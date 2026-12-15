@@ -22,6 +22,25 @@ export const pesosAUsd = (pesos: number, pesosPorDolar: number) =>
   Math.round((pesos / pesosPorDolar) * 1000) / 1000;
 
 // Las ventas se cobran en dólares o pesos; el yuan aparece solo en compras y envíos.
+/**
+ * Un gasto con sus adicionales, sumando lo que va en la misma moneda:
+ * "¥ 120 + $ 5000" si la aduana se pagó en pesos.
+ */
+export function montoConAdicionales(
+  amount: number,
+  currency: Currency,
+  extras: { amount: number | string; currency?: Currency | null }[]
+): string {
+  return sumaPorMoneda([{ amount, currency }, ...extras.map((x) => ({ amount: x.amount, currency: x.currency ?? currency }))]);
+}
+
+/** Montos sumados por moneda: "¥ 120 + $ 5000". */
+export function sumaPorMoneda(montos: { amount: number | string; currency: Currency }[]): string {
+  const porMoneda = new Map<Currency, number>();
+  for (const x of montos) porMoneda.set(x.currency, (porMoneda.get(x.currency) ?? 0) + Number(x.amount));
+  return [...porMoneda].map(([m, v]) => `${CURRENCY_SYMBOL[m]} ${montoCorto(v)}`).join(" + ");
+}
+
 export const CURRENCY_SYMBOL: Record<Currency, string> = {
   CNY: "¥",
   USD: "US$",

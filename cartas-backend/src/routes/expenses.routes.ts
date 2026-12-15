@@ -3,7 +3,7 @@ import { prisma } from "../lib/prisma";
 import { asyncHandler, httpError } from "../middleware/errorHandler";
 import { ajustarPagina, leerPagina, paginado, pidePagina } from "../lib/paginacion";
 import { toUsd, round4 } from "../services/currency.service";
-import { ExpenseCategory, Prisma } from "@prisma/client";
+import { Currency, ExpenseCategory, Prisma } from "@prisma/client";
 import { divisorLote, repartirGasto, seleccionDeGasto } from "../services/lots.service";
 import { ESTADOS_LLEGADA, TX_MARCAR, esEstadoDeLlegada, marcarCompra, marcarItem } from "../services/status.service";
 import { ES_MARITIMO, repartirEnvioMaritimo } from "../services/maritimo.service";
@@ -27,6 +27,28 @@ export const GASTOS_DE_ENVIO_MARITIMO: ExpenseCategory[] = [
   ExpenseCategory.ADUANA,
   ExpenseCategory.OTROS,
 ];
+
+type ExtraBody = { description?: string; amount: number; currency?: Currency; exchangeRate?: number };
+
+/**
+ * Los gastos adicionales que valen, cada uno con su moneda (si no trae, la del
+ * envío) y su total en dólares. Se ignora cualquier fila vacía o sin monto.
+ */
+function leerAdicionales(extras: ExtraBody[] | undefined, padre: { currency: Currency; exchangeRate: number }) {
+  const adicionales = (extras ?? [])
+    .map((e) => {
+      const currency = e.currency ?? padre.currency;
+      if (!["USD", "ARS", "CNY"].includes(currency)) throw httpError(400, "Moneda no válida en un gasto adicional.");
+      const exchangeRate = currency === "USD" ? 1 : currency === padre.currency && !e.exchangeRate ? padre.exchangeRate : Number(e.exchangeRate);
+      return { description: e.description?.trim() || null, amount: Number(e.amount) || 0, currency, exchangeRate };
+    })
+    .filter((e) => e.amount > 0);
+  for (const e of adicionales) {
+    if (!(e.exchangeRate > 0)) throw httpError(400, `Falta la cotización de ${e.currency} en un gasto adicional.`);
+  }
+  const usd = adicionales.reduce((acc, e) => acc + toUsd(e.amount, e.exchangeRate, e.currency), 0);
+  return { adicionales, usd };
+}
 
 async function validarEnvioMaritimo(shipmentId: string, category: ExpenseCategory) {
   const envio = await prisma.shipment.findFirst({ where: { id: shipmentId, ...ES_MARITIMO }, select: { id: true } });
@@ -82,7 +104,10 @@ expensesRouter.get(
         seller: { select: { id: true, name: true } },
         shipment: { select: { id: true, name: true } },
         distributions: { select: { productId: true, assignedCostUsd: true } },
-        extras: { select: { id: true, description: true, amount: true }, orderBy: { createdAt: "asc" } },
+        extras: {
+          select: { id: true, description: true, amount: true, currency: true, exchangeRate: true },
+          orderBy: { createdAt: "asc" },
+        },
         lots: {
           select: {
             purchase: { select: { lotName: true, lotQuantity: true, _count: { select: { items: true } } } },
@@ -103,22 +128,18 @@ expensesRouter.post(
     const category = rest.category as ExpenseCategory;
     const envioId = typeof shipmentId === "string" && shipmentId ? shipmentId : null;
     if (envioId) await validarEnvioMaritimo(envioId, category);
-    const extrasBody = (extras ?? []) as { description?: string; amount: number }[];
 
     // Los gastos de Card Hobby van siempre asociados a un vendedor; el resto no.
     if (category === ExpenseCategory.CARDHOBBY && !sellerId) {
       throw httpError(400, "Elegí el vendedor de Card Hobby.");
     }
-    // Los gastos adicionales solo aplican a los tipos de envío. Se ignora
-    // cualquier fila vacía o sin monto.
-    const adicionales = CON_GASTOS_ADICIONALES.includes(category)
-      ? extrasBody
-          .map((e) => ({ description: e.description?.trim() || null, amount: Number(e.amount) || 0 }))
-          .filter((e) => e.amount > 0)
-      : [];
+    // Los gastos adicionales solo aplican a los tipos de envío; cada uno puede
+    // ir en su moneda.
+    const { adicionales, usd: adicionalesUsd } = CON_GASTOS_ADICIONALES.includes(category)
+      ? leerAdicionales(extras, { currency, exchangeRate: Number(exchangeRate ?? 1) })
+      : { adicionales: [], usd: 0 };
 
-    const totalOriginal = Number(amount) + adicionales.reduce((acc, e) => acc + e.amount, 0);
-    const amountUsd = round4(toUsd(totalOriginal, exchangeRate ?? 1, currency));
+    const amountUsd = round4(toUsd(Number(amount), exchangeRate ?? 1, currency) + adicionalesUsd);
 
     const expense = await prisma.$transaction(async (tx) => {
       const created = await tx.expense.create({
@@ -501,7 +522,7 @@ expensesRouter.put(
   asyncHandler(async (req, res) => {
     const { amount, extras, description, date, trackingCode } = req.body as {
       amount: number;
-      extras?: { description?: string; amount: number }[];
+      extras?: ExtraBody[];
       description?: string | null;
       date?: string;
       trackingCode?: string | null;
@@ -512,14 +533,12 @@ expensesRouter.put(
     const monto = Number(amount);
     if (!Number.isFinite(monto) || monto <= 0) throw httpError(400, "El monto tiene que ser mayor a 0.");
 
-    const adicionales = CON_GASTOS_ADICIONALES.includes(actual.category)
-      ? (extras ?? [])
-          .map((e) => ({ description: e.description?.trim() || null, amount: Number(e.amount) || 0 }))
-          .filter((e) => e.amount > 0)
-      : [];
+    const tasa = Number(actual.exchangeRate) || 1;
+    const { adicionales, usd: adicionalesUsd } = CON_GASTOS_ADICIONALES.includes(actual.category)
+      ? leerAdicionales(extras, { currency: actual.currency, exchangeRate: tasa })
+      : { adicionales: [], usd: 0 };
 
-    const totalOriginal = monto + adicionales.reduce((acc, e) => acc + e.amount, 0);
-    const amountUsd = round4(toUsd(totalOriginal, Number(actual.exchangeRate) || 1, actual.currency));
+    const amountUsd = round4(toUsd(monto, tasa, actual.currency) + adicionalesUsd);
 
     const expense = await prisma.$transaction(async (tx) => {
       await tx.expense.update({

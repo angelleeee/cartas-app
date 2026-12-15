@@ -6,7 +6,7 @@ import type { Currency } from "../api/types";
 import { TopBar } from "../components/TopBar";
 import { StatCard } from "../components/StatCard";
 import { Modal } from "../components/Modal";
-import { CURRENCY_SYMBOL, fechaCorta, montoCorto } from "../format";
+import { CURRENCY_SYMBOL, fechaCorta, montoConAdicionales, montoCorto } from "../format";
 
 // Cada envío marítimo (barco) es como un pedido o una tanda: se le suman las
 // compras que viajan en él y se le anotan sus gastos (flete, embalaje,
@@ -77,7 +77,7 @@ interface GastoDelEnvio {
   currency: Currency;
   amountUsd: number;
   date: string;
-  extras: { id: string; description: string | null; amount: number }[];
+  extras: { id: string; description: string | null; amount: number; currency: Currency | null }[];
 }
 
 interface EnvioDetalle extends Omit<EnvioRow, "resumen"> {
@@ -677,7 +677,6 @@ function GastosDelEnvio({
               </tr>
             )}
             {envio.gastos.map((g) => {
-              const extras = g.extras.reduce((a, x) => a + Number(x.amount), 0);
               return (
                 <tr key={g.id} className="border-b border-border last:border-0">
                   <td className="px-3 py-2 whitespace-nowrap">{fechaCorta(g.date)}</td>
@@ -686,13 +685,13 @@ function GastosDelEnvio({
                     {g.description ?? "—"}
                     {g.extras.map((x) => (
                       <div key={x.id} className="text-xs">
-                        + {x.description ?? "adicional"}: {CURRENCY_SYMBOL[g.currency]} {montoCorto(Number(x.amount))}
+                        + {x.description ?? "adicional"}: {CURRENCY_SYMBOL[x.currency ?? g.currency]} {montoCorto(Number(x.amount))}
                       </div>
                     ))}
                   </td>
                   <td className="px-3 py-2 text-right whitespace-nowrap">
-                    {CURRENCY_SYMBOL[g.currency]} {montoCorto(Number(g.amount) + extras)}
-                    {g.currency !== "USD" && (
+                    {montoConAdicionales(Number(g.amount), g.currency, g.extras)}
+                    {(g.currency !== "USD" || g.extras.some((x) => (x.currency ?? g.currency) !== "USD")) && (
                       <div className="text-xs text-ink-muted">≈ {usd(Number(g.amountUsd))}</div>
                     )}
                   </td>
