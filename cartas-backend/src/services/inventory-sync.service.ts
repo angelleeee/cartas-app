@@ -34,23 +34,29 @@ export const PURCHASE_STATUS_FOR: Partial<Record<ProductStatus, PurchaseItemStat
   VENDIDO: PurchaseItemStatus.VENDIDO,
 };
 
+/** Lo que hace falta de un producto para derivar su estado. */
+const INCLUDE_PARA_ESTADO = {
+  purchaseItems: { include: { purchase: { select: { date: true } } } },
+  saleItems: { include: { sale: { select: { status: true } } } },
+} satisfies Prisma.ProductInclude;
+
+export interface ProductoParaEstado {
+  status: ProductStatus;
+  quantity: number;
+  purchaseItems: { status: PurchaseItemStatus; quantity: number; purchase: { date: Date } }[];
+  saleItems: { quantity: number; sale: { status: string } }[];
+}
+
 /**
- * Recalcula el estado (y la cantidad, si se pide) del producto en inventario
- * a partir de su compra y sus ventas:
+ * El estado (y la cantidad, si se pide) que le corresponde a un producto según
+ * su compra y sus ventas:
  * - venta pendiente de pago -> RESERVADO
  * - sin stock y con venta cobrada -> VENDIDO
  * - si no, el estado que corresponde a la compra más reciente.
- * Los productos cargados a mano (sin compra) no se tocan.
+ * null si se cargó a mano (sin compra): esos no se tocan.
  */
-export async function syncProductFromPurchase(tx: Tx, productId: string, opts: { quantity?: boolean } = {}) {
-  const product = await tx.product.findUnique({
-    where: { id: productId },
-    include: {
-      purchaseItems: { include: { purchase: { select: { date: true } } } },
-      saleItems: { include: { sale: { select: { status: true } } } },
-    },
-  });
-  if (!product || product.purchaseItems.length === 0) return;
+export function estadoDerivado(product: ProductoParaEstado, opts: { quantity?: boolean } = {}) {
+  if (product.purchaseItems.length === 0) return null;
 
   const vendidas = product.saleItems
     .filter((s) => s.sale.status !== "PENDIENTE")
@@ -68,9 +74,38 @@ export async function syncProductFromPurchase(tx: Tx, productId: string, opts: {
   if (reservadas > 0 && reservadas >= quantity) status = ProductStatus.RESERVADO;
   else if (vendidas > 0 && quantity <= 0) status = ProductStatus.VENDIDO;
   else status = PRODUCT_STATUS_FOR[latest.status];
+  return { status, quantity };
+}
 
-  if (status !== product.status || quantity !== product.quantity) {
-    await tx.product.update({ where: { id: productId }, data: { status, quantity } });
+/** Recalcula el estado del producto en inventario a partir de su compra y sus ventas. */
+export async function syncProductFromPurchase(tx: Tx, productId: string, opts: { quantity?: boolean } = {}) {
+  const product = await tx.product.findUnique({ where: { id: productId }, include: INCLUDE_PARA_ESTADO });
+  if (!product) return;
+  const nuevo = estadoDerivado(product, opts);
+  if (nuevo && (nuevo.status !== product.status || nuevo.quantity !== product.quantity)) {
+    await tx.product.update({ where: { id: productId }, data: nuevo });
+  }
+}
+
+/**
+ * Lo mismo que syncProductFromPurchase para muchos productos a la vez (un lote
+ * entero): una consulta para leerlos y una actualización por cada estado
+ * nuevo, en vez de dos o tres consultas por carta.
+ */
+export async function syncProductsFromPurchase(tx: Tx, productIds: string[]) {
+  if (productIds.length === 0) return;
+  const products = await tx.product.findMany({
+    where: { id: { in: [...new Set(productIds)] } },
+    include: INCLUDE_PARA_ESTADO,
+  });
+  const porEstado = new Map<ProductStatus, string[]>();
+  for (const p of products) {
+    const nuevo = estadoDerivado(p);
+    if (!nuevo || nuevo.status === p.status) continue;
+    porEstado.set(nuevo.status, [...(porEstado.get(nuevo.status) ?? []), p.id]);
+  }
+  for (const [status, ids] of porEstado) {
+    await tx.product.updateMany({ where: { id: { in: ids } }, data: { status } });
   }
 }
 

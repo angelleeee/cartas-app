@@ -497,11 +497,16 @@ export function Compras() {
     if (status === lote.status) return;
     setError(null);
     setMarcandoLote(lote.id);
+    // El botón cambia al toque; si el servidor da error, vuelve a como estaba.
+    const conEstado = (s: EstadoLlegadaLote | PurchaseRow["status"]) =>
+      setLotes((ls) => ls.map((l) => (l.id === lote.id ? { ...l, status: s } : l)));
+    conEstado(status);
     try {
       await api.put(`/purchases/${lote.id}/status`, { status });
       loadPurchases();
       avisar(`«${lote.lotName || "Lote"}»: ${STATUS_LABELS[status].toLowerCase()}`);
     } catch (err: any) {
+      conEstado(lote.status);
       setError(err.message);
     } finally {
       setMarcandoLote(null);

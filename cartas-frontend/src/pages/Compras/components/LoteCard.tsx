@@ -149,7 +149,7 @@ export function LoteCard({
                 lote.status === l.value ? `${l.activo} font-medium` : "bg-surface text-ink-muted border-border hover:text-ink"
               }`}
             >
-              {marcando && lote.status !== l.value ? "…" : l.label}
+              {l.label}
             </button>
           ))}
         </div>

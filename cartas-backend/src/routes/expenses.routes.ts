@@ -5,7 +5,7 @@ import { ajustarPagina, leerPagina, paginado, pidePagina } from "../lib/paginaci
 import { toUsd, round4 } from "../services/currency.service";
 import { Currency, ExpenseCategory, Prisma } from "@prisma/client";
 import { divisorLote, repartirGasto, seleccionDeGasto } from "../services/lots.service";
-import { ESTADOS_LLEGADA, TX_MARCAR, esEstadoDeLlegada, marcarCompra, marcarItem } from "../services/status.service";
+import { ESTADOS_LLEGADA, TX_MARCAR, esEstadoDeLlegada, marcarCompra, marcarItems } from "../services/status.service";
 import { ES_MARITIMO, repartirEnvioMaritimo } from "../services/maritimo.service";
 
 export const expensesRouter = Router();
@@ -472,8 +472,10 @@ expensesRouter.put(
     const cambiosLotes = lotes.filter((l) => lotesDelEnvio.has(l.purchaseId));
 
     await prisma.$transaction(async (tx) => {
-      for (const c of cambios) {
-        await marcarItem(tx, c.itemId, c.status as any, "Llegada marcada desde Gastos");
+      // Las cartas sueltas, en bloque por estado (llegó / no llegó / en camino).
+      for (const estado of ESTADOS_LLEGADA) {
+        const ids = cambios.filter((c) => c.status === estado).map((c) => c.itemId);
+        await marcarItems(tx, ids, estado, "Llegada marcada desde Gastos");
       }
       for (const l of cambiosLotes) {
         await marcarCompra(tx, l.purchaseId, l.status as any, "Llegada marcada desde Gastos");

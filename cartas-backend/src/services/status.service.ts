@@ -1,11 +1,10 @@
 import { Prisma, PurchaseItemStatus } from "@prisma/client";
-import { syncProductFromPurchase } from "./inventory-sync.service";
+import { syncProductFromPurchase, syncProductsFromPurchase } from "./inventory-sync.service";
 
 type Tx = Prisma.TransactionClient;
 
-// Marcar un lote entero recorre carta por carta (historial + inventario): con
-// 50 o más cartas se pasa de los 5 s que Prisma da por defecto a una
-// transacción, y se cancelaba sin cambiar nada.
+// Marcar un envío grande toca cientos de cartas (historial + inventario): por
+// las dudas se da más que los 5 s que Prisma da por defecto a una transacción.
 export const TX_MARCAR = { timeout: 60_000, maxWait: 10_000 };
 
 /**
@@ -49,6 +48,19 @@ export async function marcarCompra(
     where: { purchaseId, status: { not: PurchaseItemStatus.VENDIDO } },
     select: { id: true },
   });
-  for (const item of items) await marcarItem(tx, item.id, status, detail);
+  await marcarItems(tx, items.map((i) => i.id), status, detail);
   return items.length;
+}
+
+/**
+ * Lo mismo que marcarItem para muchas cartas a la vez, en bloque: con un lote
+ * de 300 cartas son unas pocas consultas en vez de más de mil (antes se
+ * recorría carta por carta y tardaba varios segundos).
+ */
+export async function marcarItems(tx: Tx, itemIds: string[], status: PurchaseItemStatus, detail: string | null = null) {
+  if (itemIds.length === 0) return;
+  await tx.purchaseItem.updateMany({ where: { id: { in: itemIds } }, data: { status } });
+  const items = await tx.purchaseItem.findMany({ where: { id: { in: itemIds } }, select: { productId: true } });
+  await tx.productHistory.createMany({ data: items.map((i) => ({ productId: i.productId, event: status, detail })) });
+  await syncProductsFromPurchase(tx, items.map((i) => i.productId));
 }
