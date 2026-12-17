@@ -108,27 +108,23 @@ describe("envío forzado: POR_VALOR / POR_PESO", () => {
 });
 
 describe("redondeo del reparto de un envío", () => {
-  // BUG: cada parte se redondea por su cuenta a 4 decimales y nadie absorbe la
-  // diferencia, así que la suma no siempre da el total del envío.
-  // Ej: 10 USD entre 3 cartas -> 3.3333 × 3 = 9.9999 (se pierde 0.0001).
-  // Queda marcado como `todo` (se informa, no rompe `npm test`) hasta decidir
-  // el arreglo; repartirProporcional (sales.service) ya lo resuelve bien.
+  // Cada parte va a 4 decimales y la última carta absorbe el redondeo: la
+  // suma da exactamente el total (antes, 10 USD entre 3 cartas sumaban 9.9999).
   const casos: [ItemDeEnvio[], Exclude<DistributionMethod, "MANUAL">, number][] = [
     [[item("a", 1), item("b", 1), item("c", 1)], DistributionMethod.POR_CANTIDAD, 10],
     [[item("a", 1, 3), item("b", 1, 3), item("c", 1, 3)], DistributionMethod.POR_VALOR, 1],
     [[item("a", 1, 0, 7), item("b", 1, 0, 7), item("c", 1, 0, 7)], DistributionMethod.POR_PESO, 20],
+    [[item("a", 2), item("b", 5), item("c", 1), item("d", 3)], DistributionMethod.POR_CANTIDAD, 17.3333],
   ];
   for (const [items, method, total] of casos) {
-    it(`${method}: ${total} USD entre ${items.length} cartas suma exactamente ${total}`, { todo: "BUG: se pierde el redondeo" }, () => {
+    it(`${method}: ${total} USD entre ${items.length} cartas suma exactamente ${total}`, () => {
       assert.equal(suma(repartir(items, method, total)!), total);
     });
   }
 
-  it("la diferencia nunca pasa de medio diezmilésimo por carta", () => {
-    for (const [items, method, total] of casos) {
-      const partes = repartir(items, method, total)!;
-      assert.ok(Math.abs(suma(partes) - total) <= 0.00005 * partes.length + 1e-9);
-    }
+  it("la última carta absorbe el redondeo, las demás quedan iguales", () => {
+    const partes = repartir([item("a", 1), item("b", 1), item("c", 1)], DistributionMethod.POR_CANTIDAD, 10)!;
+    assert.deepEqual(partes.map((p) => p.assignedCostUsd), [3.3333, 3.3333, 3.3334]);
   });
 });
 

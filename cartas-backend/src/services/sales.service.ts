@@ -150,30 +150,6 @@ export function gananciaDeVenta(unitPriceUsd: number, costRealUsd: number) {
 }
 
 /**
- * Reparte un monto entre varias cartas en proporción a lo que costó cada una:
- * la que salió más cara se lleva más parte del precio de venta, así la
- * ganancia de cada carta queda realista. Sin costos (o todos en 0) se divide
- * por partes iguales.
- *
- * Trabaja con los 4 decimales que guarda la base, no con centavos: el precio
- * de una venta de una sola carta queda EXACTO como se cargó. Cuando son
- * varias, la última absorbe la diferencia, así la suma da exactamente el total
- * (un total que no se puede partir justo, como 10 entre 3, no se pierde).
- */
-export function repartirProporcional(pesos: number[], total: number): number[] {
-  if (pesos.length === 0) return [];
-  if (pesos.length === 1) return [round4(total)];
-  const suma = pesos.reduce((a, p) => a + (p > 0 ? p : 0), 0);
-  const partes = pesos.map((peso) => {
-    const parte = suma > 0 ? (total * (peso > 0 ? peso : 0)) / suma : total / pesos.length;
-    return Math.floor(parte * 10000) / 10000;
-  });
-  const repartido = partes.reduce((a, p) => a + p, 0);
-  partes[partes.length - 1] = round4(partes[partes.length - 1] + (total - repartido));
-  return partes;
-}
-
-/**
  * Resuelve a quién se le vendió: el cliente elegido, uno que ya exista con
  * ese nombre, o uno nuevo creado al vuelo. A un cliente bloqueado no se le
  * puede reservar nada hasta desbloquearlo desde Clientes.

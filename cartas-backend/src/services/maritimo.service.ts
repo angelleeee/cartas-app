@@ -1,6 +1,6 @@
 import { Prisma, ShipmentMode, ShipmentType } from "@prisma/client";
-import { round4, toUsd } from "./currency.service";
-import { divisorLote } from "./lots.service";
+import { toUsd } from "./currency.service";
+import { divisorLote, repartirEnvioEntreCartas } from "./lots.service";
 
 type Tx = Prisma.TransactionClient;
 
@@ -36,14 +36,10 @@ export async function repartirEnvioMaritimo(tx: Tx, shipmentId: string) {
 
   for (const e of expenses) {
     await tx.expenseDistribution.deleteMany({ where: { expenseId: e.id } });
-    if (e.isPersonal || peso.size === 0 || pesoTotal === 0) continue;
-    await tx.expenseDistribution.createMany({
-      data: [...peso].map(([productId, w]) => ({
-        expenseId: e.id,
-        productId,
-        assignedCostUsd: round4((w / pesoTotal) * Number(e.amountUsd)),
-      })),
-    });
+    if (e.isPersonal) continue;
+    const partes = repartirEnvioEntreCartas(peso, pesoTotal, Number(e.amountUsd));
+    if (partes.length === 0) continue;
+    await tx.expenseDistribution.createMany({ data: partes.map((p) => ({ expenseId: e.id, ...p })) });
   }
   return { cartas: pesoTotal };
 }

@@ -1,9 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { toUsd } from "./currency.service";
+import { repartirProporcional, toUsd } from "./currency.service";
 import { sumarCostoReal } from "./distribution.service";
-import { gananciaDeVenta, repartirProporcional } from "./sales.service";
+import { gananciaDeVenta } from "./sales.service";
 
 /**
  * Lo que se congela en una venta: el costo real del momento

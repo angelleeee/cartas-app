@@ -1,5 +1,5 @@
 import { ExpenseCategory, Prisma } from "@prisma/client";
-import { round4, toUsd } from "./currency.service";
+import { repartirProporcional, round4, toUsd } from "./currency.service";
 import { httpError } from "../middleware/errorHandler";
 import { repartirEnvioMaritimo } from "./maritimo.service";
 
@@ -10,6 +10,21 @@ type Tx = Prisma.TransactionClient;
  * lleguen o no todas. Solo si un lote viejo no la tiene, las cargadas.
  */
 export const divisorLote = (cargadas: number, cantidad: number | null) => cantidad ?? cargadas;
+
+/**
+ * Reparte un envío (o un gasto del barco) entre las cartas cargadas, según su
+ * cantidad. `pesoTotal` cuenta los lotes enteros por su cantidad comprada,
+ * aunque falten cartas: la parte de las que no están cargadas queda sin
+ * asignar. Lo que sí se asigna suma exacto (la última carta absorbe el
+ * redondeo); con todo cargado, exactamente `totalUsd`.
+ */
+export function repartirEnvioEntreCartas(peso: Map<string, number>, pesoTotal: number, totalUsd: number) {
+  if (peso.size === 0 || pesoTotal <= 0) return [];
+  const pesoCargado = [...peso.values()].reduce((a, w) => a + w, 0);
+  const aRepartir = pesoCargado === pesoTotal ? totalUsd : round4((totalUsd * pesoCargado) / pesoTotal);
+  const partes = repartirProporcional([...peso.values()], aRepartir);
+  return [...peso.keys()].map((productId, idx) => ({ productId, assignedCostUsd: partes[idx] }));
+}
 
 /**
  * La cuenta de repartirLote: precio por carta = total / cantidad comprada,
@@ -216,14 +231,9 @@ export async function repartirGasto(tx: Tx, expenseId: string, sel: { productIds
   if (lotes.length > 0) {
     await tx.expenseLot.createMany({ data: lotes.map((l) => ({ expenseId, purchaseId: l.id })) });
   }
-  if (peso.size > 0 && pesoTotal > 0) {
-    await tx.expenseDistribution.createMany({
-      data: [...peso].map(([productId, w]) => ({
-        expenseId,
-        productId,
-        assignedCostUsd: round4((w / pesoTotal) * totalUsd),
-      })),
-    });
+  const partes = repartirEnvioEntreCartas(peso, pesoTotal, totalUsd);
+  if (partes.length > 0) {
+    await tx.expenseDistribution.createMany({ data: partes.map((p) => ({ expenseId, ...p })) });
   }
   return {
     cartas: sueltas.length,

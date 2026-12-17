@@ -1,6 +1,6 @@
 import { prisma } from "../lib/prisma";
 import { DistributionMethod, ShipmentType } from "@prisma/client";
-import { toUsd, round4 } from "./currency.service";
+import { repartirProporcional, toUsd, round4 } from "./currency.service";
 import { httpError } from "../middleware/errorHandler";
 
 /**
@@ -71,16 +71,15 @@ export function pesosDeEnvio(items: ItemDeEnvio[], method: Exclude<DistributionM
 }
 
 /**
- * Reparte `totalUsd` en proporción a los pesos, redondeando cada parte a 4
- * decimales. Devuelve null si el peso total es 0 (no hay cómo repartir).
+ * Reparte `totalUsd` en proporción a los pesos, a 4 decimales; la última
+ * carta absorbe el redondeo, así la suma da exactamente el total. Devuelve
+ * null si el peso total es 0 (no hay cómo repartir).
  */
 export function repartirPorPesos(weights: { productId: string; weight: number }[], totalUsd: number) {
   const totalWeight = weights.reduce((acc, w) => acc + w.weight, 0);
   if (totalWeight === 0) return null;
-  return weights.map((w) => ({
-    productId: w.productId,
-    assignedCostUsd: round4((w.weight / totalWeight) * totalUsd),
-  }));
+  const partes = repartirProporcional(weights.map((w) => w.weight), totalUsd);
+  return weights.map((w, idx) => ({ productId: w.productId, assignedCostUsd: partes[idx] }));
 }
 
 /**

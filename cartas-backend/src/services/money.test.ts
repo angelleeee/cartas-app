@@ -1,9 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { round2, round4, toUsd } from "./currency.service";
+import { repartirProporcional, round2, round4, toUsd } from "./currency.service";
 import { divisorLote } from "./lots.service";
-import { repartirProporcional } from "./sales.service";
 
 /**
  * Tests de la plata: las funciones puras que deciden cuánto costó cada carta
