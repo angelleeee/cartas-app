@@ -20,6 +20,8 @@ API REST en Node + TypeScript + Express + Prisma (PostgreSQL). La puesta en marc
 | `DATABASE_URL` | Conexión a PostgreSQL |
 | `PORT` | Puerto de la API (4000 por defecto) |
 | `GOOGLE_SCRIPT_URL` | Opcional, para exportar a Google Sheets |
+| `APP_PASSWORD` | Obligatoria: la clave para entrar |
+| `AUTH_SECRET` | Opcional: secreto para firmar las sesiones (si falta, sale de `APP_PASSWORD`) |
 
 ## Estructura
 
@@ -27,10 +29,11 @@ API REST en Node + TypeScript + Express + Prisma (PostgreSQL). La puesta en marc
 prisma/                esquema y migraciones
 google-apps-script/    Exportar.gs: el script que arma las planillas de Google Sheets
 src/
-  server.ts            app Express: monta un router por sección
+  server.ts            lee .env, exige APP_PASSWORD y levanta la API
+  app.ts               crearApp(): la app Express con el login y un router por sección
   routes/              un router por sección (*.routes.ts)
   services/            reglas del negocio, con sus tests al lado (*.test.ts)
-  lib/                 prisma.ts (cliente único), paginacion.ts, mes.ts (rango UTC de un mes),
+  lib/                 auth.ts (tokens de sesión y límite de intentos), prisma.ts (cliente único), paginacion.ts, mes.ts (rango UTC de un mes),
                        cardhobby.ts (ID de vendedor de Card Hobby)
   middleware/          errorHandler.ts: httpError, asyncHandler y traducción de errores de Prisma
 ```
@@ -57,7 +60,7 @@ Servicios:
 
 ## Rutas
 
-Montadas en `src/server.ts`, sin prefijo `/api` (ese lo agrega el proxy del frontend). La API no tiene autenticación.
+Montadas en `src/app.ts`, sin prefijo `/api` (ese lo agrega el proxy del frontend). Todas piden `Authorization: Bearer <token>`, salvo `/health` y `/auth/login`.
 
 | Prefijo | Endpoints |
 |---|---|
@@ -75,6 +78,7 @@ Montadas en `src/server.ts`, sin prefijo `/api` (ese lo agrega el proxy del fron
 | `/stats` | `GET /` |
 | `/export` | `GET /sheets` · `POST /inventario` |
 | `/wishes` | `GET /` · `POST /` · `GET /matches` · `POST /check` · `DELETE /:id` |
+| `/auth` | `POST /login` · `GET /me` |
 | `/health` | `GET` (responde `{ ok: true }`) |
 
 ### Listas paginadas

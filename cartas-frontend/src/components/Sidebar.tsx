@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { NavLink } from "react-router-dom";
+import { cerrarSesion } from "../api/client";
 import { Icono, type NombreIcono } from "./Iconos";
 
 type Item = { to: string; label: string; icono: NombreIcono; end?: boolean };
@@ -87,6 +88,14 @@ export function Sidebar() {
             </div>
           ))}
         </nav>
+        <div className="px-2 py-3 border-t border-white/10">
+          <button
+            onClick={cerrarSesion}
+            className="w-full text-left px-3 py-2.5 md:py-2 rounded-md text-sm text-white/70 hover:bg-white/5 hover:text-white"
+          >
+            Cerrar sesión
+          </button>
+        </div>
       </aside>
     </>
   );

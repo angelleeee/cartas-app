@@ -20,7 +20,7 @@ src/
   index.css           variables de color y capa base de Tailwind
   api/                cliente HTTP (client.ts), tipos (types.ts) y cotizaciones (tasas.ts)
   pages/              una por sección: Dashboard, Estadisticas, Inventario, Ventas,
-                      EnviosMaritimos, Vendedores, Clientes
+                      EnviosMaritimos, Vendedores, Clientes, y Login (la pantalla de entrada)
     Compras/          index.tsx (la página), tipos, constantes, helpers (cartas, lotes,
                       borrador), hooks/ y components/ (tabla, tarjeta de lote, modales)
     Gastos/           index.tsx (la página), tipos, constantes, helpers, adicionales y
@@ -41,7 +41,7 @@ Lo que estaba en la lista de pendientes, según el código actual:
 | Importador de Excel | **Pendiente.** No hay importación de planillas; lo que existe es «Importar checklist» en Compras, que toma una lista pegada como texto. |
 | Buscador global | **Pendiente.** Cada página tiene sus propios filtros (Inventario busca por varios datos, sin importar tildes), pero no hay una búsqueda de toda la app. |
 | Reportes | **Hecho en parte.** Estadísticas (ganancia y gastos por mes, filtrable por categoría), los paneles del Dashboard y la exportación del inventario de un mes a Google Sheets. No hay reportes descargables (PDF o Excel). |
-| Autenticación | **Pendiente.** No hay login: la API responde a cualquiera que llegue al puerto 4000. |
+| Autenticación | **Hecho.** Pantalla de entrada con una clave (`pages/Login.tsx`); el token se guarda en el navegador y `api/client.ts` lo manda en cada pedido. Si vence, vuelve a pedir la clave. |
 
 ## Convenciones
 

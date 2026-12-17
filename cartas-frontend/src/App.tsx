@@ -1,4 +1,7 @@
+import { useEffect, useState } from "react";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { haySesion, SESION_CERRADA } from "./api/client";
+import { Login } from "./pages/Login";
 import { Sidebar } from "./components/Sidebar";
 import { Dashboard } from "./pages/Dashboard";
 import { Estadisticas } from "./pages/Estadisticas";
@@ -11,6 +14,17 @@ import { Vendedores } from "./pages/Vendedores";
 import { Clientes } from "./pages/Clientes";
 
 export default function App() {
+  // Sin sesión se muestra solo la pantalla de entrada. Si la API rechaza el
+  // token (venció), el cliente avisa con SESION_CERRADA y se vuelve acá.
+  const [conSesion, setConSesion] = useState(haySesion);
+  useEffect(() => {
+    const salir = () => setConSesion(false);
+    window.addEventListener(SESION_CERRADA, salir);
+    return () => window.removeEventListener(SESION_CERRADA, salir);
+  }, []);
+
+  if (!conSesion) return <Login onEntrar={() => setConSesion(true)} />;
+
   return (
     <BrowserRouter>
       <div className="md:flex min-h-screen">

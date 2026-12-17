@@ -55,6 +55,8 @@ Van en `cartas-backend/.env` (el modelo es `.env.example`). El frontend no usa n
 |---|---|
 | `DATABASE_URL` | Conexión a PostgreSQL. Con el contenedor de arriba: `postgresql://postgres:TU_CLAVE@localhost:5432/cartas_db?schema=public` |
 | `PORT` | Puerto de la API (4000 si no se pone) |
+| `APP_PASSWORD` | **Obligatoria.** La clave para entrar a la app. Sin ella la API no arranca |
+| `AUTH_SECRET` | Opcional: secreto para firmar las sesiones. Si falta, se deriva de `APP_PASSWORD` |
 | `GOOGLE_SCRIPT_URL` | Opcional: URL del Apps Script para exportar a Google Sheets (ver más abajo) |
 
 ## Qué hace cada página
@@ -93,7 +95,14 @@ El backend (`cartas-backend/src/server.ts`) expone un router por sección, sin p
 | `/dashboard` | Datos del Dashboard |
 | `/stats` | Estadísticas por mes |
 | `/export` | Exportación a Google Sheets |
+| `/auth` | Login: `POST /auth/login` con la clave devuelve el token de sesión |
 | `/health` | Chequeo de que la API está viva |
+
+### Login
+
+La app pide una sola clave, `APP_PASSWORD`. Al entrar, la API entrega un token firmado que vale 30 días y el navegador lo manda en cada pedido; sin token, todo salvo `/health` y `/auth/login` responde 401. Después de 10 intentos fallidos desde una misma IP, el login se frena 15 minutos. «Cerrar sesión», al pie del menú, borra el token de ese navegador; cambiar `APP_PASSWORD` cierra las sesiones de todos.
+
+Para usarla desde el celular fuera de tu casa, la conexión tiene que ir cifrada (por ejemplo con Tailscale o detrás de HTTPS): la clave y el token viajan en cada pedido.
 
 ## Cómo funcionan las cosas
 

@@ -1,48 +1,17 @@
 import "dotenv/config";
-import express from "express";
-import cors from "cors";
-import compression from "compression";
-import { errorHandler } from "./middleware/errorHandler";
+import { crearApp } from "./app";
+import { secretoDeFirma } from "./lib/auth";
 
-import { productsRouter } from "./routes/products.routes";
-import { sellersRouter } from "./routes/sellers.routes";
-import { customersRouter } from "./routes/customers.routes";
-import { purchasesRouter } from "./routes/purchases.routes";
-import { ordersRouter } from "./routes/orders.routes";
-import { shipmentsRouter } from "./routes/shipments.routes";
-import { expensesRouter } from "./routes/expenses.routes";
-import { salesRouter } from "./routes/sales.routes";
-import { dashboardRouter } from "./routes/dashboard.routes";
-import { exchangeRouter } from "./routes/exchange.routes";
-import { checklistsRouter } from "./routes/checklists.routes";
-import { statsRouter } from "./routes/stats.routes";
-import { exportRouter } from "./routes/export.routes";
-import { wishesRouter } from "./routes/wishes.routes";
+// Sin clave la API no arranca: quedaría abierta a cualquiera que llegue al puerto.
+const clave = process.env.APP_PASSWORD;
+if (!clave) {
+  console.error(
+    "Falta APP_PASSWORD en cartas-backend/.env: es la clave para entrar a la app. Agregala y volvé a levantar la API."
+  );
+  process.exit(1);
+}
 
-const app = express();
-app.use(cors());
-// Las listas (sobre todo Inventario) viajan comprimidas: ~10 veces menos datos.
-app.use(compression());
-app.use(express.json());
-
-app.use("/products", productsRouter);
-app.use("/sellers", sellersRouter);
-app.use("/customers", customersRouter);
-app.use("/purchases", purchasesRouter);
-app.use("/orders", ordersRouter);
-app.use("/shipments", shipmentsRouter);
-app.use("/expenses", expensesRouter);
-app.use("/sales", salesRouter);
-app.use("/dashboard", dashboardRouter);
-app.use("/exchange-rate", exchangeRouter);
-app.use("/checklists", checklistsRouter);
-app.use("/stats", statsRouter);
-app.use("/export", exportRouter);
-app.use("/wishes", wishesRouter);
-
-app.get("/health", (_req, res) => res.json({ ok: true }));
-
-app.use(errorHandler);
+const app = crearApp({ clave, secreto: secretoDeFirma(clave, process.env.AUTH_SECRET) });
 
 const PORT = process.env.PORT ?? 4000;
 app.listen(PORT, () => console.log(`API corriendo en http://localhost:${PORT}`));
