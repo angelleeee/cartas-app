@@ -54,8 +54,7 @@ export async function crearVenta(input: CrearVentaInput) {
       }
 
       const unitPriceUsd = toUsd(item.unitPriceOriginal, input.exchangeRate ?? 1, input.currency);
-      const profitUsd = round4(unitPriceUsd - costos[idx]);
-      const marginPct = unitPriceUsd > 0 ? round2((profitUsd / unitPriceUsd) * 100) : 0;
+      const { profitUsd, marginPct } = gananciaDeVenta(unitPriceUsd, costos[idx]);
 
       await tx.saleItem.create({
         data: {
@@ -138,6 +137,16 @@ export async function cancelarVenta(tx: Prisma.TransactionClient, saleId: string
     // Si su compra ya se había eliminado, la carta sale del inventario.
     if (!(await removeIfOrphan(tx, productId))) await syncProductFromPurchase(tx, productId);
   }
+}
+
+/**
+ * Lo que queda congelado en una línea de venta: ganancia por unidad (precio -
+ * costo real) y margen sobre el precio. Precio 0 = margen 0.
+ */
+export function gananciaDeVenta(unitPriceUsd: number, costRealUsd: number) {
+  const profitUsd = round4(unitPriceUsd - costRealUsd);
+  const marginPct = unitPriceUsd > 0 ? round2((profitUsd / unitPriceUsd) * 100) : 0;
+  return { profitUsd, marginPct };
 }
 
 /**

@@ -31,6 +31,59 @@ async function getShipmentItems(shipmentId: string) {
 }
 
 /**
+ * Costo total de un envío en USD: envío + otros costos, con el tipo de cambio
+ * del envío. Sin tipo de cambio se toma 1.
+ */
+export function costoTotalEnvioUsd(envio: {
+  shippingCost: number;
+  otherCosts: number;
+  exchangeRate: number | null;
+  currency: "USD" | "ARS" | "CNY";
+}) {
+  const rate = envio.exchangeRate ?? 1;
+  return round4(toUsd(envio.shippingCost, rate, envio.currency) + toUsd(envio.otherCosts, rate, envio.currency));
+}
+
+export interface ItemDeEnvio {
+  productId: string;
+  quantity: number;
+  unitPriceUsd: number;
+  weightGrams: number | null;
+}
+
+/**
+ * Cuánto "pesa" cada carta en el reparto de un envío, según el método
+ * (POR_CANTIDAD, POR_VALOR o POR_PESO; MANUAL no usa pesos).
+ */
+export function pesosDeEnvio(items: ItemDeEnvio[], method: Exclude<DistributionMethod, "MANUAL">) {
+  const porCantidad = () => items.map((i) => ({ productId: i.productId, weight: i.quantity }));
+  switch (method) {
+    case DistributionMethod.POR_CANTIDAD:
+      return porCantidad();
+    case DistributionMethod.POR_VALOR:
+      return items.map((i) => ({ productId: i.productId, weight: i.quantity * i.unitPriceUsd }));
+    case DistributionMethod.POR_PESO: {
+      const weights = items.map((i) => ({ productId: i.productId, weight: i.quantity * (i.weightGrams ?? 0) }));
+      // Si ningún producto tiene peso cargado, cae a POR_CANTIDAD para no dividir por cero.
+      return weights.every((w) => w.weight === 0) ? porCantidad() : weights;
+    }
+  }
+}
+
+/**
+ * Reparte `totalUsd` en proporción a los pesos, redondeando cada parte a 4
+ * decimales. Devuelve null si el peso total es 0 (no hay cómo repartir).
+ */
+export function repartirPorPesos(weights: { productId: string; weight: number }[], totalUsd: number) {
+  const totalWeight = weights.reduce((acc, w) => acc + w.weight, 0);
+  if (totalWeight === 0) return null;
+  return weights.map((w) => ({
+    productId: w.productId,
+    assignedCostUsd: round4((w.weight / totalWeight) * totalUsd),
+  }));
+}
+
+/**
  * Distribuye el costo de un envío entre los productos que agrupa.
  *
  * Por defecto, según tu proceso real:
@@ -54,68 +107,53 @@ export async function distributeShipmentCost(
   }
 
   const method = opts.method ?? shipment.distributionMethod;
-  const totalCostUsd = round4(
-    toUsd(Number(shipment.shippingCost), shipment.exchangeRate ? Number(shipment.exchangeRate) : 1, shipment.currency) +
-      toUsd(Number(shipment.otherCosts), shipment.exchangeRate ? Number(shipment.exchangeRate) : 1, shipment.currency)
-  );
+  const totalCostUsd = costoTotalEnvioUsd({
+    shippingCost: Number(shipment.shippingCost),
+    otherCosts: Number(shipment.otherCosts),
+    exchangeRate: shipment.exchangeRate ? Number(shipment.exchangeRate) : null,
+    currency: shipment.currency,
+  });
 
   if (items.length === 0) {
     return { distributed: false, reason: "El envío no tiene productos asociados todavía." };
   }
 
-  let weights: { productId: string; weight: number }[] = [];
-
-  switch (method) {
-    case DistributionMethod.POR_CANTIDAD: {
-      weights = items.map((i) => ({ productId: i.productId, weight: i.quantity }));
-      break;
+  if (method === DistributionMethod.MANUAL) {
+    if (!opts.manualAssignments) {
+      throw httpError(400, "Distribución MANUAL requiere manualAssignments: { productId: montoUsd }");
     }
-    case DistributionMethod.POR_VALOR: {
-      weights = items.map((i) => ({ productId: i.productId, weight: i.quantity * Number(i.unitPriceUsd) }));
-      break;
-    }
-    case DistributionMethod.POR_PESO: {
-      weights = items.map((i) => ({
-        productId: i.productId,
-        weight: i.quantity * Number(i.product.weightGrams ?? 0),
-      }));
-      // Si ningún producto tiene peso cargado, cae a POR_CANTIDAD para no dividir por cero.
-      if (weights.every((w) => w.weight === 0)) {
-        weights = items.map((i) => ({ productId: i.productId, weight: i.quantity }));
-      }
-      break;
-    }
-    case DistributionMethod.MANUAL: {
-      if (!opts.manualAssignments) {
-        throw httpError(400, "Distribución MANUAL requiere manualAssignments: { productId: montoUsd }");
-      }
-      const rows = Object.entries(opts.manualAssignments).map(([productId, assignedCostUsd]) => ({
-        shipmentId,
-        productId,
-        method,
-        assignedCostUsd,
-      }));
-      await prisma.$transaction([
-        prisma.shipmentDistribution.deleteMany({ where: { shipmentId } }),
-        ...rows.map((r) =>
-          prisma.shipmentDistribution.create({ data: r })
-        ),
-      ]);
-      return { distributed: true, method, totalCostUsd, rows };
-    }
+    const rows = Object.entries(opts.manualAssignments).map(([productId, assignedCostUsd]) => ({
+      shipmentId,
+      productId,
+      method,
+      assignedCostUsd,
+    }));
+    await prisma.$transaction([
+      prisma.shipmentDistribution.deleteMany({ where: { shipmentId } }),
+      ...rows.map((r) =>
+        prisma.shipmentDistribution.create({ data: r })
+      ),
+    ]);
+    return { distributed: true, method, totalCostUsd, rows };
   }
 
-  const totalWeight = weights.reduce((acc, w) => acc + w.weight, 0);
-  if (totalWeight === 0) {
+  const partes = repartirPorPesos(
+    pesosDeEnvio(
+      items.map((i) => ({
+        productId: i.productId,
+        quantity: i.quantity,
+        unitPriceUsd: Number(i.unitPriceUsd),
+        weightGrams: i.product.weightGrams == null ? null : Number(i.product.weightGrams),
+      })),
+      method
+    ),
+    totalCostUsd
+  );
+  if (!partes) {
     return { distributed: false, reason: "No se pudo calcular la distribución (peso total = 0)." };
   }
 
-  const rows = weights.map((w) => ({
-    shipmentId,
-    productId: w.productId,
-    method,
-    assignedCostUsd: round4((w.weight / totalWeight) * totalCostUsd),
-  }));
+  const rows = partes.map((p) => ({ shipmentId, productId: p.productId, method, assignedCostUsd: p.assignedCostUsd }));
 
   await prisma.$transaction([
     prisma.shipmentDistribution.deleteMany({ where: { shipmentId } }),
@@ -141,6 +179,20 @@ export async function calcularCostoReal(productId: string) {
     prisma.expense.findMany({ where: { productId, isPersonal: false } }),
   ]);
 
+  return { productId, ...sumarCostoReal({ purchaseItems, distributions, expenseDistributions, expenses }) };
+}
+
+/**
+ * La cuenta de calcularCostoReal, sin la base: compra + envío repartido +
+ * gastos propios de la carta, y el unitario dividiendo por lo comprado.
+ */
+export function sumarCostoReal(datos: {
+  purchaseItems: { quantity: number; unitPriceUsd: unknown }[];
+  distributions: { assignedCostUsd: unknown }[];
+  expenseDistributions: { assignedCostUsd: unknown }[];
+  expenses: { amountUsd: unknown }[];
+}) {
+  const { purchaseItems, distributions, expenseDistributions, expenses } = datos;
   const compraUsd = purchaseItems.reduce((acc, i) => acc + i.quantity * Number(i.unitPriceUsd), 0);
   // Envío = lo repartido desde Envíos (Shipment) + lo repartido desde un gasto
   // de envío de Card Hobby. Son caminos distintos que no se solapan.
@@ -153,7 +205,6 @@ export async function calcularCostoReal(productId: string) {
   const quantity = purchaseItems.reduce((acc, i) => acc + i.quantity, 0) || 1;
 
   return {
-    productId,
     compraUsd: round4(compraUsd),
     envioUsd: round4(envioUsd),
     gastosUsd: round4(gastosUsd),

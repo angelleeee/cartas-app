@@ -2,7 +2,7 @@ import { Router } from "express";
 import { prisma } from "../lib/prisma";
 import { asyncHandler, httpError } from "../middleware/errorHandler";
 import { ajustarPagina, leerPagina, paginado } from "../lib/paginacion";
-import { cancelarVenta, crearVenta, repartirProporcional, resolverCliente } from "../services/sales.service";
+import { cancelarVenta, crearVenta, gananciaDeVenta, repartirProporcional, resolverCliente } from "../services/sales.service";
 import { cardProductData, type CardInput } from "../services/cards.service";
 import { registerCardChecklist } from "../services/checklist.service";
 import { bloquearCliente } from "../services/customers.service";
@@ -221,8 +221,7 @@ async function cobrarVenta(
   for (const [idx, item] of items.entries()) {
     const costRealUsd = costos[idx];
     const parteUsd = round4(partes[idx] / item.quantity);
-    const profitUsd = round4(parteUsd - costRealUsd);
-    const marginPct = parteUsd > 0 ? round2((profitUsd / parteUsd) * 100) : 0;
+    const { profitUsd, marginPct } = gananciaDeVenta(parteUsd, costRealUsd);
     await tx.saleItem.update({
       where: { id: item.id },
       data: { unitPriceUsd: parteUsd, costRealUsdSnapshot: costRealUsd, profitUsd, marginPct },

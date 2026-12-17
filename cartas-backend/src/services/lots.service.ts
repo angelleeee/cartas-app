@@ -12,6 +12,29 @@ type Tx = Prisma.TransactionClient;
 export const divisorLote = (cargadas: number, cantidad: number | null) => cantidad ?? cargadas;
 
 /**
+ * La cuenta de repartirLote: precio por carta = total / cantidad comprada,
+ * truncado a centavos. `completo` = ya están cargadas todas las compradas
+ * (recién ahí la última carta absorbe la diferencia).
+ */
+export function precioDeLote(total: number, cargadas: number, cantidad: number | null) {
+  const divisor = divisorLote(cargadas, cantidad);
+  return { unit: Math.floor((total / divisor) * 100) / 100, completo: cargadas === divisor };
+}
+
+/**
+ * Lo que paga cada carta cargada de un lote (por su cantidad), en el orden en
+ * que vienen. Con el lote completo la última absorbe la diferencia, así la
+ * suma da lo pagado; si faltan cartas, su parte queda sin asignar.
+ */
+export function totalesDeLote(total: number, cantidades: number[], cantidadComprada: number | null) {
+  const cargadas = cantidades.reduce((a, c) => a + c, 0);
+  const { unit, completo } = precioDeLote(total, cargadas, cantidadComprada);
+  return cantidades.map((c, idx) =>
+    completo && idx === cantidades.length - 1 ? total - unit * (cargadas - c) : unit * c
+  );
+}
+
+/**
  * Reparte el precio del lote entre sus cartas: precio / cantidad comprada.
  * La parte de las cartas que todavía no se cargaron queda sin asignar. Con el
  * lote completo se redondea a centavos y la última carta absorbe la
@@ -26,11 +49,9 @@ export async function repartirLote(tx: Tx, purchaseId: string) {
 
   const cargadas = purchase.items.reduce((acc, i) => acc + i.quantity, 0);
   if (cargadas === 0) return;
-  const divisor = divisorLote(cargadas, purchase.lotQuantity);
   const total = Number(purchase.lotTotalOriginal ?? 0);
   const rate = Number(purchase.exchangeRate);
-  const unit = Math.floor((total / divisor) * 100) / 100;
-  const completo = cargadas === divisor;
+  const { unit, completo } = precioDeLote(total, cargadas, purchase.lotQuantity);
 
   const datos = (itemTotal: number, cantidad: number) => {
     const unitPriceOriginal = round4(itemTotal / cantidad);
@@ -56,7 +77,7 @@ export async function repartirLote(tx: Tx, purchaseId: string) {
   if (ultima) {
     await tx.purchaseItem.update({
       where: { id: ultima.id },
-      data: datos(total - unit * (cargadas - ultima.quantity), ultima.quantity),
+      data: datos(totalesDeLote(total, purchase.items.map((i) => i.quantity), purchase.lotQuantity).at(-1)!, ultima.quantity),
     });
   }
 }
