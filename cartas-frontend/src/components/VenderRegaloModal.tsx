@@ -7,7 +7,8 @@ import { CardFields } from "../pages/Compras/components/CardFields";
 import { esPokemon } from "../pages/Compras/cartas";
 import { useSugerenciasDeCarta } from "../pages/Compras/hooks/useOpcionesDeCarta";
 import type { CardValues } from "../pages/Compras/tipos";
-import { CamposComprador, useComprador } from "./CamposComprador";
+import { CamposComprador } from "./CamposComprador";
+import { useComprador } from "./useComprador";
 import { Modal } from "./Modal";
 
 const CARTA_VACIA: CardValues = {

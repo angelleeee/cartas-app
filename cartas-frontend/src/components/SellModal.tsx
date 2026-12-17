@@ -3,7 +3,8 @@ import { api } from "../api/client";
 import type { Currency, Customer } from "../api/types";
 import { Modal } from "./Modal";
 import { CURRENCY_SYMBOL, fechaCorta, montoCorto } from "../format";
-import { CamposComprador, useComprador } from "./CamposComprador";
+import { CamposComprador } from "./CamposComprador";
+import { useComprador } from "./useComprador";
 
 // Lo necesario para mostrar a qué precio se compró la carta.
 interface ProductDetail {

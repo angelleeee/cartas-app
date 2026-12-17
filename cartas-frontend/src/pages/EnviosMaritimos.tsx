@@ -769,18 +769,21 @@ function AgregarComprasModal({
 }) {
   // Vacío = últimos 90 días.
   const [month, setMonth] = useState("");
-  const [candidatas, setCandidatas] = useState<Candidata[] | null>(null);
+  // Las candidatas se guardan con la consulta de la que salieron: al cambiar
+  // de mes, hasta que lleguen las nuevas no hay ninguna ("Cargando…").
+  const consulta = `/shipments/${envioId}/candidates${month ? `?month=${month}` : ""}`;
+  const [cargadas, setCargadas] = useState<{ consulta: string; lista: Candidata[] } | null>(null);
+  const candidatas = cargadas?.consulta === consulta ? cargadas.lista : null;
   const [elegidas, setElegidas] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    setCandidatas(null);
     api
-      .get<Candidata[]>(`/shipments/${envioId}/candidates${month ? `?month=${month}` : ""}`)
-      .then(setCandidatas)
+      .get<Candidata[]>(consulta)
+      .then((lista) => setCargadas({ consulta, lista }))
       .catch((err) => setError(err.message));
-  }, [envioId, month]);
+  }, [consulta]);
 
   const toggle = (id: string) =>
     setElegidas((s) => {

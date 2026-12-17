@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import type { Currency, Customer, Product } from "../api/types";
 import { Modal } from "./Modal";
-import { CamposComprador, useComprador } from "./CamposComprador";
+import { CamposComprador } from "./CamposComprador";
+import { useComprador } from "./useComprador";
+import { accionDeVenta } from "./accionDeVenta";
 import { CURRENCY_SYMBOL, montoExacto, montoCorto } from "../format";
 
 /** Unidades que quedan sin reservar (una carta: 1; un producto con stock: varias). */
@@ -12,13 +14,6 @@ const disponiblesDe = (c: Product) =>
       (c.saleItems ?? []).filter((v) => v.sale.status === "PENDIENTE").reduce((a, v) => a + (v.quantity ?? 1), 0),
     0
   );
-
-/** «Vender», «Reservar» o las dos, según si las cartas están disponibles. */
-export function accionDeVenta(cards: Product[]) {
-  const sinLlegar = cards.filter((c) => c.status !== "DISPONIBLE").length;
-  if (sinLlegar === 0) return "Vender";
-  return sinLlegar === cards.length ? "Reservar" : "Vender / reservar";
-}
 
 /**
  * Vender varias cartas a un mismo cliente: comprador, moneda y fecha son los
