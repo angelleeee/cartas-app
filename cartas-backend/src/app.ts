@@ -7,7 +7,6 @@ import { productsRouter } from "./routes/products.routes";
 import { sellersRouter } from "./routes/sellers.routes";
 import { customersRouter } from "./routes/customers.routes";
 import { purchasesRouter } from "./routes/purchases.routes";
-import { ordersRouter } from "./routes/orders.routes";
 import { shipmentsRouter } from "./routes/shipments.routes";
 import { expensesRouter } from "./routes/expenses.routes";
 import { salesRouter } from "./routes/sales.routes";
@@ -35,7 +34,6 @@ export function crearApp(auth: ConfigAuth) {
   app.use("/sellers", sellersRouter);
   app.use("/customers", customersRouter);
   app.use("/purchases", purchasesRouter);
-  app.use("/orders", ordersRouter);
   app.use("/shipments", shipmentsRouter);
   app.use("/expenses", expensesRouter);
   app.use("/sales", salesRouter);

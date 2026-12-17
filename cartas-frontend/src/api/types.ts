@@ -79,7 +79,6 @@ export interface Product {
   accessoryType?: string | null;
   category?: string | null;
   description?: string | null;
-  photoUrl?: string | null;
   createdAt: string;
 }
 

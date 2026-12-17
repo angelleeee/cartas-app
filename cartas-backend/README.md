@@ -73,7 +73,6 @@ Montadas en `src/app.ts`, sin prefijo `/api` (ese lo agrega el proxy del fronten
 | `/sellers` | `GET /` · `GET /:id` · `POST /` · `PUT /:id` · `DELETE /:id` |
 | `/customers` | `GET /` · `GET /:id` · `POST /` · `PUT /:id` · `PUT /:id/block` · `PUT /:id/unblock` · `DELETE /:id` |
 | `/purchases` | `GET /` · `GET /items` · `GET /players` · `POST /` · `POST /lots` · `PUT /lots/:id/price` · `PUT /lots/:id/disassemble` · `PUT /lots/:id` · `POST /lots/:id/cards` · `PUT /items/:itemId` · `DELETE /items/:itemId` · `PUT /:id/status` · `PUT /items/:itemId/status` · `DELETE /:id` |
-| `/orders` | `GET /` · `GET /:id` · `POST /` · `PUT /:id` · `DELETE /:id` |
 | `/shipments` | `GET /` · `GET /:id` · `GET /:id/candidates` · `POST /` · `PUT /:id` · `POST /:id/purchases` · `DELETE /:id/purchases/:purchaseId` · `DELETE /:id` · `POST /:id/distribute` |
 | `/expenses` | `GET /` · `POST /` · `GET /:id/distribution-candidates` · `POST /:id/distribute` · `GET /:id/arrivals` · `PUT /:id/arrivals` · `PUT /:id/arrivals/completed` · `PUT /:id` · `PUT /:id/tracking` · `PUT /:id/shipment` · `DELETE /:id` |
 | `/sales` | `POST /quick` · `POST /quick-batch` · `POST /gift` · `GET /regalos` · `PUT /:id/pay` · `POST /pay-batch` · `POST /lot` · `GET /` · `GET /concretadas` · `GET /:id` · `POST /` · `DELETE /:id` · `POST /:id/block-buyer` |

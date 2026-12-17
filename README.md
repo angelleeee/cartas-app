@@ -90,7 +90,6 @@ El backend (`cartas-backend/src/server.ts`) expone un router por sección, sin p
 | `/sellers` | Vendedores |
 | `/customers` | Clientes y bloqueo |
 | `/wishes` | Lista de deseos de clientes |
-| `/orders` | Pedidos que agrupan compras dentro de un envío (hoy el frontend no los usa) |
 | `/checklists` | Checklist de referencia (colecciones, inserts y paralelas) |
 | `/exchange-rate` | Cotizaciones |
 | `/dashboard` | Datos del Dashboard |
