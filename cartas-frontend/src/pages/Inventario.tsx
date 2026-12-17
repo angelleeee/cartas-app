@@ -22,7 +22,7 @@ import { ExportSheetsModal } from "../components/ExportSheetsModal";
 import { VenderLoteModal } from "../components/VenderLoteModal";
 import { PrecioModal, type Precio } from "../components/PrecioModal";
 import { traerTasa } from "../api/tasas";
-import { EditarCartaModal } from "./Compras";
+import { EditarCartaModal } from "./Compras/components/EditarCartaModal";
 import { Paginacion } from "../components/Paginacion";
 import { usePaginacion, type Paginado } from "../usePaginacion";
 import { montoExacto, CURRENCY_SYMBOL, fechaCorta, montoCorto, enPesos } from "../format";

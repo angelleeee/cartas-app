@@ -3,7 +3,10 @@ import { api } from "../api/client";
 import { traerTasa } from "../api/tasas";
 import type { Customer } from "../api/types";
 import { CURRENCY_SYMBOL, montoExacto, pesosAUsd } from "../format";
-import { CardFields, esPokemon, useSugerenciasDeCarta, type CardValues } from "../pages/Compras";
+import { CardFields } from "../pages/Compras/components/CardFields";
+import { esPokemon } from "../pages/Compras/cartas";
+import { useSugerenciasDeCarta } from "../pages/Compras/hooks/useOpcionesDeCarta";
+import type { CardValues } from "../pages/Compras/tipos";
 import { CamposComprador, useComprador } from "./CamposComprador";
 import { Modal } from "./Modal";
 
