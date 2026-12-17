@@ -26,6 +26,39 @@ jobs:
       - run: npm run build
       - run: npm test
 
+  backend-db:
+    name: Backend (tests con base de prueba)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cartas-backend
+    # Base PostgreSQL de prueba, vacía, solo para esta corrida.
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/cartas_test?schema=public
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: cartas-backend/package-lock.json
+      - run: npm ci
+      - run: npx prisma generate
+      # Resetea cartas_test (migraciones desde cero) y corre src/**/*.dbtest.ts.
+      - run: npm run test:db
+
   frontend:
     name: Frontend (build + lint)
     runs-on: ubuntu-latest

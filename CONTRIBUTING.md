@@ -30,6 +30,7 @@ y `main`. Para no esperar a GitHub, se puede correr lo mismo a mano:
 cd cartas-backend
 npm run build
 npm test
+npm run test:db   # necesita TEST_DATABASE_URL en .env (ver README)
 
 cd ../cartas-frontend
 npm run build

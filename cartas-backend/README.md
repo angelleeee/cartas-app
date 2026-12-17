@@ -8,6 +8,7 @@ API REST en Node + TypeScript + Express + Prisma (PostgreSQL). La puesta en marc
 |---|---|
 | `npm run dev` | Levanta la API con recarga automática |
 | `npm test` | Tests (`node:test` + `ts-node`, archivos `src/**/*.test.ts`; no usan la base) |
+| `npm run test:db` | Tests de integración (`src/**/*.dbtest.ts`) contra la base de `TEST_DATABASE_URL`, que se resetea en cada corrida (`scripts/test-db.ts`) |
 | `npm run build` / `npm start` | Compila a `dist/` y la ejecuta |
 | `npx prisma migrate dev --name <nombre>` | Crea una migración después de cambiar el esquema |
 | `npx prisma migrate deploy` | Aplica las migraciones pendientes |
@@ -22,6 +23,7 @@ API REST en Node + TypeScript + Express + Prisma (PostgreSQL). La puesta en marc
 | `GOOGLE_SCRIPT_URL` | Opcional, para exportar a Google Sheets |
 | `APP_PASSWORD` | Obligatoria: la clave para entrar |
 | `AUTH_SECRET` | Opcional: secreto para firmar las sesiones (si falta, sale de `APP_PASSWORD`) |
+| `TEST_DATABASE_URL` | Solo para `npm run test:db`: base aparte terminada en `_test` (nunca la de `DATABASE_URL`) |
 
 ## Estructura
 
@@ -36,6 +38,9 @@ src/
   lib/                 auth.ts (tokens de sesión y límite de intentos), prisma.ts (cliente único), paginacion.ts, mes.ts (rango UTC de un mes),
                        cardhobby.ts (ID de vendedor de Card Hobby)
   middleware/          errorHandler.ts: httpError, asyncHandler y traducción de errores de Prisma
+  testing/             para los tests de integración: chequeo de la base de prueba, API logueada y vaciarBase()
+scripts/
+  test-db.ts           npm run test:db: valida y resetea la base de prueba y corre los *.dbtest.ts
 ```
 
 Servicios:

@@ -58,6 +58,7 @@ Van en `cartas-backend/.env` (el modelo es `.env.example`). El frontend no usa n
 | `APP_PASSWORD` | **Obligatoria.** La clave para entrar a la app. Sin ella la API no arranca |
 | `AUTH_SECRET` | Opcional: secreto para firmar las sesiones. Si falta, se deriva de `APP_PASSWORD` |
 | `GOOGLE_SCRIPT_URL` | Opcional: URL del Apps Script para exportar a Google Sheets (ver más abajo) |
+| `TEST_DATABASE_URL` | Solo para `npm run test:db`: una base aparte que se borra en cada corrida, por ejemplo `postgresql://postgres:TU_CLAVE@localhost:5432/cartas_test?schema=public` (ver Tests) |
 
 ## Qué hace cada página
 
@@ -166,6 +167,15 @@ docker cp cartas-db:/tmp/cartas.dump ./cartas.dump
 
 Los tests del backend usan el runner de Node (`node:test` con `ts-node`) y están al lado de lo que prueban (`src/**/*.test.ts`): la plata (reparto de envíos, costo real, lotes, ventas, conversión de monedas), búsqueda, llegadas, lista de deseos y paginación. No necesitan la base.
 
+Aparte están los tests de integración (`src/**/*.dbtest.ts`): prueban los flujos enteros contra la API (`crearApp()`, entrando con una clave de prueba) y una base PostgreSQL **de prueba**: cargar una compra, reservar una venta, cobrarla (costo congelado y ganancia), anularla y cargar un lote sin detalle. Se corren con:
+
+```bash
+cd cartas-backend
+npm run test:db
+```
+
+Usan `TEST_DATABASE_URL` (en `.env`), nunca `DATABASE_URL`. Con el contenedor de arriba alcanza con una base `cartas_test` en el mismo Postgres: se crea sola y el backup diario no la incluye (solo vuelca `cartas_db`). Cada corrida la **borra y le aplica las migraciones desde cero**, y cada test la vacía antes de empezar. Para no tocar nunca la real, `test:db` se niega a correr si el nombre no termina en `_test`, si es la misma base que `DATABASE_URL` o si Prisma iba a conectarse a otra base que la pedida.
+
 Antes de subir cambios, lo mismo que corre el CI:
 
 ```bash
@@ -180,7 +190,7 @@ npm run build
 npm run lint
 ```
 
-El CI (`.github/workflows/ci.yml`, GitHub Actions) corre esos cuatro comandos en cada push y pull request a `dev` y `main`.
+El CI (`.github/workflows/ci.yml`, GitHub Actions) corre esos cuatro comandos en cada push y pull request a `dev` y `main`, y además `npm run test:db` contra un Postgres de prueba que levanta solo para esa corrida.
 
 Se trabaja en `dev` (o en ramas `feature/nombre` que salen de `dev`) y `dev` pasa a `main` como release. El flujo está en [CONTRIBUTING.md](CONTRIBUTING.md).
 
