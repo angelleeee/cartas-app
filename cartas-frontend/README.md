@@ -16,11 +16,32 @@ En desarrollo, `/api/*` se manda a `http://localhost:4000` (ver `vite.config.ts`
 
 ```
 src/
-  api/          cliente HTTP, tipos y cotizaciones
-  pages/        una por sección del menú
-  components/   ventanas (vender, cobrar, avisar), tablas, filtros, menú
-  *.ts          utilidades: formatos, mensajes de WhatsApp, paginación
+  main.tsx, App.tsx   entrada y rutas (una por sección del menú)
+  index.css           variables de color y capa base de Tailwind
+  api/                cliente HTTP (client.ts), tipos (types.ts) y cotizaciones (tasas.ts)
+  pages/              una por sección: Dashboard, Estadisticas, Inventario, Ventas,
+                      EnviosMaritimos, Vendedores, Clientes
+    Compras/          index.tsx (la página), tipos, constantes, helpers (cartas, lotes,
+                      borrador), hooks/ y components/ (tabla, tarjeta de lote, modales)
+    Gastos/           index.tsx (la página), tipos, constantes, helpers, adicionales y
+                      components/ (campos, modales de edición, recalcular y llegadas)
+  components/         compartidos: ventanas (vender, cobrar, precio, avisar, exportar),
+                      tablas, filtros, paginación, menú y barra superior
+  *.ts                utilidades: format (montos y fechas), aviso y oferta (mensajes de
+                      WhatsApp), vendedores, cardhobby, claseFiltro, useAviso, usePaginacion
 ```
+
+## Estado
+
+Lo que estaba en la lista de pendientes, según el código actual:
+
+| Qué | Estado |
+|---|---|
+| Fotos de cartas | **Descartado:** no se va a hacer. El campo `Product.photoUrl` sigue en la base, pero no se usa. |
+| Importador de Excel | **Pendiente.** No hay importación de planillas; lo que existe es «Importar checklist» en Compras, que toma una lista pegada como texto. |
+| Buscador global | **Pendiente.** Cada página tiene sus propios filtros (Inventario busca por varios datos, sin importar tildes), pero no hay una búsqueda de toda la app. |
+| Reportes | **Hecho en parte.** Estadísticas (ganancia y gastos por mes, filtrable por categoría), los paneles del Dashboard y la exportación del inventario de un mes a Google Sheets. No hay reportes descargables (PDF o Excel). |
+| Autenticación | **Pendiente.** No hay login: la API responde a cualquiera que llegue al puerto 4000. |
 
 ## Convenciones
 

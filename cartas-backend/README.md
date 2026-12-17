@@ -7,7 +7,7 @@ API REST en Node + TypeScript + Express + Prisma (PostgreSQL). La puesta en marc
 | Comando | Qué hace |
 |---|---|
 | `npm run dev` | Levanta la API con recarga automática |
-| `npm test` | Tests |
+| `npm test` | Tests (`node:test` + `ts-node`, archivos `src/**/*.test.ts`; no usan la base) |
 | `npm run build` / `npm start` | Compila a `dist/` y la ejecuta |
 | `npx prisma migrate dev --name <nombre>` | Crea una migración después de cambiar el esquema |
 | `npx prisma migrate deploy` | Aplica las migraciones pendientes |
@@ -24,31 +24,58 @@ API REST en Node + TypeScript + Express + Prisma (PostgreSQL). La puesta en marc
 ## Estructura
 
 ```
-prisma/              esquema y migraciones
-google-apps-script/  script que arma las planillas
+prisma/                esquema y migraciones
+google-apps-script/    Exportar.gs: el script que arma las planillas de Google Sheets
 src/
-  server.ts          app Express
-  routes/            un router por sección
-  services/          reglas del negocio
-  lib/               Prisma, paginación y utilidades
+  server.ts            app Express: monta un router por sección
+  routes/              un router por sección (*.routes.ts)
+  services/            reglas del negocio, con sus tests al lado (*.test.ts)
+  lib/                 prisma.ts (cliente único), paginacion.ts, mes.ts (rango UTC de un mes),
+                       cardhobby.ts (ID de vendedor de Card Hobby)
+  middleware/          errorHandler.ts: httpError, asyncHandler y traducción de errores de Prisma
 ```
 
-Servicios principales:
+Servicios:
 
 | Archivo | Qué resuelve |
 |---|---|
-| `distribution.service.ts` | Costo real de cada carta |
+| `distribution.service.ts` | Costo real de cada carta y reparto de un envío (Shipment) por cantidad, valor, peso o a mano |
 | `lots.service.ts` | Reparto del precio de los lotes y de los envíos de Card Hobby |
 | `maritimo.service.ts` | Reparto de los gastos de cada barco |
-| `sales.service.ts` | Registrar y anular ventas |
+| `sales.service.ts` | Registrar y anular ventas, ganancia y margen, reparto del cobro entre cartas |
+| `currency.service.ts` | Conversión a USD (`monto × tasa`) y redondeos |
 | `inventory-sync.service.ts` | Mantiene Inventario al día con Compras y Ventas |
-| `busqueda.service.ts` | Filtros de texto sin distinguir tildes |
+| `status.service.ts` | Estados de llegada de cartas y lotes |
+| `llegadas.service.ts` | Si una carta ya llegó y se puede entregar |
+| `cards.service.ts` | Datos con los que se carga una carta |
+| `checklist.service.ts` | Checklist de referencia: se completa solo con cada compra |
+| `customers.service.ts` | Bloqueo de clientes (da de baja sus ventas pendientes) |
 | `wishes.service.ts` | Lista de deseos de clientes |
+| `busqueda.service.ts` | Filtros de texto sin distinguir tildes |
 | `pendientes.service.ts` | Paneles del Dashboard |
+| `sheets.service.ts` | Exportación a Google Sheets por el Apps Script |
 
 ## Rutas
 
-`/products` · `/purchases` · `/sales` · `/expenses` · `/shipments` · `/sellers` · `/customers` · `/wishes` · `/orders` · `/dashboard` · `/stats` · `/checklists` · `/exchange-rate` · `/export` · `/health`
+Montadas en `src/server.ts`, sin prefijo `/api` (ese lo agrega el proxy del frontend). La API no tiene autenticación.
+
+| Prefijo | Endpoints |
+|---|---|
+| `/products` | `GET /` · `PUT /:id/price` · `GET /facets` · `GET /:id` · `POST /` · `POST /sync` · `PUT /:id` · `DELETE /:id` |
+| `/sellers` | `GET /` · `GET /:id` · `POST /` · `PUT /:id` · `DELETE /:id` |
+| `/customers` | `GET /` · `GET /:id` · `POST /` · `PUT /:id` · `PUT /:id/block` · `PUT /:id/unblock` · `DELETE /:id` |
+| `/purchases` | `GET /` · `GET /items` · `GET /players` · `POST /` · `POST /lots` · `PUT /lots/:id/price` · `PUT /lots/:id/disassemble` · `PUT /lots/:id` · `POST /lots/:id/cards` · `PUT /items/:itemId` · `DELETE /items/:itemId` · `PUT /:id/status` · `PUT /items/:itemId/status` · `DELETE /:id` |
+| `/orders` | `GET /` · `GET /:id` · `POST /` · `PUT /:id` · `DELETE /:id` |
+| `/shipments` | `GET /` · `GET /:id` · `GET /:id/candidates` · `POST /` · `PUT /:id` · `POST /:id/purchases` · `DELETE /:id/purchases/:purchaseId` · `DELETE /:id` · `POST /:id/distribute` |
+| `/expenses` | `GET /` · `POST /` · `GET /:id/distribution-candidates` · `POST /:id/distribute` · `GET /:id/arrivals` · `PUT /:id/arrivals` · `PUT /:id/arrivals/completed` · `PUT /:id` · `PUT /:id/tracking` · `PUT /:id/shipment` · `DELETE /:id` |
+| `/sales` | `POST /quick` · `POST /quick-batch` · `POST /gift` · `GET /regalos` · `PUT /:id/pay` · `POST /pay-batch` · `POST /lot` · `GET /` · `GET /concretadas` · `GET /:id` · `POST /` · `DELETE /:id` · `POST /:id/block-buyer` |
+| `/dashboard` | `GET /summary` · `GET /rentabilidad` |
+| `/exchange-rate` | `GET /` · `POST /` · `GET /history` |
+| `/checklists` | `GET /sets` · `GET /sports` · `POST /import` · `GET /sets/:id/cards` · `POST /sets/:id/cards` · `DELETE /sets/:id` · `POST /register` |
+| `/stats` | `GET /` |
+| `/export` | `GET /sheets` · `POST /inventario` |
+| `/wishes` | `GET /` · `POST /` · `GET /matches` · `POST /check` · `DELETE /:id` |
+| `/health` | `GET` (responde `{ ok: true }`) |
 
 ### Listas paginadas
 

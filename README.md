@@ -45,21 +45,55 @@ npm install
 npm run dev               # http://localhost:5173
 ```
 
-El frontend manda `/api/*` al backend (ver `vite.config.ts`).
+El frontend manda `/api/*` al backend sacándole el `/api` (ver `vite.config.ts`).
+
+### Variables de entorno
+
+Van en `cartas-backend/.env` (el modelo es `.env.example`). El frontend no usa ninguna.
+
+| Variable | Uso |
+|---|---|
+| `DATABASE_URL` | Conexión a PostgreSQL. Con el contenedor de arriba: `postgresql://postgres:TU_CLAVE@localhost:5432/cartas_db?schema=public` |
+| `PORT` | Puerto de la API (4000 si no se pone) |
+| `GOOGLE_SCRIPT_URL` | Opcional: URL del Apps Script para exportar a Google Sheets (ver más abajo) |
 
 ## Qué hace cada página
 
-| Página | Para qué |
+Las rutas salen de `cartas-frontend/src/App.tsx`.
+
+| Página | Ruta | Para qué |
+|---|---|---|
+| **Dashboard** | `/` | Ventas, ganancia, compras y gastos del mes; qué falta cobrar, últimas ventas, lotes por cargar, barcos sin llegar y compras por vendedor. |
+| **Estadísticas** | `/estadisticas` | Resumen mensual de compras, ventas, gastos y ganancia neta. |
+| **Inventario** | `/inventario` | Las cartas y productos, de a una página. Búsqueda y filtros (sin importar tildes), filtro por mes de compra, edición de cada carta (✎), venta suelta, de varias o de un lote entero. |
+| **Compras** | `/compras` | Carga de cartas por vendedor, lotes (completos o sin detalle) y accesorios, con sugerencias de colección, insert y paralela. Estado de llegada de cada compra. Al cargar la última carta de un lote sin detalle, sus cartas pasan a ser individuales. |
+| **Envíos marítimos** | `/envios` | Cada barco junta sus compras y sus gastos, y muestra lo invertido y lo recuperado. |
+| **Vendedores** | `/vendedores` | Alta y edición. Con el ID de Card Hobby, el nombre abre su perfil. |
+| **Ventas** | `/ventas` | *A concretar*: un renglón por cliente, con el detalle, el cobro y el aviso por WhatsApp. *Concretadas*: por cliente, con costo, cobrado y ganancia. *Regalos*: ventas de cartas que te regalaron, sin costo; se cargan ahí mismo. |
+| **Gastos** | `/gastos` | Envíos de Card Hobby (se reparten entre las cartas), seguimiento y llegadas, y demás gastos. |
+| **Clientes** | `/clientes` | Historial, bloqueo y lista de deseos: «Para ofrecer» arma el mensaje con las cartas que busca cada uno. |
+
+## API
+
+El backend (`cartas-backend/src/server.ts`) expone un router por sección, sin prefijo `/api` (ese lo agrega solo el frontend). La lista completa de endpoints está en el [README del backend](cartas-backend/README.md#rutas).
+
+| Prefijo | Para qué |
 |---|---|
-| **Dashboard** | Ventas, ganancia, compras y gastos del mes; qué falta cobrar, últimas ventas, lotes por cargar, barcos sin llegar y compras por vendedor. |
-| **Estadísticas** | Resumen mensual de compras, ventas, gastos y ganancia neta. |
-| **Inventario** | Las cartas y productos, de a una página. Búsqueda y filtros (sin importar tildes), filtro por mes de compra, edición de cada carta (✎), venta suelta, de varias o de un lote entero. |
-| **Compras** | Carga de cartas por vendedor, lotes (completos o sin detalle) y accesorios, con sugerencias de colección, insert y paralela. Estado de llegada de cada compra. Al cargar la última carta de un lote sin detalle, sus cartas pasan a ser individuales. |
-| **Envíos marítimos** | Cada barco junta sus compras y sus gastos, y muestra lo invertido y lo recuperado. |
-| **Vendedores** | Alta y edición. Con el ID de Card Hobby, el nombre abre su perfil. |
-| **Ventas** | *A concretar*: un renglón por cliente, con el detalle, el cobro y el aviso por WhatsApp. *Concretadas*: por cliente, con costo, cobrado y ganancia. *Regalos*: ventas de cartas que te regalaron, sin costo; se cargan ahí mismo. |
-| **Gastos** | Envíos de Card Hobby (se reparten entre las cartas), seguimiento y llegadas, y demás gastos. |
-| **Clientes** | Historial, bloqueo y lista de deseos: «Para ofrecer» arma el mensaje con las cartas que busca cada uno. |
+| `/products` | Inventario: cartas y productos, filtros, precio de venta |
+| `/purchases` | Compras, lotes y estado de llegada de cada carta |
+| `/sales` | Ventas: anotar, cobrar, regalos, lotes, anular |
+| `/expenses` | Gastos, reparto de envíos de Card Hobby, seguimiento y llegadas |
+| `/shipments` | Envíos marítimos y sus compras |
+| `/sellers` | Vendedores |
+| `/customers` | Clientes y bloqueo |
+| `/wishes` | Lista de deseos de clientes |
+| `/orders` | Pedidos que agrupan compras dentro de un envío (hoy el frontend no los usa) |
+| `/checklists` | Checklist de referencia (colecciones, inserts y paralelas) |
+| `/exchange-rate` | Cotizaciones |
+| `/dashboard` | Datos del Dashboard |
+| `/stats` | Estadísticas por mes |
+| `/export` | Exportación a Google Sheets |
+| `/health` | Chequeo de que la API está viva |
 
 ## Cómo funcionan las cosas
 
@@ -97,7 +131,19 @@ Si cambiás el script, publicá una versión nueva en *Implementar → Administr
 
 La base vive en el contenedor, así que conviene copiarla fuera de la compu. En la PC principal hay una tarea programada de Windows, **«Backup base cartas»**, con su script en `%USERPROFILE%\cartas-backups` (fuera del repositorio): todos los días guarda una copia en Google Drive y OneDrive y conserva la última semana. El `LEEME.md` de esa carpeta explica cómo restaurar.
 
-Una copia a mano:
+No hay un `npm run backup` en el repo: el script vive en esa carpeta. Para hacer un backup en el momento con ese script:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File $env:USERPROFILE\cartas-backups\backup.ps1 -Forzar
+```
+
+Para probar que un backup sirve sin tocar la base real, se restaura en una base aparte, se cuentan las cartas y se la borra:
+
+```powershell
+$f = "RUTA\cartas_db_AAAA-MM-DD_HHMM.dump"; docker cp $f cartas-db:/tmp/prueba.dump; docker exec cartas-db createdb -U postgres cartas_prueba; docker exec cartas-db pg_restore -U postgres -d cartas_prueba /tmp/prueba.dump; docker exec cartas-db psql -U postgres -d cartas_prueba -c 'SELECT count(*) FROM "Product";'; docker exec cartas-db dropdb -U postgres cartas_prueba; docker exec cartas-db rm /tmp/prueba.dump
+```
+
+Una copia a mano, sin el script:
 
 ```bash
 docker exec cartas-db pg_dump -U postgres -d cartas_db -Fc -f /tmp/cartas.dump
@@ -107,11 +153,15 @@ docker exec cartas-db pg_dump -U postgres -d cartas_db -Fc -f /tmp/cartas.dump
 docker cp cartas-db:/tmp/cartas.dump ./cartas.dump
 ```
 
-## Antes de subir cambios
+## Tests, CI y ramas
+
+Los tests del backend usan el runner de Node (`node:test` con `ts-node`) y están al lado de lo que prueban (`src/**/*.test.ts`): la plata (reparto de envíos, costo real, lotes, ventas, conversión de monedas), búsqueda, llegadas, lista de deseos y paginación. No necesitan la base.
+
+Antes de subir cambios, lo mismo que corre el CI:
 
 ```bash
 cd cartas-backend
-npx tsc --noEmit -p .
+npm run build
 npm test
 ```
 
@@ -121,7 +171,9 @@ npm run build
 npm run lint
 ```
 
-Se trabaja en la rama `dev` y se mergea a `main`.
+El CI (`.github/workflows/ci.yml`, GitHub Actions) corre esos cuatro comandos en cada push y pull request a `dev` y `main`.
+
+Se trabaja en `dev` (o en ramas `feature/nombre` que salen de `dev`) y `dev` pasa a `main` como release. El flujo está en [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Problemas frecuentes
 
