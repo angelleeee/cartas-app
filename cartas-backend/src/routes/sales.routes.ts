@@ -7,7 +7,7 @@ import { cardProductData, type CardInput } from "../services/cards.service";
 import { registerCardChecklist } from "../services/checklist.service";
 import { bloquearCliente } from "../services/customers.service";
 import { calcularCostoReal, costosUnitarios } from "../services/distribution.service";
-import { repartirProporcional, round2, round4 } from "../services/currency.service";
+import { precioPorUnidad, repartirProporcional, round2, round4 } from "../services/currency.service";
 import { exigirLlegadas, sinLlegar } from "../services/llegadas.service";
 import { TX_MARCAR } from "../services/status.service";
 import { actualizarEstadoPorVentas, unidadesDisponibles } from "../services/inventory-sync.service";
@@ -220,12 +220,33 @@ async function cobrarVenta(
 
   for (const [idx, item] of items.entries()) {
     const costRealUsd = costos[idx];
-    const parteUsd = round4(partes[idx] / item.quantity);
-    const { profitUsd, marginPct } = gananciaDeVenta(parteUsd, costRealUsd);
+    // Lo que se guarda es el precio por unidad, con 4 decimales. Si la parte no
+    // se divide justo entre las unidades (10 USD por 3), la línea se parte en
+    // dos de la misma carta (2 × 3.3333 y 1 × 3.3334) para que lo cobrado
+    // sume exacto.
+    const [grupo, resto] = precioPorUnidad(partes[idx], item.quantity);
+    const lineaCobrada = (unitPriceUsd: number) => ({
+      unitPriceUsd,
+      costRealUsdSnapshot: costRealUsd,
+      ...gananciaDeVenta(unitPriceUsd, costRealUsd),
+    });
     await tx.saleItem.update({
       where: { id: item.id },
-      data: { unitPriceUsd: parteUsd, costRealUsdSnapshot: costRealUsd, profitUsd, marginPct },
+      data: { quantity: grupo.cantidad, ...lineaCobrada(grupo.unitario) },
     });
+    if (resto) {
+      await tx.saleItem.create({
+        data: {
+          saleId,
+          productId: item.productId,
+          quantity: resto.cantidad,
+          unitPriceOriginal: item.unitPriceOriginal,
+          ...lineaCobrada(resto.unitario),
+        },
+      });
+    }
+    // Para el historial: ganancia por unidad, en promedio.
+    const profitUsd = round4(partes[idx] / item.quantity - costRealUsd);
     const product = await tx.product.findUniqueOrThrow({ where: { id: item.productId } });
     const remaining = product.quantity - item.quantity;
     // El estado (VENDIDO solo si no sobró stock) se recalcula al final, ya
@@ -243,7 +264,7 @@ async function cobrarVenta(
       data: {
         productId: item.productId,
         event: "VENDIDO",
-        detail: `Cobrada${item.quantity > 1 ? ` (${item.quantity} unidades)` : ""}: US$ ${round4(parteUsd * item.quantity)}${items.length > 1 ? ` (parte de US$ ${amountUsd} por ${items.length} cartas)` : ""} (ganancia US$ ${profitUsd})`,
+        detail: `Cobrada${item.quantity > 1 ? ` (${item.quantity} unidades)` : ""}: US$ ${partes[idx]}${items.length > 1 ? ` (parte de US$ ${amountUsd} por ${items.length} cartas)` : ""} (ganancia US$ ${profitUsd})`,
       },
     });
   }

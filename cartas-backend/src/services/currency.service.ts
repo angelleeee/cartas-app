@@ -51,3 +51,23 @@ export function repartirProporcional(pesos: number[], total: number): number[] {
   partes[partes.length - 1] = round4(partes[partes.length - 1] + (total - repartido));
   return partes;
 }
+
+/**
+ * Pasa lo cobrado por una línea de venta (`total` por `cantidad` unidades) a
+ * precio por unidad, que es lo que guarda la base (con 4 decimales).
+ *
+ * Si el total se divide justo, sale un solo grupo. Si no (10 USD por 3
+ * unidades), salen dos: las primeras unidades al precio redondeado para
+ * abajo y el resto con 0,0001 más, así cantidad × precio de los grupos suma
+ * EXACTO el total: 2 × 3.3333 + 1 × 3.3334 = 10.0000.
+ */
+export function precioPorUnidad(total: number, cantidad: number): { cantidad: number; unitario: number }[] {
+  if (!Number.isInteger(cantidad) || cantidad < 1) throw new Error(`Cantidad inválida: ${cantidad}`);
+  // En diezmilésimos (enteros), para no arrastrar errores de coma flotante.
+  const diezmilesimos = Math.round(total * 10000);
+  const base = Math.floor(diezmilesimos / cantidad);
+  const conUnoMas = diezmilesimos - base * cantidad; // 0 .. cantidad - 1
+  const grupos = [{ cantidad: cantidad - conUnoMas, unitario: base / 10000 }];
+  if (conUnoMas > 0) grupos.push({ cantidad: conUnoMas, unitario: (base + 1) / 10000 });
+  return grupos;
+}

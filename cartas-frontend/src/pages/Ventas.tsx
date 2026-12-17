@@ -13,6 +13,7 @@ import { VenderRegaloModal } from "../components/VenderRegaloModal";
 import { AvisoModal } from "../components/AvisoModal";
 import { Modal } from "../components/Modal";
 import { conMoneda, telefonoWhatsapp, type LineaAviso } from "../aviso";
+import { juntarPorCarta } from "../lineasVenta";
 
 interface SaleRow {
   id: string;
@@ -27,6 +28,7 @@ interface SaleRow {
   // Nombres de sus cartas que todavía no figuran como llegadas (solo en las pendientes).
   sinLlegar?: string[];
   items: {
+    productId: string;
     quantity: number;
     unitPriceOriginal: number;
     unitPriceUsd: number;
@@ -116,21 +118,23 @@ const nombreCarta = (item: SaleRow["items"][number]) => item.product.player || i
  * resto. Las sueltas se siguen mostrando una por carta.
  */
 function filasDe(s: SaleRow, conCategoria = true): Fila[] {
-  if (s.items.length > 1) {
+  // Una carta cobrada en dos líneas (ver juntarPorCarta) cuenta como una.
+  const items = juntarPorCarta(s.items);
+  if (items.length > 1) {
     return [
       {
         key: s.id,
-        titulo: `${s.items.length} cartas (vendidas en lote)`,
-        detalle: s.items.map(nombreCarta).join(", "),
-        acordado: s.items.reduce((a, i) => a + Number(i.unitPriceOriginal) * i.quantity, 0),
-        costoUsd: s.items.reduce((a, i) => a + Number(i.costRealUsdSnapshot ?? 0) * i.quantity, 0),
-        cobradoUsd: s.items.reduce((a, i) => a + Number(i.unitPriceUsd) * i.quantity, 0),
-        gananciaUsd: s.items.reduce((a, i) => a + Number(i.profitUsd) * i.quantity, 0),
+        titulo: `${items.length} cartas (vendidas en lote)`,
+        detalle: items.map(nombreCarta).join(", "),
+        acordado: items.reduce((a, i) => a + Number(i.unitPriceOriginal) * i.quantity, 0),
+        costoUsd: items.reduce((a, i) => a + Number(i.costRealUsdSnapshot ?? 0) * i.quantity, 0),
+        cobradoUsd: items.reduce((a, i) => a + Number(i.unitPriceUsd) * i.quantity, 0),
+        gananciaUsd: items.reduce((a, i) => a + Number(i.profitUsd) * i.quantity, 0),
         acciones: true,
       },
     ];
   }
-  return s.items.map((item, i) => ({
+  return items.map((item, i) => ({
     key: `${s.id}-${i}`,
     titulo: item.quantity > 1 ? `${item.quantity} × ${nombreCarta(item)}` : nombreCarta(item),
     detalle: detalleCarta(item.product, conCategoria),

@@ -7,6 +7,7 @@ import { TopBar } from "../components/TopBar";
 import { Modal } from "../components/Modal";
 import { CampoContacto } from "../components/CampoContacto";
 import { linkWhatsapp, telefonoWhatsapp } from "../aviso";
+import { juntarPorCarta } from "../lineasVenta";
 import { armarOferta, describirCarta } from "../oferta";
 
 interface CustomerDetail {
@@ -20,6 +21,7 @@ interface CustomerDetail {
     status: string;
     paidDate: string | null;
     items: {
+      productId: string;
       quantity: number;
       unitPriceUsd: number;
       product: { name: string; player?: string | null; set?: string | null; sport?: string | null };
@@ -330,7 +332,7 @@ function HistorialModal({ detalle, onClose }: { detalle: CustomerDetail; onClose
                 </thead>
                 <tbody>
                   {concretadas.flatMap((s) =>
-                    s.items.map((item, i) => (
+                    juntarPorCarta(s.items).map((item, i) => (
                       <tr key={`${s.id}-${i}`} className="border-t border-border">
                         <td className="px-3 py-2 whitespace-nowrap">
                           {fechaCorta(s.paidDate ?? s.date)}

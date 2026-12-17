@@ -109,6 +109,12 @@ async function filasDelMes(month: string): Promise<Celda[][]> {
       const costoUnitario = (compraUsd + envioUsd + gastosUsd) / cantidad;
 
       const venta = p.saleItems[0];
+      // Una carta de varias unidades puede quedar en dos líneas de la misma
+      // venta al cobrarla (ver precioPorUnidad): va el promedio por unidad.
+      const lineas = venta ? p.saleItems.filter((i) => i.saleId === venta.saleId) : [];
+      const unidadesVendidas = lineas.reduce((acc, i) => acc + i.quantity, 0) || 1;
+      const porUnidad = (campo: "unitPriceUsd" | "profitUsd") =>
+        lineas.reduce((acc, i) => acc + Number(i[campo]) * i.quantity, 0) / unidadesVendidas;
       const pagada = venta && venta.sale.status !== "PENDIENTE";
       const comprador = venta ? venta.sale.customer?.name ?? venta.sale.buyerName ?? "" : "";
       const gradeada = p.isGraded ? [p.gradingCompany, p.grade].filter(Boolean).join(" ") || "Sí" : "";
@@ -142,8 +148,8 @@ async function filasDelMes(month: string): Promise<Celda[][]> {
         comprador,
         venta ? num(Number(venta.unitPriceOriginal)) : null,
         venta ? venta.sale.currency : null,
-        pagada ? num(Number(venta.unitPriceUsd)) : null, // en una reserva todavía no se sabe
-        pagada ? num(Number(venta.profitUsd)) : null,
+        pagada ? num(porUnidad("unitPriceUsd")) : null, // en una reserva todavía no se sabe
+        pagada ? num(porUnidad("profitUsd")) : null,
         p.notes,
       ] as Celda[];
     });
