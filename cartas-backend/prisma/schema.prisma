@@ -462,6 +462,29 @@ model ProductHistory {
   detail    String?
 }
 
+// Un cambio de dólares (o pesos) a yuanes con uno de los contactos. El saldo
+// de yuanes y su tasa promedio NO se guardan: se calculan siempre desde estos
+// registros y las compras/gastos en CNY (ver yuan.service.ts), así editar o
+// borrar algo nunca los deja desfasados.
+model YuanExchange {
+  id          String   @id @default(cuid())
+  date        DateTime
+  contact     String // quién me vendió los yuanes, para comparar tasas
+  yuan        Decimal  @db.Decimal(14, 4)
+  // Cuántos yuanes es 1 USD (ej: 6.7), como en ExchangeRate.
+  unitsPerUsd Decimal  @db.Decimal(14, 6)
+  // Solo si se pagó en pesos: lo que se pagó y el dólar blue de ese día.
+  // unitsPerUsd = (yuan / pesos) * blue
+  pesos       Decimal? @db.Decimal(14, 2)
+  blue        Decimal? @db.Decimal(14, 4)
+  // El saldo inicial: lo que tenía al empezar a usar esto. Lo cargado antes
+  // (o el mismo día pero antes que él) no descuenta del saldo.
+  isInitial   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  @@index([date])
+}
+
 model ExchangeRate {
   id           String   @id @default(cuid())
   fromCurrency Currency

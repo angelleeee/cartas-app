@@ -4,6 +4,7 @@ import { api } from "../../api/client";
 import { traerTasa } from "../../api/tasas";
 import type { Currency, Seller } from "../../api/types";
 import { Paginacion } from "../../components/Paginacion";
+import { useAvisoYuanes } from "../../components/AvisoYuanes";
 import { TopBar } from "../../components/TopBar";
 import { CURRENCY_SYMBOL, fechaCorta, montoConAdicionales, montoCorto } from "../../format";
 import { useAviso } from "../../useAviso";
@@ -35,6 +36,7 @@ export function Gastos() {
   const [sellers, setSellers] = useState<Seller[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [flash, avisar] = useAviso();
+  const yuanes = useAvisoYuanes();
   const [recalcular, setRecalcular] = useState<ExpenseRow | null>(null);
   const [llegadas, setLlegadas] = useState<ExpenseRow | null>(null);
   const [editar, setEditar] = useState<ExpenseRow | null>(null);
@@ -154,6 +156,8 @@ export function Gastos() {
       setForm((f) => ({ ...EMPTY, category: f.category, sellerId: f.sellerId, unitsPerUsd: f.unitsPerUsd }));
       setExtras([]);
       load();
+      const usaYuanes = form.currency === "CNY" || (mostrarAdicionales && adicionalesCargados.some((x) => x.currency === "CNY"));
+      if (usaYuanes) yuanes.revisar();
     } catch (err: any) {
       setError(err.message);
     }
@@ -275,6 +279,7 @@ export function Gastos() {
             />
           )}
         </div>
+        {yuanes.aviso}
       </form>
 
       <Paginacion

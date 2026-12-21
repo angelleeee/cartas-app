@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api/client";
-import { traerTasa } from "../../api/tasas";
+import { traerTasa, type Tasa } from "../../api/tasas";
 import { CARD_CATEGORIES, type Currency, type PurchaseItemStatus, type Seller, type WishAlert } from "../../api/types";
 import { ComboBox } from "../../components/ComboBox";
 import { TopBar } from "../../components/TopBar";
-import { montoCorto } from "../../format";
+import { montoCorto, tasaCorta } from "../../format";
 import { useAviso } from "../../useAviso";
+import { useAvisoYuanes } from "../../components/AvisoYuanes";
 import { usePaginacion } from "../../usePaginacion";
 import { etiquetaVendedor, porFrecuencia } from "../../vendedores";
 import { DRAFT_KEY, type Draft, valeLaPena, leerBorrador, borrarBorrador } from "./borrador";
@@ -42,9 +43,11 @@ export function Compras() {
   const [activeIdx, setActiveIdx] = useState(() => borradorInicial?.activeIdx ?? 0);
   const [avisoBorrador, setAvisoBorrador] = useState(borradorInicial != null);
   const [saving, setSaving] = useState(false);
-  const [savingRate, setSavingRate] = useState(false);
+  // De dónde salió la tasa que se muestra (promedio del saldo, blue, última cargada).
+  const [fuenteTasa, setFuenteTasa] = useState<Tasa | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [flash, avisar] = useAviso();
+  const yuanes = useAvisoYuanes();
   const [pedidos, setPedidos] = useState<WishAlert[]>([]);
   const [importOpen, setImportOpen] = useState(false);
   // Lotes sin detalle
@@ -105,13 +108,10 @@ export function Compras() {
     loadLotes();
     loadPlayers();
     loadSets();
-    traerTasa("CNY")
-      .then(({ unidadesPorDolar }) => {
-        const units = String(unidadesPorDolar);
-        // Si el borrador traía una tasa escrita a mano, no se pisa.
-        setForm((f) => (f.unitsPerUsd ? f : { ...f, unitsPerUsd: units }));
-      })
-      .catch(() => undefined);
+    // La tasa ya no se escribe a mano: siempre la vigente de la moneda del
+    // formulario (también si se restauró un borrador con otra).
+    if (form.currency !== "USD") refrescarTasa(form.currency);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Cambiar de mes es pedirle ese mes al servidor, no filtrar en pantalla.
@@ -144,13 +144,23 @@ export function Compras() {
 
   const patch = (p: Partial<ReturnType<typeof emptyForm>>) => setForm((f) => ({ ...f, ...p }));
 
-  // Al cambiar de moneda se trae su tasa vigente (ARS: blue venta de dolarhoy).
+  /**
+   * Trae la tasa vigente de la moneda: CNY = promedio del saldo de yuanes (o la
+   * última cargada si no hay saldo), ARS = blue venta de dolarhoy.
+   */
+  function refrescarTasa(currency: Exclude<Currency, "USD">) {
+    setFuenteTasa(null);
+    traerTasa(currency)
+      .then((t) => {
+        setFuenteTasa(t);
+        setForm((f) => (f.currency === currency ? { ...f, unitsPerUsd: t.unidadesPorDolar ? String(t.unidadesPorDolar) : "" } : f));
+      })
+      .catch(() => undefined);
+  }
+
   function cambiarMoneda(currency: Currency) {
     patch({ currency });
-    if (currency === "USD") return;
-    traerTasa(currency)
-      .then(({ unidadesPorDolar: u }) => u && setForm((f) => (f.currency === currency ? { ...f, unitsPerUsd: String(u) } : f)))
-      .catch(() => undefined);
+    if (currency !== "USD") refrescarTasa(currency);
   }
   const esAccesorio = form.tipo === "ACCESORIO";
   const esLote = form.tipo === "LOTE";
@@ -247,24 +257,6 @@ export function Compras() {
     return price / units;
   }, [form.price, form.unitsPerUsd, form.currency]);
 
-  async function guardarTasa() {
-    const units = Number(form.unitsPerUsd);
-    if (!units || units <= 0) {
-      setError("La tasa debe ser un número mayor a 0 (ej: 6.7).");
-      return;
-    }
-    setSavingRate(true);
-    setError(null);
-    try {
-      await api.post("/exchange-rate", { from: form.currency, unitsPerUsd: units });
-      avisar(`Tasa guardada: 1 USD = ${units} ${form.currency}`);
-    } catch (err: any) {
-      setError(err.message);
-    } finally {
-      setSavingRate(false);
-    }
-  }
-
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
@@ -314,6 +306,7 @@ export function Compras() {
             : "Lote completo agregado: cargá sus cartas cuando lleguen"
         );
         loadPurchases();
+        if (form.currency === "CNY") yuanes.revisar();
         loadSets();
       } catch (err: any) {
         setError(err.message);
@@ -342,6 +335,7 @@ export function Compras() {
         setQtyText("");
         avisar("Lote agregado: cargá las cartas cuando lleguen");
         loadPurchases();
+        if (form.currency === "CNY") yuanes.revisar();
       } catch (err: any) {
         setError(err.message);
       } finally {
@@ -380,6 +374,7 @@ export function Compras() {
         setQtyText("1");
         avisar(`Producto agregado: ${form.accName.trim()}`);
         loadPurchases();
+        if (form.currency === "CNY") yuanes.revisar();
       } catch (err: any) {
         setError(err.message);
       } finally {
@@ -448,6 +443,7 @@ export function Compras() {
         .then(setPedidos)
         .catch(() => undefined);
       loadPurchases();
+      if (form.currency === "CNY") yuanes.revisar();
       loadSets();
     } catch (err: any) {
       setError(err.message);
@@ -837,28 +833,12 @@ export function Compras() {
             <option value="USD">USD</option>
             <option value="ARS">ARS</option>
           </select>
-          <div className="col-span-2 md:col-span-1 flex items-center gap-1 min-w-0">
-            <span className="text-xs text-ink-muted whitespace-nowrap">1 USD =</span>
-            <input
-              type="number"
-              step="0.0001"
-              value={form.unitsPerUsd}
-              onChange={(e) => patch({ unitsPerUsd: e.target.value })}
-              className={`${inputCls} w-full`}
-              title={`Cuántos ${form.currency} equivalen a 1 USD`}
-              disabled={form.currency === "USD"}
-            />
-            <span className="text-xs text-ink-muted">{form.currency}</span>
-          </div>
-          <button
-            type="button"
-            onClick={guardarTasa}
-            disabled={savingRate || form.currency === "USD"}
-            className="text-xs text-gold-dark border border-gold-soft rounded-md px-2 py-2 hover:bg-gold-soft/40 disabled:opacity-40"
-            title="Guardar esta tasa como la actual (queda historizada)"
-          >
-            {savingRate ? "..." : "Guardar tasa"}
-          </button>
+          <TasaDeLaCompra
+            currency={form.currency}
+            unitsPerUsd={form.unitsPerUsd}
+            fuente={fuenteTasa}
+            onManual={(v) => patch({ unitsPerUsd: v })}
+          />
           <div className="text-sm text-ink-muted text-right">
             {usdPreview != null && (
               <span>
@@ -890,6 +870,8 @@ export function Compras() {
           {flash && <span className="text-positive text-sm">✓ {flash}</span>}
           {error && <span className="text-negative text-sm">{error}</span>}
         </div>
+
+        {yuanes.aviso}
 
         {/* Queda hasta que se cierra: el flash de "Carta agregada" se va solo. */}
         {pedidos.length > 0 && (
@@ -1001,6 +983,59 @@ export function Compras() {
           }}
         />
       )}
+    </div>
+  );
+}
+
+/**
+ * La tasa de la compra, solo a la vista: la pone el sistema (promedio del
+ * saldo de yuanes, blue de dolarhoy o la última cargada). Únicamente si no hay
+ * ninguna se deja escribir, para no trabar la carga.
+ */
+function TasaDeLaCompra({
+  currency,
+  unitsPerUsd,
+  fuente,
+  onManual,
+}: {
+  currency: Currency;
+  unitsPerUsd: string;
+  fuente: Tasa | null;
+  onManual: (v: string) => void;
+}) {
+  const caja = "col-span-2 flex flex-col justify-center min-w-0 rounded-md bg-paper/60 border border-border px-3 py-1.5";
+  if (currency === "USD") return <div className={`${caja} text-xs text-ink-muted`}>En dólares: sin tasa</div>;
+  const units = Number(unitsPerUsd);
+  if (!(units > 0)) {
+    if (!fuente) return <div className={`${caja} text-xs text-ink-muted`}>Buscando la tasa…</div>;
+    return (
+      <div className="col-span-2 flex items-center gap-1 min-w-0">
+        <span className="text-xs text-ink-muted whitespace-nowrap">1 USD =</span>
+        <input
+          type="number"
+          step="0.0001"
+          value={unitsPerUsd}
+          onChange={(e) => onManual(e.target.value)}
+          placeholder="No hay tasa: cargala"
+          className={`${inputCls} w-full`}
+        />
+        <span className="text-xs text-ink-muted">{currency}</span>
+      </div>
+    );
+  }
+  const origen = fuente?.delSaldo
+    ? "promedio de tu saldo de yuanes"
+    : fuente?.deDolarhoy
+      ? "dólar blue de hoy"
+      : currency === "CNY"
+        ? "sin saldo de yuanes: última tasa cargada"
+        : "última tasa cargada";
+  return (
+    <div className={caja} title={`Cuántos ${currency} equivalen a 1 USD`}>
+      <span className="text-sm">
+        1 USD = <b>{currency === "CNY" ? tasaCorta(units) : montoCorto(units)}</b> {currency === "CNY" ? "¥" : "$"}
+      </span>
+      <span className="text-[11px] text-ink-muted leading-tight">{origen}</span>
     </div>
   );
 }

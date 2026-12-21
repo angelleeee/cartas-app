@@ -6,6 +6,7 @@ import type { Currency } from "../api/types";
 import { TopBar } from "../components/TopBar";
 import { StatCard } from "../components/StatCard";
 import { Modal } from "../components/Modal";
+import { useAvisoYuanes } from "../components/AvisoYuanes";
 import { CURRENCY_SYMBOL, fechaCorta, montoConAdicionales, montoCorto } from "../format";
 
 // Cada envío marítimo (barco) es como un pedido o una tanda: se le suman las
@@ -512,6 +513,7 @@ function GastosDelEnvio({
   onError: (err: any) => void;
 }) {
   const [form, setForm] = useState(GASTO_VACIO);
+  const yuanes = useAvisoYuanes();
   // Envíos marítimos cargados en Gastos antes de que existieran los envíos:
   // se pueden traer a este barco.
   const [sueltos, setSueltos] = useState<GastoDelEnvio[]>([]);
@@ -567,6 +569,7 @@ function GastosDelEnvio({
       });
       setForm((f) => ({ ...GASTO_VACIO, currency: f.currency, unitsPerUsd: f.unitsPerUsd }));
       onChanged("Gasto anotado y repartido entre las cartas");
+      if (form.currency === "CNY") yuanes.revisar();
     } catch (err) {
       onError(err);
     }
@@ -655,6 +658,7 @@ function GastosDelEnvio({
             Anotar gasto
           </button>
         </div>
+        {yuanes.aviso}
       </form>
 
       <div className="bg-surface border border-border rounded-lg overflow-x-auto">

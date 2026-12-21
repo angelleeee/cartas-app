@@ -13,6 +13,7 @@ const Inventario = lazy(() => import("./pages/Inventario").then((m) => ({ defaul
 const Compras = lazy(() => import("./pages/Compras").then((m) => ({ default: m.Compras })));
 const Ventas = lazy(() => import("./pages/Ventas").then((m) => ({ default: m.Ventas })));
 const Gastos = lazy(() => import("./pages/Gastos").then((m) => ({ default: m.Gastos })));
+const Yuanes = lazy(() => import("./pages/Yuanes").then((m) => ({ default: m.Yuanes })));
 const EnviosMaritimos = lazy(() => import("./pages/EnviosMaritimos").then((m) => ({ default: m.EnviosMaritimos })));
 const Vendedores = lazy(() => import("./pages/Vendedores").then((m) => ({ default: m.Vendedores })));
 const Clientes = lazy(() => import("./pages/Clientes").then((m) => ({ default: m.Clientes })));
@@ -42,6 +43,7 @@ export default function App() {
               <Route path="/compras" element={<Compras />} />
               <Route path="/ventas" element={<Ventas />} />
               <Route path="/gastos" element={<Gastos />} />
+              <Route path="/yuanes" element={<Yuanes />} />
               <Route path="/envios" element={<EnviosMaritimos />} />
               <Route path="/vendedores" element={<Vendedores />} />
               <Route path="/clientes" element={<Clientes />} />

@@ -52,3 +52,22 @@ export const montoCorto = (n: number | string) => montoExacto(Math.round(Number(
 
 /** Fecha corta (dd/mm/aaaa). Las fechas se guardan a medianoche UTC: se muestran en UTC para no correrse un día. */
 export const fechaCorta = (d: string | Date) => new Date(d).toLocaleDateString("es-AR", { timeZone: "UTC" });
+
+/** Una tasa (¥ por 1 USD) como se escribe: hasta 4 decimales y sin ceros de más: 6.5, 6.7194. */
+export const tasaCorta = (n: number | string) => String(Math.round(Number(n) * 10000) / 10000);
+
+/**
+ * Lee un número escrito a la argentina: "220.000" = 220000, "1.138,21" =
+ * 1138.21. Con coma, los puntos son de miles. Sin coma, un punto seguido de
+ * justo 3 dígitos también es de miles ("1.705"), salvo que `conMiles` sea
+ * false: una tasa como "6.700" es 6,7, no 6700. NaN si no es un número.
+ */
+export function leerNumero(texto: string, conMiles = true): number {
+  const t = texto.trim().replace(/[\s$¥]/g, "");
+  if (!t) return NaN;
+  let normal = t;
+  if (t.includes(",")) normal = t.replace(/\./g, "").replace(",", ".");
+  else if (conMiles && /^\d{1,3}(\.\d{3})+$/.test(t)) normal = t.replace(/\./g, "");
+  const n = Number(normal);
+  return Number.isFinite(n) ? n : NaN;
+}

@@ -16,6 +16,7 @@ import { checklistsRouter } from "./routes/checklists.routes";
 import { statsRouter } from "./routes/stats.routes";
 import { exportRouter } from "./routes/export.routes";
 import { wishesRouter } from "./routes/wishes.routes";
+import { yuanRouter } from "./routes/yuan.routes";
 import { authRouter, exigirSesion, type ConfigAuth } from "./routes/auth.routes";
 
 /** La app Express, sin escuchar en ningún puerto (así se puede probar). */
@@ -43,6 +44,7 @@ export function crearApp(auth: ConfigAuth) {
   app.use("/stats", statsRouter);
   app.use("/export", exportRouter);
   app.use("/wishes", wishesRouter);
+  app.use("/yuan", yuanRouter);
 
   app.get("/health", (_req, res) => res.json({ ok: true }));
 

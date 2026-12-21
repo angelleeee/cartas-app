@@ -27,6 +27,7 @@ const NAV: { grupo: string; items: Item[] }[] = [
     items: [
       { to: "/ventas", label: "Ventas", icono: "ventas" },
       { to: "/gastos", label: "Gastos", icono: "gastos" },
+      { to: "/yuanes", label: "Yuanes", icono: "yuanes" },
       { to: "/clientes", label: "Clientes", icono: "clientes" },
     ],
   },
