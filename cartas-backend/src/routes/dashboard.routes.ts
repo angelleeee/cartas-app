@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { prisma } from "../lib/prisma";
 import { asyncHandler } from "../middleware/errorHandler";
-import { ProductStatus } from "@prisma/client";
+import { ProductStatus } from "../generated/prisma/client";
 import { toUsd } from "../services/currency.service";
 import { ENVIO_CATEGORIES } from "./stats.routes";
 import { resumenDePendientes } from "../services/pendientes.service";

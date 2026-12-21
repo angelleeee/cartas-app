@@ -69,9 +69,13 @@ function FilaLlegada({
   );
 }
 
+/** De dónde viene el envío: el vendedor de Card Hobby, o Página amarilla (que no tiene vendedor). */
+const origen = (data: ArrivalsResponse) =>
+  data.expense.seller?.name ?? (data.expense.category === "PAGINA_AMARILLA" ? "Página amarilla" : "Card Hobby");
+
 /**
- * Modal de "Llegadas": las cartas y lotes que cubre este envío de Card Hobby
- * (las que quedaron tildadas en "Recalcular"), para marcar de una cuáles
+ * Modal de "Llegadas": las cartas y lotes que cubre este envío de Card Hobby o
+ * de Página amarilla (las que quedaron tildadas en "Recalcular"), para marcar de una cuáles
  * llegaron. Lo normal es que llegue todo junto, así que está el botón "Llegó
  * todo" y después se corrigen las dos o tres que no aparecieron.
  */
@@ -224,7 +228,7 @@ export function LlegadasModal({
       );
     }
 
-    const encabezado = `Envío de ${data.expense.seller?.name ?? "Card Hobby"} del ${fechaCorta(data.expense.date)}`;
+    const encabezado = `Envío de ${origen(data)} del ${fechaCorta(data.expense.date)}`;
     const cuerpo = grupos
       .filter((g) => g.lineas.length > 0)
       .map((g) => `*${g.titulo} (${g.lineas.length})*\n${g.lineas.join("\n")}`);
@@ -235,7 +239,7 @@ export function LlegadasModal({
     <Modal title="Llegadas del envío" onClose={onClose} medium>
       <div className="space-y-3">
         <p className="text-sm text-ink-muted -mt-3">
-          {data?.expense.seller?.name ?? "—"}
+          {data ? origen(data) : "—"}
           {data && ` · ${fechaCorta(data.expense.date)}`}
         </p>
 

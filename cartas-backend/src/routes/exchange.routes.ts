@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { prisma } from "../lib/prisma";
 import { asyncHandler } from "../middleware/errorHandler";
-import { Currency } from "@prisma/client";
+import { Currency } from "../generated/prisma/client";
 
 export const exchangeRouter = Router();
 

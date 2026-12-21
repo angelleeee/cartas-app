@@ -1,10 +1,13 @@
+// El cliente se genera dentro de src/ (no se sube a git) en formato CommonJS,
+// como el resto del backend. La URL de la base está en prisma.config.ts.
 generator client {
-  provider = "prisma-client-js"
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat = "cjs"
 }
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
 }
 
 // ==========================================================
@@ -160,7 +163,6 @@ model Product {
   status   ProductStatus @default(EN_TRANSITO_DEPOSITO)
   location String?
   notes    String?
-  photoUrl String?
   weightGrams Decimal?   @db.Decimal(10, 2) // usado para distribución "por peso"
 
   // Precio al que se ofrece (por unidad), en pesos o dólares. Se anota desde

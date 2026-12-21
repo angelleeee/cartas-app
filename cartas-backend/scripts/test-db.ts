@@ -61,7 +61,7 @@ if (apunta !== base) {
 }
 
 console.log(`\n▶ Base de prueba: ${base}. Reseteando (migraciones desde cero)...\n`);
-if (correr("npx", ["prisma", "migrate", "reset", "--force", "--skip-seed", "--skip-generate"]).codigo !== 0) {
+if (correr("npx", ["prisma", "migrate", "reset", "--force"]).codigo !== 0) {
   process.exit(1);
 }
 

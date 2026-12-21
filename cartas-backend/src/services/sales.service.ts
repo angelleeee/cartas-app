@@ -1,6 +1,6 @@
 import { prisma } from "../lib/prisma";
 import { httpError } from "../middleware/errorHandler";
-import { Currency, Prisma, ProductStatus, PurchaseItemStatus, SaleChannel } from "@prisma/client";
+import { Currency, Prisma, ProductStatus, PurchaseItemStatus, SaleChannel } from "../generated/prisma/client";
 import { costosUnitarios } from "./distribution.service";
 import { toUsd, round2, round4 } from "./currency.service";
 import { removeIfOrphan, syncProductFromPurchase } from "./inventory-sync.service";

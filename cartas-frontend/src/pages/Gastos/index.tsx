@@ -18,7 +18,7 @@ import { RecalcularModal } from "./components/RecalcularModal";
 import { Reparto } from "./components/Reparto";
 import { Seguimiento } from "./components/Seguimiento";
 import { TablaAdicionales } from "./components/TablaAdicionales";
-import { campoCls, TIPOS, CON_GASTOS_ADICIONALES, EMPTY } from "./constantes";
+import { campoCls, TIPOS, CON_GASTOS_ADICIONALES, EMPTY, SE_REPARTEN } from "./constantes";
 import { tipoLabel } from "./helpers";
 import type { ExpenseRow, PaginaGastos, ExtraDraft } from "./tipos";
 
@@ -330,31 +330,31 @@ export function Gastos() {
                   <Seguimiento expense={e} onSaved={(msg) => { load(); avisar(msg); }} onError={setError} />
                 </td>
                 <td className="px-4 py-2.5 text-ink-muted">
-                  {e.category !== "CARDHOBBY" ? "—" : <Reparto expense={e} />}
+                  {SE_REPARTEN.includes(e.category) ? <Reparto expense={e} /> : "—"}
                 </td>
                 <td className="px-4 py-2.5 text-right whitespace-nowrap">
                   <div className="flex items-center justify-end gap-1.5">
-                    {e.category === "CARDHOBBY" && (
-                      <>
-                        <button
-                          onClick={() => setLlegadas(e)}
-                          className={`text-xs border rounded-md px-2 py-1 ${
-                            e.arrivalsCompletedAt
-                              ? "border-positive/30 text-positive font-medium"
-                              : "border-border text-ink-muted hover:text-ink"
-                          }`}
-                          title="Marcar qué cartas de este envío llegaron y cuáles no"
-                        >
-                          {e.arrivalsCompletedAt ? "✓ Llegadas" : "Llegadas"}
-                        </button>
-                        <button
-                          onClick={() => setRecalcular(e)}
-                          className="text-xs border border-border rounded-md px-2 py-1 text-ink-muted hover:text-ink"
-                          title="Elegir entre qué cartas se reparte este envío"
-                        >
-                          Recalcular
-                        </button>
-                      </>
+                    {SE_REPARTEN.includes(e.category) && (
+                      <button
+                        onClick={() => setLlegadas(e)}
+                        className={`text-xs border rounded-md px-2 py-1 ${
+                          e.arrivalsCompletedAt
+                            ? "border-positive/30 text-positive font-medium"
+                            : "border-border text-ink-muted hover:text-ink"
+                        }`}
+                        title="Marcar qué cartas de este envío llegaron y cuáles no"
+                      >
+                        {e.arrivalsCompletedAt ? "✓ Llegadas" : "Llegadas"}
+                      </button>
+                    )}
+                    {SE_REPARTEN.includes(e.category) && (
+                      <button
+                        onClick={() => setRecalcular(e)}
+                        className="text-xs border border-border rounded-md px-2 py-1 text-ink-muted hover:text-ink"
+                        title="Elegir entre qué cartas se reparte este envío"
+                      >
+                        Recalcular
+                      </button>
                     )}
                     <button
                       onClick={() => setEditar(e)}

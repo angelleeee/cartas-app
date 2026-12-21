@@ -55,6 +55,7 @@ export interface Candidato {
   parallel: string | null;
   quantity: number;
   purchaseDate: string;
+  vendedor: string | null;
   unitPriceUsd: number;
   incluida: boolean;
 }
@@ -66,6 +67,7 @@ export interface CandidatosResponse {
     amount: number;
     currency: Currency;
     amountUsd: number;
+    category: string;
     seller: { id: string; name: string } | null;
   };
   rango: { days: number; desde: string; hasta: string; opciones: number[] };
@@ -79,6 +81,7 @@ interface LoteCandidato {
   purchaseId: string;
   name: string;
   purchaseDate: string;
+  vendedor: string | null;
   cantidad: number;
   cargadas: number;
   noLlegaron: number;
@@ -124,6 +127,7 @@ export interface ArrivalsResponse {
     amount: number;
     currency: Currency;
     amountUsd: number;
+    category: string;
     seller: { id: string; name: string } | null;
   };
   cards: ArrivalCard[];

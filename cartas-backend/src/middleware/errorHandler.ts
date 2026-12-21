@@ -1,5 +1,5 @@
 import { NextFunction, Request, Response } from "express";
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../generated/prisma/client";
 
 /** Crea un Error con un código de estado HTTP para devolver respuestas claras. */
 export function httpError(statusCode: number, message: string) {

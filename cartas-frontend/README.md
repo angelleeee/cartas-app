@@ -37,7 +37,7 @@ Lo que estaba en la lista de pendientes, según el código actual:
 
 | Qué | Estado |
 |---|---|
-| Fotos de cartas | **Descartado:** no se va a hacer. El campo `Product.photoUrl` sigue en la base, pero no se usa. |
+| Fotos de cartas | **Descartado:** no se va a hacer. El campo `Product.photoUrl`, que nunca se usó, se sacó de la base. |
 | Importador de Excel | **Pendiente.** No hay importación de planillas; lo que existe es «Importar checklist» en Compras, que toma una lista pegada como texto. |
 | Buscador global | **Pendiente.** Cada página tiene sus propios filtros (Inventario busca por varios datos, sin importar tildes), pero no hay una búsqueda de toda la app. |
 | Reportes | **Hecho en parte.** Estadísticas (ganancia y gastos por mes, filtrable por categoría), los paneles del Dashboard y la exportación del inventario de un mes a Google Sheets. No hay reportes descargables (PDF o Excel). |

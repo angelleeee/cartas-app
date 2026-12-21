@@ -26,6 +26,12 @@ export const OTROS_TIPOS: Record<string, string> = {
   USO_PERSONAL: "Uso personal",
 };
 
+// Los envíos que se reparten entre las cartas eligiéndolas en "Recalcular" y
+// cuyas cartas se marcan en "Llegadas".
+// Card Hobby busca por vendedor; Página amarilla, entre todas las compras de
+// las fechas cercanas.
+export const SE_REPARTEN = ["CARDHOBBY", "PAGINA_AMARILLA"];
+
 // Solo los envíos admiten gastos adicionales además del costo del envío.
 export const CON_GASTOS_ADICIONALES = ["ENVIO_MARITIMO", "ENVIO_CHINA_ARGENTINA", "ENVIO_DEPOSITO_COURIER"];
 

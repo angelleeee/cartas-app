@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 
 // Primero: comprueba que la base sea de prueba, antes de cargar Prisma.
 import { levantarApi, prisma, vaciarBase, type ApiDePrueba } from "../testing/apiDePrueba";
+import { calcularCostoReal } from "../services/distribution.service";
 
 let api: ApiDePrueba;
 let sellerId: string;
@@ -29,10 +30,10 @@ beforeEach(async () => {
 });
 
 /** Compra de una carta (o de varias unidades de un producto), ya llegada. */
-async function comprar({ precioCny = 100, cantidad = 1, tasa = 0.14 } = {}) {
+async function comprar({ precioCny = 100, cantidad = 1, tasa = 0.14, vendedor = "", fecha = "2026-12-01" } = {}) {
   const r = await api.post("/purchases", {
-    sellerId,
-    date: "2026-12-01",
+    sellerId: vendedor || sellerId,
+    date: fecha,
     currency: "CNY",
     exchangeRate: tasa,
     status: "RECIBIDO_DEPOSITO", // "Llegado": ya se puede vender
@@ -267,5 +268,96 @@ describe("cargar un lote sin detalle", () => {
     });
     assert.equal(r.status, 400);
     assert.equal(await prisma.purchase.count(), 0);
+  });
+});
+
+describe("repartir un envío de Página amarilla", () => {
+  async function otroVendedor() {
+    const r = await api.post("/sellers", { name: "Otro vendedor" });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    return r.body.id as string;
+  }
+  async function gasto(datos: Record<string, unknown>) {
+    const r = await api.post("/expenses", { amount: 10, currency: "USD", exchangeRate: 1, date: "2026-12-02", ...datos });
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    return r.body.id as string;
+  }
+  const candidatas = async (expenseId: string) => {
+    const r = await api.get(`/expenses/${expenseId}/distribution-candidates?days=3`);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    return r.body.cards as { productId: string; incluida: boolean; vendedor: string | null }[];
+  };
+  const envioDe = async (productId: string) => (await calcularCostoReal(productId)).envioUsd;
+
+  it("ofrece las compras de todos los vendedores de esas fechas, sin marcar, y reparte entre las elegidas", async () => {
+    const otro = await otroVendedor();
+    const a = (await comprar()).items[0].productId; // 1/12, vendedor de prueba
+    const b = (await comprar({ vendedor: otro, fecha: "2026-12-02" })).items[0].productId;
+    const lejos = (await comprar({ fecha: "2026-11-01" })).items[0].productId; // fuera de los 3 días
+
+    const id = await gasto({ category: "PAGINA_AMARILLA", description: "Envío Página amarilla" });
+    const cards = await candidatas(id);
+    assert.deepEqual(cards.map((c) => c.productId).sort(), [a, b].sort());
+    assert.ok(cards.every((c) => !c.incluida), "de entrada no viene ninguna marcada");
+    assert.deepEqual(cards.map((c) => c.vendedor).sort(), ["Otro vendedor", "Vendedor de prueba"]);
+
+    const r = await api.post(`/expenses/${id}/distribute`, { productIds: [a, b], lotIds: [] });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(await envioDe(a), 5);
+    assert.equal(await envioDe(b), 5);
+    assert.equal(await envioDe(lejos), 0);
+
+    // Al cambiar el monto del gasto, el reparto se rehace solo.
+    const editado = await api.put(`/expenses/${id}`, { amount: 20 });
+    assert.equal(editado.status, 200, JSON.stringify(editado.body));
+    assert.equal(await envioDe(a), 10);
+    assert.equal(await envioDe(b), 10);
+  });
+
+  it("una carta con el envío de Página amarilla no entra en uno de Card Hobby (ni al revés)", async () => {
+    const conPagina = (await comprar()).items[0].productId;
+    const libre = (await comprar()).items[0].productId;
+
+    const pagina = await gasto({ category: "PAGINA_AMARILLA" });
+    assert.equal((await api.post(`/expenses/${pagina}/distribute`, { productIds: [conPagina], lotIds: [] })).status, 200);
+
+    // Card Hobby sigue buscando por vendedor y viene marcado, sin la ya tomada.
+    const cardhobby = await gasto({ category: "CARDHOBBY", sellerId });
+    const cards = await candidatas(cardhobby);
+    assert.deepEqual(cards.map((c) => [c.productId, c.incluida]), [[libre, true]]);
+
+    const doble = await api.post(`/expenses/${cardhobby}/distribute`, { productIds: [conPagina, libre], lotIds: [] });
+    assert.equal(doble.status, 409, JSON.stringify(doble.body));
+    assert.equal(await envioDe(conPagina), 10); // sigue con un solo envío
+  });
+
+  it("sus cartas se marcan en Llegadas, como las de Card Hobby", async () => {
+    const compra = await comprar();
+    await prisma.purchaseItem.updateMany({ data: { status: "ENVIADO_DEPOSITO" } }); // todavía en camino
+    const id = await gasto({ category: "PAGINA_AMARILLA" });
+    await api.post(`/expenses/${id}/distribute`, { productIds: [compra.items[0].productId], lotIds: [] });
+
+    const llegadas = await api.get(`/expenses/${id}/arrivals`);
+    assert.equal(llegadas.status, 200, JSON.stringify(llegadas.body));
+    assert.equal(llegadas.body.expense.category, "PAGINA_AMARILLA");
+    assert.deepEqual(
+      llegadas.body.cards.map((c: { itemId: string }) => c.itemId),
+      [compra.items[0].id]
+    );
+
+    const marcar = await api.put(`/expenses/${id}/arrivals`, {
+      cards: [{ itemId: compra.items[0].id, status: "RECIBIDO_DEPOSITO" }],
+    });
+    assert.equal(marcar.status, 200, JSON.stringify(marcar.body));
+    assert.equal(marcar.body.llegaron, 1);
+    const item = await prisma.purchaseItem.findUniqueOrThrow({ where: { id: compra.items[0].id } });
+    assert.equal(item.status, "RECIBIDO_DEPOSITO");
+  });
+
+  it("cuenta como envío en Estadísticas", async () => {
+    await gasto({ category: "PAGINA_AMARILLA", amount: 7 });
+    const r = await api.get("/stats?month=2026-12&vista=caja");
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.mes.enviosUsd, 7);
   });
 });

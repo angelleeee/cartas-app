@@ -1,4 +1,4 @@
-import { Prisma, ShipmentMode, ShipmentType } from "@prisma/client";
+import { Prisma, ShipmentMode, ShipmentType } from "../generated/prisma/client";
 import { toUsd } from "./currency.service";
 import { divisorLote, repartirEnvioEntreCartas } from "./lots.service";
 

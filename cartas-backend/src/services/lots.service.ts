@@ -1,9 +1,16 @@
-import { ExpenseCategory, Prisma } from "@prisma/client";
+import { ExpenseCategory, Prisma } from "../generated/prisma/client";
 import { repartirProporcional, round4, toUsd } from "./currency.service";
 import { httpError } from "../middleware/errorHandler";
 import { repartirEnvioMaritimo } from "./maritimo.service";
 
 type Tx = Prisma.TransactionClient;
+
+/**
+ * Envíos que se reparten eligiendo las cartas en "Recalcular" (Gastos). Los de
+ * Card Hobby se buscan por vendedor; los de Página amarilla, entre todas las
+ * compras de las fechas cercanas. Una carta tiene a lo sumo uno de estos envíos.
+ */
+export const GASTOS_REPARTIBLES: ExpenseCategory[] = [ExpenseCategory.CARDHOBBY, ExpenseCategory.PAGINA_AMARILLA];
 
 /**
  * Entre cuántas cartas se divide un lote sin detalle: la cantidad comprada,
@@ -200,7 +207,7 @@ export async function repartirGasto(tx: Tx, expenseId: string, sel: { productIds
     where: {
       productId: { in: sueltas.map((i) => i.productId) },
       expenseId: { not: expenseId },
-      expense: { category: ExpenseCategory.CARDHOBBY },
+      expense: { category: { in: GASTOS_REPARTIBLES } },
     },
     select: { product: { select: { name: true } } },
   });
@@ -254,7 +261,7 @@ export async function actualizarEnviosDeCompra(tx: Tx, purchaseId: string, cambi
     tx.expenseLot.findUnique({ where: { purchaseId }, select: { expenseId: true } }),
     tx.expenseDistribution.findMany({
       where: {
-        expense: { category: ExpenseCategory.CARDHOBBY },
+        expense: { category: { in: GASTOS_REPARTIBLES } },
         OR: [
           { product: { purchaseItems: { some: { purchaseId } } } },
           ...(cambios.quitar ? [{ productId: cambios.quitar }] : []),

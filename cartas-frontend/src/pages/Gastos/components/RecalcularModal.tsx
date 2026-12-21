@@ -7,7 +7,8 @@ import { usdPorCarta } from "../helpers";
 import type { Candidato, CandidatosResponse } from "../tipos";
 
 /**
- * Modal de "Recalcular": muestra las cartas compradas al mismo vendedor dentro
+ * Modal de "Recalcular": muestra las cartas compradas al mismo vendedor (Card
+ * Hobby) o a cualquiera (Página amarilla) dentro
  * de un rango de días (3 por defecto) antes o después de la fecha del gasto, y
  * reparte el costo del envío entre las que se elijan. Sirve para re-armar el grupo cuando el envío llevó más cartas
  * que las que se habían agrupado al pagarlo.
@@ -112,14 +113,25 @@ export function RecalcularModal({
     }
   }
 
+  // Página amarilla no tiene vendedor: la lista trae compras de todos, así
+  // que cada fila dice de quién es.
+  const porVendedor = data?.expense.category !== "PAGINA_AMARILLA";
+  const deQuien = (vendedor: string | null) => (!porVendedor && vendedor ? ` · ${vendedor}` : "");
+
   const detalle = (c: Candidato) => [c.sport, c.set, c.insertName, c.parallel].filter(Boolean).join(" · ") || "—";
 
   return (
     <Modal title="Recalcular reparto del envío" onClose={onClose}>
       <div className="space-y-3">
         <p className="text-xs text-ink-muted">
-          Cartas y lotes comprados a <b>{data?.expense.seller?.name ?? "—"}</b> dentro de los días elegidos, antes
-          o después de la fecha del gasto. No se listan las que ya tienen el envío de otro gasto. Tildá lo que
+          {porVendedor ? (
+            <>
+              Cartas y lotes comprados a <b>{data?.expense.seller?.name ?? "—"}</b> dentro de los días elegidos,
+            </>
+          ) : (
+            <>Cartas y lotes de todas las compras hechas dentro de los días elegidos,</>
+          )}{" "}
+          antes o después de la fecha del gasto. No se listan las que ya tienen el envío de otro gasto. Tildá lo que
           entró en este envío: el costo se divide por la cantidad total de cartas (un lote cuenta por su cantidad,
           aunque todavía no tenga cartas cargadas).
         </p>
@@ -163,7 +175,7 @@ export function RecalcularModal({
           <p className="text-sm text-ink-muted">Buscando cartas...</p>
         ) : data.cards.length === 0 && data.lotes.length === 0 ? (
           <p className="text-sm text-ink-muted">
-            No hay cartas de este vendedor sin envío asignado en ese rango. Probá ampliarlo.
+            No hay cartas {porVendedor ? "de este vendedor " : ""}sin envío asignado en ese rango. Probá ampliarlo.
           </p>
         ) : (
           <div className="border border-border rounded-md max-h-72 overflow-y-auto">
@@ -189,6 +201,7 @@ export function RecalcularModal({
                     </td>
                     <td className="px-3 py-2 text-xs text-ink-muted whitespace-nowrap">
                       {fechaCorta(l.purchaseDate)} · x{l.cantidad}
+                      {deQuien(l.vendedor)}
                     </td>
                   </tr>
                 ))}
@@ -208,6 +221,7 @@ export function RecalcularModal({
                     <td className="px-3 py-2 text-xs text-ink-muted whitespace-nowrap">
                       {fechaCorta(c.purchaseDate)}
                       {c.quantity > 1 && ` · x${c.quantity}`}
+                      {deQuien(c.vendedor)}
                     </td>
                   </tr>
                 ))}

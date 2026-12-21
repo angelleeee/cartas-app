@@ -490,9 +490,9 @@ export function Compras() {
     }
   }
 
-  // Llegada de un lote entero. Los que viajan en un envío de Card Hobby
-  // también se marcan desde Gastos -> Llegadas; los que no (por ejemplo,
-  // compras de Página amarilla) solo se pueden marcar desde acá.
+  // Llegada de un lote entero. Los que van en un envío de Card Hobby o de
+  // Página amarilla también se marcan desde Gastos -> Llegadas; los que no
+  // tienen envío repartido solo se pueden marcar desde acá.
   async function marcarLlegadaLote(lote: PurchaseRow, status: EstadoLlegadaLote) {
     if (status === lote.status) return;
     setError(null);

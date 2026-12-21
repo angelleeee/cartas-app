@@ -14,6 +14,7 @@ const monthKey = (d: Date) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 
 // Categorías de gasto que cuentan como "envíos" (incluye las heredadas).
 export const ENVIO_CATEGORIES = new Set<string>([
   "CARDHOBBY",
+  "PAGINA_AMARILLA",
   "ENVIO_MARITIMO",
   "ENVIO_DEPOSITO_COURIER",
   "ENVIO_CHINA_ARGENTINA",

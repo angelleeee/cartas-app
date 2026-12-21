@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { DistributionMethod } from "@prisma/client";
+import { DistributionMethod } from "../generated/prisma/client";
 
 import { round4 } from "./currency.service";
 import {

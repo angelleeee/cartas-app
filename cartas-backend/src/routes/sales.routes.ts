@@ -11,7 +11,7 @@ import { precioPorUnidad, repartirProporcional, round2, round4 } from "../servic
 import { exigirLlegadas, sinLlegar } from "../services/llegadas.service";
 import { TX_MARCAR } from "../services/status.service";
 import { actualizarEstadoPorVentas, unidadesDisponibles } from "../services/inventory-sync.service";
-import { Prisma, ProductStatus, Currency, SaleChannel, PurchaseItemStatus } from "@prisma/client";
+import { Prisma, ProductStatus, Currency, SaleChannel, PurchaseItemStatus } from "../generated/prisma/client";
 
 export const salesRouter = Router();
 

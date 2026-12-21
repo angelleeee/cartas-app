@@ -1,4 +1,4 @@
-import { Prisma, ProductStatus, PurchaseItemStatus } from "@prisma/client";
+import { Prisma, ProductStatus, PurchaseItemStatus } from "../generated/prisma/client";
 import { httpError } from "../middleware/errorHandler";
 import { PRODUCT_STATUS_FOR } from "./inventory-sync.service";
 

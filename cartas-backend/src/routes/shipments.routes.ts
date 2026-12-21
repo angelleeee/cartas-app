@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { Prisma, ShipmentStatus } from "@prisma/client";
+import { Prisma, ShipmentStatus } from "../generated/prisma/client";
 import { prisma } from "../lib/prisma";
 import { asyncHandler, httpError } from "../middleware/errorHandler";
 import { distributeShipmentCost } from "../services/distribution.service";

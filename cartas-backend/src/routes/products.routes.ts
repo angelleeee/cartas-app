@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../generated/prisma/client";
 import { prisma } from "../lib/prisma";
 import { ajustarPagina, leerPagina, paginado, pidePagina } from "../lib/paginacion";
 import { asyncHandler, httpError } from "../middleware/errorHandler";
@@ -8,6 +8,7 @@ import { rangoDelMes } from "../lib/mes";
 import { costoCompraUsd } from "../services/maritimo.service";
 import { calcularCostoReal, costoVacio, costosReales } from "../services/distribution.service";
 import { PRODUCT_STATUS_FOR, PURCHASE_STATUS_FOR, removeIfOrphan, syncProductFromPurchase } from "../services/inventory-sync.service";
+import { GASTOS_REPARTIBLES } from "../services/lots.service";
 
 export const productsRouter = Router();
 
@@ -137,10 +138,11 @@ async function enriquecer(products: ProductoBase[], soloEstas: boolean) {
         },
       },
     }),
-    // El envío de Card Hobby en el que vino la carta (su grupo en Gastos):
-    // por el reparto o, si es de un lote, por el envío que cubre al lote.
+    // El envío de Card Hobby o de Página amarilla en el que vino la carta (su
+    // grupo en Gastos): por el reparto o, si es de un lote, por el envío que
+    // cubre al lote.
     prisma.expenseDistribution.findMany({
-      where: { ...deEstas, expense: { category: "CARDHOBBY" } },
+      where: { ...deEstas, expense: { category: { in: GASTOS_REPARTIBLES } } },
       select: { productId: true, expense: { select: ENVIO_SELECT } },
     }),
     prisma.purchaseItem.findMany({

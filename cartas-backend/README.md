@@ -10,7 +10,8 @@ API REST en Node + TypeScript + Express + Prisma (PostgreSQL). La puesta en marc
 | `npm test` | Tests (`node:test` + `ts-node`, archivos `src/**/*.test.ts`; no usan la base) |
 | `npm run test:db` | Tests de integración (`src/**/*.dbtest.ts`) contra la base de `TEST_DATABASE_URL`, que se resetea en cada corrida (`scripts/test-db.ts`) |
 | `npm run build` / `npm start` | Compila a `dist/` y la ejecuta |
-| `npx prisma migrate dev --name <nombre>` | Crea una migración después de cambiar el esquema |
+| `npx prisma migrate dev --name <nombre>` | Crea una migración después de cambiar el esquema (después, `npx prisma generate`) |
+| `npx prisma generate` | Arma el cliente de Prisma en `src/generated/prisma/` (no se sube a git) |
 | `npx prisma migrate deploy` | Aplica las migraciones pendientes |
 | `npm run prisma:studio` | Explorador de la base |
 
@@ -29,6 +30,7 @@ API REST en Node + TypeScript + Express + Prisma (PostgreSQL). La puesta en marc
 
 ```
 prisma/                esquema y migraciones
+prisma.config.ts       configuración de Prisma 7: carga .env y dice dónde están la base, el esquema y las migraciones
 google-apps-script/    Exportar.gs: el script que arma las planillas de Google Sheets
 src/
   server.ts            lee .env, exige APP_PASSWORD y levanta la API
@@ -38,6 +40,7 @@ src/
   lib/                 auth.ts (tokens de sesión y límite de intentos), prisma.ts (cliente único), paginacion.ts, mes.ts (rango UTC de un mes),
                        cardhobby.ts (ID de vendedor de Card Hobby)
   middleware/          errorHandler.ts: httpError, asyncHandler y traducción de errores de Prisma
+  generated/prisma/    cliente de Prisma generado (npx prisma generate; no se sube a git)
   testing/             para los tests de integración: chequeo de la base de prueba, API logueada y vaciarBase()
 scripts/
   test-db.ts           npm run test:db: valida y resetea la base de prueba y corre los *.dbtest.ts

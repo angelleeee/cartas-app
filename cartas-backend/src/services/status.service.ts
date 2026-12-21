@@ -1,4 +1,4 @@
-import { Prisma, PurchaseItemStatus } from "@prisma/client";
+import { Prisma, PurchaseItemStatus } from "../generated/prisma/client";
 import { syncProductFromPurchase, syncProductsFromPurchase } from "./inventory-sync.service";
 
 type Tx = Prisma.TransactionClient;

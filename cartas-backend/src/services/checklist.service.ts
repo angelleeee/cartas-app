@@ -1,4 +1,4 @@
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../generated/prisma/client";
 
 /**
  * Registra (upsert) en el checklist de referencia la colección, insert y

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { PurchaseItemStatus } from "@prisma/client";
+import { PurchaseItemStatus } from "../generated/prisma/client";
 import { yaLlego } from "./llegadas.service";
 
 const compra = (status: PurchaseItemStatus, fecha = "2026-12-01") => ({ status, purchase: { date: new Date(fecha) } });

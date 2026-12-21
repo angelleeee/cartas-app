@@ -22,7 +22,10 @@ jobs:
           cache-dependency-path: cartas-backend/package-lock.json
       - run: npm ci
       # El cliente de Prisma se genera desde el esquema; no hace falta base.
+      # prisma.config.ts igual pide DATABASE_URL: va una que no se usa.
       - run: npx prisma generate
+        env:
+          DATABASE_URL: postgresql://localhost:5432/no_se_usa
       - run: npm run build
       - run: npm test
 
@@ -56,6 +59,8 @@ jobs:
           cache-dependency-path: cartas-backend/package-lock.json
       - run: npm ci
       - run: npx prisma generate
+        env:
+          DATABASE_URL: postgresql://localhost:5432/no_se_usa
       # Resetea cartas_test (migraciones desde cero) y corre src/**/*.dbtest.ts.
       - run: npm run test:db
 

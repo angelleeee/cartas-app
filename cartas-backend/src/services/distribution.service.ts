@@ -1,5 +1,5 @@
 import { prisma } from "../lib/prisma";
-import { DistributionMethod, ShipmentType } from "@prisma/client";
+import { DistributionMethod, ShipmentType } from "../generated/prisma/client";
 import { repartirProporcional, toUsd, round4 } from "./currency.service";
 import { httpError } from "../middleware/errorHandler";
 

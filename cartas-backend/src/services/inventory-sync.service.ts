@@ -1,4 +1,4 @@
-import { Prisma, ProductStatus, PurchaseItemStatus } from "@prisma/client";
+import { Prisma, ProductStatus, PurchaseItemStatus } from "../generated/prisma/client";
 
 type Tx = Prisma.TransactionClient;
 

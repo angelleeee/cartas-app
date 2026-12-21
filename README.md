@@ -9,7 +9,7 @@ cartas-frontend/   Aplicación web en React + Vite + Tailwind
 
 ## Puesta en marcha
 
-Hace falta [Node.js](https://nodejs.org/) y PostgreSQL (acá corre en Docker, en un contenedor llamado `cartas-db`).
+Hace falta [Node.js](https://nodejs.org/) 20.19 o más nuevo (lo pide Prisma 7) y PostgreSQL (acá corre en Docker, en un contenedor llamado `cartas-db`).
 
 ### 1. Base de datos
 
@@ -32,6 +32,7 @@ cd cartas-backend
 npm install
 cp .env.example .env      # completar DATABASE_URL
 npx prisma migrate deploy
+npx prisma generate       # arma el cliente de Prisma en src/generated/
 npm run dev               # http://localhost:4000
 ```
 
@@ -73,7 +74,7 @@ Las rutas salen de `cartas-frontend/src/App.tsx`.
 | **Envíos marítimos** | `/envios` | Cada barco junta sus compras y sus gastos, y muestra lo invertido y lo recuperado. |
 | **Vendedores** | `/vendedores` | Alta y edición. Con el ID de Card Hobby, el nombre abre su perfil. |
 | **Ventas** | `/ventas` | *A concretar*: un renglón por cliente, con el detalle, el cobro y el aviso por WhatsApp. *Concretadas*: por cliente, con costo, cobrado y ganancia. *Regalos*: ventas de cartas que te regalaron, sin costo; se cargan ahí mismo. |
-| **Gastos** | `/gastos` | Envíos de Card Hobby (se reparten entre las cartas), seguimiento y llegadas, y demás gastos. |
+| **Gastos** | `/gastos` | Envíos de Card Hobby y de Página amarilla (se reparten entre las cartas), seguimiento y llegadas, y demás gastos. |
 | **Clientes** | `/clientes` | Historial, bloqueo y lista de deseos: «Para ofrecer» arma el mensaje con las cartas que busca cada uno. |
 
 ## API
@@ -173,7 +174,7 @@ cd cartas-backend
 npm run test:db
 ```
 
-Usan `TEST_DATABASE_URL` (en `.env`), nunca `DATABASE_URL`. Con el contenedor de arriba alcanza con una base `cartas_test` en el mismo Postgres: se crea sola y el backup diario no la incluye (solo vuelca `cartas_db`). Cada corrida la **borra y le aplica las migraciones desde cero**, y cada test la vacía antes de empezar. Para no tocar nunca la real, `test:db` se niega a correr si el nombre no termina en `_test`, si es la misma base que `DATABASE_URL` o si Prisma iba a conectarse a otra base que la pedida.
+Usan `TEST_DATABASE_URL` (en `.env`), nunca `DATABASE_URL`. Con el contenedor de arriba alcanza con una base `cartas_test` en el mismo Postgres: se crea sola y el backup diario no la incluye (solo vuelca `cartas_db`). Cada corrida la **borra y le aplica las migraciones desde cero**, y cada test la vacía antes de empezar. Para no tocar nunca la real, `test:db` se niega a correr si el nombre no termina en `_test`, si es la misma base que `DATABASE_URL` o si Prisma iba a conectarse a otra base que la pedida. Si lo corre un agente de IA (por ejemplo Claude Code), Prisma 7 además frena el reseteo hasta que le des permiso.
 
 Antes de subir cambios, lo mismo que corre el CI:
 
@@ -198,5 +199,5 @@ Se trabaja en `dev` (o en ramas `feature/nombre` que salen de `dev`) y `dev` pas
 | Síntoma | Causa y arreglo |
 |---|---|
 | `Authentication failed` al conectar | La contraseña de `DATABASE_URL` no es la de la base. En Windows también pasa si un servicio de PostgreSQL instalado ocupa el puerto 5432 antes que `cartas-db`: detené ese servicio. |
-| `prisma generate` falla con `EPERM` | El backend está corriendo y tiene tomado el motor de Prisma. Cortalo, generá y volvé a levantarlo. |
+| `Cannot find module '../generated/prisma/client'` | Falta generar el cliente de Prisma: `npx prisma generate` (también después de cambiar el esquema o de `migrate dev`, que en Prisma 7 ya no lo genera solo). |
 | La página no carga datos | Verificá que Docker Desktop esté abierto y el backend en el puerto 4000. |

@@ -4,11 +4,11 @@ import { asyncHandler, httpError } from "../middleware/errorHandler";
 import { rangoDelMes } from "../lib/mes";
 import { ajustarPagina, leerPagina, paginado } from "../lib/paginacion";
 import { toUsd, round4 } from "../services/currency.service";
-import { Currency, PurchaseItemStatus, Prisma } from "@prisma/client";
+import { Currency, PurchaseItemStatus, Prisma } from "../generated/prisma/client";
 import { cardProductData, type CardInput } from "../services/cards.service";
 import { guardarChecklistDelSet, registerCardChecklist } from "../services/checklist.service";
 import { PRODUCT_STATUS_FOR, removeIfOrphan, syncProductFromPurchase } from "../services/inventory-sync.service";
-import { actualizarEnviosDeCompra, repartirGasto, repartirLote, seleccionDeGasto, soltarSiSeCompleto } from "../services/lots.service";
+import { GASTOS_REPARTIBLES, actualizarEnviosDeCompra, repartirGasto, repartirLote, seleccionDeGasto, soltarSiSeCompleto } from "../services/lots.service";
 import { TX_MARCAR, marcarCompra, marcarItem } from "../services/status.service";
 import { ES_MARITIMO, repartirEnvioMaritimo } from "../services/maritimo.service";
 
@@ -797,7 +797,7 @@ purchasesRouter.delete(
       const [lote, dists] = await Promise.all([
         tx.expenseLot.findUnique({ where: { purchaseId: req.params.id } }),
         tx.expenseDistribution.findMany({
-          where: { productId: { in: items.map((i) => i.productId) }, expense: { category: "CARDHOBBY" } },
+          where: { productId: { in: items.map((i) => i.productId) }, expense: { category: { in: GASTOS_REPARTIBLES } } },
           select: { expenseId: true },
           distinct: ["expenseId"],
         }),

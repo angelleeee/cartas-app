@@ -3,8 +3,8 @@ import { prisma } from "../lib/prisma";
 import { asyncHandler, httpError } from "../middleware/errorHandler";
 import { ajustarPagina, leerPagina, paginado, pidePagina } from "../lib/paginacion";
 import { toUsd, round4 } from "../services/currency.service";
-import { Currency, ExpenseCategory, Prisma } from "@prisma/client";
-import { divisorLote, repartirGasto, seleccionDeGasto } from "../services/lots.service";
+import { Currency, ExpenseCategory, Prisma } from "../generated/prisma/client";
+import { GASTOS_REPARTIBLES, divisorLote, repartirGasto, seleccionDeGasto } from "../services/lots.service";
 import { ESTADOS_LLEGADA, TX_MARCAR, esEstadoDeLlegada, marcarCompra, marcarItems } from "../services/status.service";
 import { ES_MARITIMO, repartirEnvioMaritimo } from "../services/maritimo.service";
 
@@ -176,8 +176,9 @@ const finDelDia = (d: Date) =>
 
 /**
  * GET /expenses/:id/distribution-candidates?days=3
- * Cartas y lotes comprados al MISMO vendedor del gasto, dentro de una ventana
- * de `days` días ANTES y DESPUÉS de la fecha del gasto: el envío se suele
+ * Cartas y lotes comprados al MISMO vendedor del gasto (Card Hobby) o a
+ * cualquier vendedor (Página amarilla, que no tiene vendedor), dentro de una
+ * ventana de `days` días ANTES y DESPUÉS de la fecha del gasto: el envío se suele
  * pagar después de comprar las cartas, así que mirar solo hacia adelante
  * dejaba afuera justamente a las candidatas. Alimenta la modal de
  * "Recalcular": se eligen las cartas que entraron en ese envío y se reparte
@@ -193,7 +194,13 @@ expensesRouter.get(
       where: { id: req.params.id },
       include: { seller: { select: { id: true, name: true } }, distributions: true },
     });
-    if (!expense.sellerId) {
+    if (!GASTOS_REPARTIBLES.includes(expense.category)) {
+      throw httpError(400, "Solo los envíos de Card Hobby y de Página amarilla se reparten entre las cartas.");
+    }
+    // Card Hobby busca entre las compras de su vendedor; Página amarilla, entre
+    // todas las de esas fechas.
+    const porVendedor = expense.category === ExpenseCategory.CARDHOBBY;
+    if (porVendedor && !expense.sellerId) {
       throw httpError(400, "Este gasto no tiene vendedor asociado, no se puede repartir entre sus cartas.");
     }
 
@@ -204,7 +211,7 @@ expensesRouter.get(
 
     const purchases = await prisma.purchase.findMany({
       where: {
-        sellerId: expense.sellerId,
+        ...(porVendedor && expense.sellerId ? { sellerId: expense.sellerId } : {}),
         OR: [
           { date: { gte: desde, lte: hasta } },
           // Ya incluidas en este envío (cartas sueltas o lotes enteros).
@@ -213,6 +220,7 @@ expensesRouter.get(
         ],
       },
       include: {
+        seller: { select: { name: true } },
         // Envío de OTRO gasto que ya cubre al lote: no se puede volver a incluir.
         lotShipping: { select: { expense: { select: { id: true, date: true, amount: true, currency: true } } } },
         items: {
@@ -222,7 +230,7 @@ expensesRouter.get(
                 // Envío de OTRO gasto ya repartido sobre la carta: no se puede
                 // volver a incluir (se sumaría el envío dos veces).
                 expenseDistributions: {
-                  where: { expenseId: { not: expense.id }, expense: { category: ExpenseCategory.CARDHOBBY } },
+                  where: { expenseId: { not: expense.id }, expense: { category: { in: GASTOS_REPARTIBLES } } },
                   select: { expense: { select: { id: true, date: true, amount: true, currency: true } } },
                 },
               },
@@ -238,8 +246,10 @@ expensesRouter.get(
       new Set(expense.distributions.map((d) => d.productId)),
     ];
     // Si nunca se repartió, vienen todas marcadas (menos las que ya tienen
-    // otro envío); si ya se repartió, se respeta el grupo anterior.
-    const sinReparto = lotesDelGasto.size === 0 && cartasDelGasto.size === 0;
+    // otro envío); si ya se repartió, se respeta el grupo anterior. En Página
+    // amarilla la lista trae compras de todos los vendedores, así que de
+    // entrada no viene ninguna marcada: se eligen a mano.
+    const sinReparto = porVendedor && lotesDelGasto.size === 0 && cartasDelGasto.size === 0;
     const envio = (e: { id: string; date: Date; amount: Prisma.Decimal; currency: string } | undefined) =>
       e && e.id !== expense.id ? { id: e.id, date: e.date, amount: Number(e.amount), currency: e.currency } : null;
 
@@ -261,6 +271,7 @@ expensesRouter.get(
             parallel: item.product.parallel,
             quantity: item.quantity,
             purchaseDate: p.date,
+            vendedor: p.seller?.name ?? null,
             unitPriceUsd: Number(item.unitPriceUsd),
             incluida: sinReparto || cartasDelGasto.has(item.productId),
           }))
@@ -276,6 +287,7 @@ expensesRouter.get(
           purchaseId: p.id,
           name: p.lotName || "Lote sin nombre",
           purchaseDate: p.date,
+          vendedor: p.seller?.name ?? null,
           cantidad: divisorLote(cargadas, p.lotQuantity),
           cargadas,
           noLlegaron: p.lotMissingQty,
@@ -311,8 +323,8 @@ expensesRouter.post(
   asyncHandler(async (req, res) => {
     const { productIds, lotIds } = req.body as { productIds: string[]; lotIds?: string[] };
     const expense = await prisma.expense.findUniqueOrThrow({ where: { id: req.params.id } });
-    if (expense.category !== ExpenseCategory.CARDHOBBY) {
-      throw httpError(400, "Solo los envíos de Card Hobby se reparten entre las cartas.");
+    if (!GASTOS_REPARTIBLES.includes(expense.category)) {
+      throw httpError(400, "Solo los envíos de Card Hobby y de Página amarilla se reparten entre las cartas.");
     }
     if (!Array.isArray(productIds)) throw httpError(400, "Faltan las cartas a incluir.");
 
@@ -322,7 +334,7 @@ expensesRouter.post(
 );
 
 /**
- * Qué cartas y lotes cubre un envío de Card Hobby: exactamente lo que quedó
+ * Qué cartas y lotes cubre un envío de Card Hobby o de Página amarilla: lo que quedó
  * tildado en "Recalcular". Es el grupo que viajó junto, así que es el grupo
  * cuya llegada se marca junta.
  */
@@ -413,8 +425,8 @@ expensesRouter.get(
         lots: { select: { purchaseId: true } },
       },
     });
-    if (expense.category !== ExpenseCategory.CARDHOBBY) {
-      throw httpError(400, "Solo los envíos de Card Hobby tienen cartas para marcar.");
+    if (!GASTOS_REPARTIBLES.includes(expense.category)) {
+      throw httpError(400, "Solo los envíos de Card Hobby y de Página amarilla tienen cartas para marcar.");
     }
 
     const { cards, lotes } = await contenidoDelEnvio(expense);
@@ -426,6 +438,7 @@ expensesRouter.get(
         amount: Number(expense.amount),
         currency: expense.currency,
         amountUsd: Number(expense.amountUsd),
+        category: expense.category,
         seller: expense.seller,
       },
       cards,
@@ -455,8 +468,8 @@ expensesRouter.put(
         lots: { select: { purchaseId: true } },
       },
     });
-    if (expense.category !== ExpenseCategory.CARDHOBBY) {
-      throw httpError(400, "Solo los envíos de Card Hobby tienen cartas para marcar.");
+    if (!GASTOS_REPARTIBLES.includes(expense.category)) {
+      throw httpError(400, "Solo los envíos de Card Hobby y de Página amarilla tienen cartas para marcar.");
     }
     if ([...cards, ...lotes].some((x) => !esEstadoDeLlegada(x.status))) {
       throw httpError(400, `Estado inválido: se espera ${ESTADOS_LLEGADA.join(", ")}.`);
@@ -562,7 +575,7 @@ expensesRouter.put(
         });
       }
 
-      if (actual.category === ExpenseCategory.CARDHOBBY) {
+      if (GASTOS_REPARTIBLES.includes(actual.category)) {
         const sel = await seleccionDeGasto(tx, actual.id);
         if (sel.productIds.length > 0 || sel.lotIds.length > 0) {
           await repartirGasto(tx, actual.id, sel);
@@ -606,8 +619,8 @@ expensesRouter.put(
   asyncHandler(async (req, res) => {
     const { shipmentId } = req.body as { shipmentId?: string | null };
     const actual = await prisma.expense.findUniqueOrThrow({ where: { id: req.params.id } });
-    if (actual.category === ExpenseCategory.CARDHOBBY) {
-      throw httpError(400, "Los envíos de Card Hobby se reparten desde Gastos, no van en un envío marítimo.");
+    if (GASTOS_REPARTIBLES.includes(actual.category)) {
+      throw httpError(400, "Los envíos de Card Hobby y de Página amarilla se reparten desde Gastos, no van en un envío marítimo.");
     }
     if (shipmentId) await validarEnvioMaritimo(shipmentId, actual.category);
 
