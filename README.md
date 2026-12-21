@@ -139,7 +139,7 @@ Si cambiás el script, publicá una versión nueva en *Implementar → Administr
 
 ## Backups
 
-La base vive en el contenedor, así que conviene copiarla fuera de la compu. En la PC principal hay una tarea programada de Windows, **«Backup base cartas»**, con su script en `%USERPROFILE%\cartas-backups` (fuera del repositorio): todos los días guarda una copia en Google Drive y OneDrive y conserva la última semana. El `LEEME.md` de esa carpeta explica cómo restaurar.
+La base vive en el contenedor, así que conviene copiarla fuera de la compu. En la PC principal hay una tarea programada de Windows, **«Backup base cartas»**, con su script en `%USERPROFILE%\cartas-backups` (fuera del repositorio): todos los días guarda una copia en la compu (OneDrive) y conserva la última semana; una vez por semana sube una a Google Drive (`Mi unidad\backup_cartas\semanales`, las últimas 4) y avisa con una notificación si la copia semanal no llega a la nube. El `LEEME.md` de esa carpeta explica cómo restaurar.
 
 No hay un `npm run backup` en el repo: el script vive en esa carpeta. Para hacer un backup en el momento con ese script:
 
