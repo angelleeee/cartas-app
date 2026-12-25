@@ -1,12 +1,15 @@
-import { PAISES, paisDe, separarContacto, telefonoWhatsapp, unirContacto } from "../aviso";
+import { useState } from "react";
+import { PAISES, PAIS_DEFAULT, paisDe, separarContacto, telefonoWhatsapp, unirContacto } from "../aviso";
 
 /**
  * El contacto del cliente: de qué país es y el número. Se guarda todo junto en
  * un solo texto ("+598 91 234 567"), así el país viaja con el contacto y el
  * aviso de Ventas sabe a dónde mandar el WhatsApp sin tener que adivinar.
  *
- * No tiene estado propio: el país y el número salen del valor que recibe, y
- * cualquiera de los dos que se toque devuelve el contacto ya armado.
+ * El país y el número salen del valor que recibe, y cualquiera de los dos que
+ * se toque devuelve el contacto ya armado. Lo único que recuerda es el país
+ * elegido: con el número vacío o a medio escribir el contacto todavía no lleva
+ * código, y sin eso el selector volvería solo a Argentina.
  */
 export function CampoContacto({
   valor,
@@ -19,7 +22,18 @@ export function CampoContacto({
   placeholder?: string;
   className?: string;
 }) {
-  const { codigo, numero } = separarContacto(valor);
+  const [elegido, setElegido] = useState({ codigo: PAIS_DEFAULT, valor });
+  const { codigo: codigoEscrito, numero } = separarContacto(valor);
+  // Lo elegido vale solo para el valor que salió de este campo: si el contacto
+  // cambió desde afuera (otro cliente, formulario limpio) se arranca de cero.
+  const codigo = codigoEscrito ?? (elegido.valor === valor ? elegido.codigo : PAIS_DEFAULT);
+
+  function cambiar(nuevoCodigo: string, nuevoNumero: string) {
+    const contacto = unirContacto(nuevoCodigo, nuevoNumero);
+    setElegido({ codigo: nuevoCodigo, valor: contacto });
+    onChange(contacto);
+  }
+
   const cls =
     "border border-border rounded-md px-3 py-2 text-sm bg-surface focus:outline-none focus:ring-2 focus:ring-gold/40";
 
@@ -28,7 +42,7 @@ export function CampoContacto({
       <div className="flex gap-2">
         <select
           value={codigo}
-          onChange={(e) => onChange(unirContacto(e.target.value, numero))}
+          onChange={(e) => cambiar(e.target.value, numero)}
           className={`${cls} w-40 shrink-0`}
           title={paisDe(codigo)?.nombre ?? "País"}
         >
@@ -40,7 +54,7 @@ export function CampoContacto({
         </select>
         <input
           value={numero}
-          onChange={(e) => onChange(unirContacto(codigo, e.target.value))}
+          onChange={(e) => cambiar(codigo, e.target.value)}
           placeholder={placeholder ?? "Teléfono / contacto"}
           className={`${cls} w-full`}
         />

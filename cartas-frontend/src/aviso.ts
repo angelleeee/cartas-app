@@ -217,18 +217,19 @@ export function telefonoWhatsapp(contacto: string | null | undefined): string | 
 /**
  * Separa el contacto guardado en país y número, para mostrarlo en el selector
  * y el campo de al lado. Lo que no es un teléfono (un @usuario de Instagram)
- * queda entero en el número, con el país por defecto.
+ * queda entero en el número. El código es null cuando el contacto no dice de
+ * qué país es: qué mostrar en ese caso lo decide el campo.
  */
 export function separarContacto(contacto: string | null | undefined): {
-  codigo: string;
+  codigo: string | null;
   numero: string;
 } {
   const bruto = (contacto ?? "").trim();
-  if (!bruto.startsWith("+")) return { codigo: PAIS_DEFAULT, numero: bruto };
+  if (!bruto.startsWith("+")) return { codigo: null, numero: bruto };
 
   const digitos = bruto.replace(/\D/g, "");
   const codigo = CODIGOS.find((c) => digitos.startsWith(c));
-  if (!codigo) return { codigo: PAIS_DEFAULT, numero: bruto };
+  if (!codigo) return { codigo: null, numero: bruto };
   // Se corta después del código respetando cómo está escrito el resto.
   return { codigo, numero: bruto.slice(1).replace(codigo, "").trim() };
 }
