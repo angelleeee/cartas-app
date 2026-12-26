@@ -7,11 +7,10 @@ import { traerTasa } from "../../api/tasas";
 import { useAviso } from "../../useAviso";
 import type { Currency } from "../../api/types";
 import { TopBar } from "../../components/TopBar";
-import { CURRENCY_SYMBOL, montoExacto, fechaCorta, montoCorto } from "../../format";
+import { enMoneda, montoCompleto, fechaCorta, montoCorto, porcentaje, tasaCorta } from "../../format";
 import { PayModal } from "../../components/PayModal";
 import { VenderRegaloModal } from "../../components/VenderRegaloModal";
 import { AvisoModal } from "../../components/AvisoModal";
-import { conMoneda } from "../../aviso";
 import { MONEDAS_CONVERTIBLES } from "./constantes";
 import type { SaleRow, PaginaConcretadas, GrupoCliente, Vista } from "./tipos";
 import { esPendiente, claveCliente, lineasDeAviso } from "./filas";
@@ -240,7 +239,7 @@ export function Ventas() {
           {monedasAConvertir.map((moneda) =>
             deDolarhoy[moneda] ? (
               <span key={moneda}>
-                1 USD = <span className="text-ink font-medium">${tasas[moneda]?.toLocaleString("es-AR")}</span> {moneda} ·
+                1 USD = <span className="text-ink font-medium">${montoCompleto(tasas[moneda] ?? 0)}</span> {moneda} ·
                 dólar blue venta de{" "}
                 <a href="https://dolarhoy.com/" target="_blank" rel="noreferrer" className="text-gold-dark hover:underline">
                   dolarhoy
@@ -253,7 +252,7 @@ export function Ventas() {
               value={tasas[moneda] ?? null}
               onSaved={(v) => {
                 setTasas((t) => ({ ...t, [moneda]: v }));
-                avisar(`Tasa guardada: 1 USD = ${v} ${moneda}`);
+                avisar(`Tasa guardada: 1 USD = ${tasaCorta(v)} ${moneda}`);
               }}
             />
             )
@@ -270,7 +269,7 @@ export function Ventas() {
         />
       ) : vista === "PENDIENTES" ? (
         <div className="bg-surface border border-border rounded-lg overflow-x-auto">
-          <table className="w-full text-sm">
+          <table className="tabla-tarjetas w-full text-sm">
             <thead className="bg-paper border-b border-border text-left text-ink-muted">
               <tr>
                 <th className="px-4 py-2.5 font-medium">Cliente</th>
@@ -290,7 +289,7 @@ export function Ventas() {
               )}
               {grupos.map((g) => (
                 <tr key={g.key} className="border-b border-border last:border-0">
-                  <td className="px-4 py-2.5">
+                  <td className="tt-titulo px-4 py-2.5">
                     <div>
                       {g.nombre}
                       {g.blocked && (
@@ -301,16 +300,16 @@ export function Ventas() {
                     </div>
                     <div className="text-xs text-ink-muted">{g.contacto ?? "sin contacto"}</div>
                   </td>
-                  <td className="px-4 py-2.5 whitespace-nowrap">
+                  <td data-label="Cartas" className="px-4 py-2.5 whitespace-nowrap">
                     <div>{g.cartas}</div>
                     {g.ventas.length > 1 && (
                       <div className="text-xs text-ink-muted">en {g.ventas.length} ventas</div>
                     )}
                   </td>
-                  <td className="px-4 py-2.5 whitespace-nowrap">
+                  <td data-label="Total a cobrar" className="px-4 py-2.5 whitespace-nowrap">
                     {g.totales.map(([moneda, monto]) => (
                       <div key={moneda}>
-                        <span>{conMoneda(monto, moneda)}</span>
+                        <span>{enMoneda(monto, moneda)}</span>
                         {moneda !== "USD" && (
                           <span className="text-xs text-ink-muted ml-1.5">
                             {tasaDe(moneda)
@@ -321,10 +320,10 @@ export function Ventas() {
                       </div>
                     ))}
                   </td>
-                  <td className="px-4 py-2.5 whitespace-nowrap">
+                  <td data-label="Esperando desde" className="px-4 py-2.5 whitespace-nowrap">
                     {fechaCorta(g.desde)}
                   </td>
-                  <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                  <td className="tt-acciones px-4 py-2.5 text-right whitespace-nowrap">
                     <div className="flex items-center justify-end gap-1.5">
                       <button
                         onClick={() => setVerDetalle(g.key)}
@@ -360,7 +359,7 @@ export function Ventas() {
                   <td colSpan={3} className="px-4 py-3">
                     <span className="font-medium">
                       {totalPorMoneda
-                        .map(([cur, total]) => `${CURRENCY_SYMBOL[cur]} ${montoExacto(total)}`)
+                        .map(([cur, total]) => enMoneda(total, cur))
                         .join(" · ")}
                     </span>
                   </td>
@@ -380,7 +379,7 @@ export function Ventas() {
             unidad="clientes"
           />
           <div className="bg-surface border border-border rounded-lg overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="tabla-tarjetas w-full text-sm">
               <thead className="bg-paper border-b border-border text-left text-ink-muted">
                 <tr>
                   <th className="px-4 py-2.5 font-medium">Cliente</th>
@@ -410,24 +409,25 @@ export function Ventas() {
                         }`}
                         aria-expanded={abierto}
                       >
-                        <td className="px-4 py-2.5">
+                        <td className="tt-titulo px-4 py-2.5">
                           <div>{g.nombre}</div>
                           <div className="text-xs text-ink-muted">{g.contacto ?? "sin contacto"}</div>
                         </td>
-                        <td className="px-4 py-2.5 whitespace-nowrap">
+                        <td data-label="Ventas" className="px-4 py-2.5 whitespace-nowrap">
                           <div>{g.cantidadVentas}</div>
                           <div className="text-xs text-ink-muted">{g.cartas} carta(s)</div>
                         </td>
-                        <td className="px-4 py-2.5 whitespace-nowrap tabular-nums">US$ {montoCorto(g.cobradoUsd)}</td>
+                        <td data-label="Cobrado" className="px-4 py-2.5 whitespace-nowrap tabular-nums">US$ {montoCorto(g.cobradoUsd)}</td>
                         <td
+                          data-label="Ganancia"
                           className={`px-4 py-2.5 whitespace-nowrap ${g.gananciaUsd >= 0 ? "text-positive" : "text-negative"}`}
                         >
                           US$ {montoCorto(g.gananciaUsd)}
                           <div className="text-xs text-ink-muted">
-                            {g.cobradoUsd > 0 ? ((g.gananciaUsd / g.cobradoUsd) * 100).toFixed(1) : "0.0"}% de margen
+                            {porcentaje(g.cobradoUsd > 0 ? (g.gananciaUsd / g.cobradoUsd) * 100 : 0)} de margen
                           </div>
                         </td>
-                        <td className="px-4 py-2.5 whitespace-nowrap">{fechaCorta(g.ultimaVenta)}</td>
+                        <td data-label="Última venta" className="px-4 py-2.5 whitespace-nowrap">{fechaCorta(g.ultimaVenta)}</td>
                         <td className="px-4 py-2.5 text-right text-ink-muted whitespace-nowrap">
                           <span className="text-xs">{abierto ? "Ocultar ▴" : "Ver ventas ▾"}</span>
                         </td>

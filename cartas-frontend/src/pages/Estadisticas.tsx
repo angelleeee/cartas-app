@@ -2,9 +2,10 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../api/client";
 import type { StatsResponse, StatsVista } from "../api/types";
 import { TopBar } from "../components/TopBar";
+import { montoCorto } from "../format";
 
-const usd = (n: number) => `US$ ${n.toLocaleString("es-AR", { maximumFractionDigits: 2 })}`;
-const cny = (n: number) => `¥ ${n.toLocaleString("es-AR", { maximumFractionDigits: 2 })}`;
+const usd = (n: number) => `US$ ${montoCorto(n)}`;
+const cny = (n: number) => `¥ ${montoCorto(n)}`;
 
 const monthLabel = (m: string) => {
   const [y, mm] = m.split("-");
@@ -38,12 +39,17 @@ export function Estadisticas() {
     return Math.max(1, ...vals);
   }, [data]);
 
+  // En qué mes se cuentan las ventas, según «Contar por».
+  const porMes = vista === "compra" ? "por mes de compra" : "por mes de cobro";
+  const ventasDe =
+    vista === "compra" ? "Ya cobradas, de cartas compradas en este mes" : "Cobradas en este mes";
+
   const inputCls =
     "border border-border rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gold/40";
 
   return (
     <div>
-      <TopBar title="Estadísticas" subtitle="Ganancia y gastos por mes" />
+      <TopBar title="Estadísticas" subtitle={`Ganancia y gastos por mes · ventas ${porMes}`} />
 
       {error && (
         <div className="bg-negative-soft text-negative text-sm rounded-md px-4 py-3 mb-4">
@@ -72,7 +78,7 @@ export function Estadisticas() {
         <label className="text-sm text-ink-muted sm:ml-2">Contar por</label>
         <select value={vista} onChange={(e) => setVista(e.target.value as StatsVista)} className={inputCls}>
           <option value="compra">Mes de compra</option>
-          <option value="caja">Mes en que pasó</option>
+          <option value="caja">Mes de cobro / pago</option>
         </select>
       </div>
       <p className="text-xs text-ink-muted -mt-3 mb-5">
@@ -85,10 +91,10 @@ export function Estadisticas() {
         <>
           {/* ---------- Tarjetas del mes ---------- */}
           <div className="grid grid-cols-1 min-[420px]:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 md:gap-4 mb-6">
-            <Metric label="Compras" value={usd(data.mes.comprasUsd)} sub={cny(data.mes.comprasCny)} />
-            <Metric label="Ventas" value={usd(data.mes.ventasUsd)} tone="positive" />
+            <Metric label="Compras (sin envíos)" value={usd(data.mes.comprasUsd)} sub={cny(data.mes.comprasCny)} />
+            <Metric label={`Ventas ${porMes}`} value={usd(data.mes.ventasUsd)} sub={ventasDe} tone="positive" />
             <Metric
-              label="Gastos"
+              label="Gastos (con envíos)"
               value={usd(data.mes.gastosUsd)}
               sub={
                 data.mes.gastosImputadosUsd > 0
@@ -97,11 +103,11 @@ export function Estadisticas() {
               }
               tone="negative"
             />
-            <Metric label="Ganancia de ventas" value={usd(data.mes.gananciaUsd)} sub="Venta − costo real" tone={data.mes.gananciaUsd >= 0 ? "positive" : "negative"} />
+            <Metric label="Ganancia de ventas" value={usd(data.mes.gananciaUsd)} sub={`Venta − costo real · ${porMes}`} tone={data.mes.gananciaUsd >= 0 ? "positive" : "negative"} />
             <Metric
               label="Ganancia neta"
               value={usd(data.mes.gananciaNetaUsd)}
-              sub={`Ventas − gasto total (${usd(data.mes.gastoTotalUsd)} = compras + gastos)`}
+              sub={`Ventas ${porMes} − compras y gastos (${usd(data.mes.gastoTotalUsd)})`}
               tone={data.mes.gananciaNetaUsd >= 0 ? "positive" : "negative"}
             />
           </div>
@@ -111,22 +117,22 @@ export function Estadisticas() {
             <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
               <h3 className="font-medium">Por mes {sport ? `· ${sport}` : ""}</h3>
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-muted">
-                <Legend color="var(--color-positive)" label="Ventas" />
-                <Legend color="var(--color-gold)" label="Gasto total" />
+                <Legend color="var(--color-positive)" label={`Ventas ${porMes}`} />
+                <Legend color="var(--color-gold)" label="Compras + gastos" />
                 <Legend color="var(--color-ink)" label="Ganancia neta" />
               </div>
             </div>
-            <div className="flex items-end gap-2 h-48 overflow-x-auto">
+            <div className="flex items-end gap-1 md:gap-2 h-48 overflow-x-auto max-md:overflow-visible">
               {data.series.map((s) => {
                 const isSel = s.month === month;
                 return (
                   <button
                     key={s.month}
                     onClick={() => setMonth(s.month)}
-                    className={`flex-1 min-w-[42px] flex flex-col items-center justify-end h-full group ${isSel ? "" : "opacity-90"}`}
-                    title={`${monthLabel(s.month)}\nVentas: ${usd(s.ventasUsd)}\nGasto total: ${usd(s.gastoTotalUsd)}\nGanancia neta: ${usd(s.gananciaNetaUsd)}`}
+                    className={`flex-1 min-w-0 md:min-w-[42px] flex flex-col items-center justify-end h-full group ${isSel ? "" : "opacity-90"}`}
+                    title={`${monthLabel(s.month)}\nVentas: ${usd(s.ventasUsd)}\nCompras + gastos: ${usd(s.gastoTotalUsd)}\nGanancia neta: ${usd(s.gananciaNetaUsd)}`}
                   >
-                    <div className="flex items-end justify-center gap-0.5 h-full w-full">
+                    <div className="flex items-end justify-center gap-0.5 h-full min-h-0 w-full">
                       <Bar heightPct={(s.ventasUsd / chartMax) * 100} color="var(--color-positive)" />
                       <Bar heightPct={(s.gastoTotalUsd / chartMax) * 100} color="var(--color-gold)" />
                       <Bar
@@ -134,7 +140,7 @@ export function Estadisticas() {
                         color={s.gananciaNetaUsd >= 0 ? "var(--color-ink)" : "var(--color-negative)"}
                       />
                     </div>
-                    <span className={`mt-1.5 text-[10px] ${isSel ? "text-ink font-semibold" : "text-ink-muted"}`}>
+                    <span className={`mt-1.5 text-[10px] leading-tight ${isSel ? "text-ink font-semibold" : "text-ink-muted"}`}>
                       {monthLabel(s.month)}
                     </span>
                   </button>
@@ -151,7 +157,7 @@ export function Estadisticas() {
               <div className="px-4 py-3 border-b border-border font-medium text-sm">
                 Por categoría · {monthLabel(month)}
               </div>
-              <table className="w-full text-sm">
+              <table className="tabla-tarjetas w-full text-sm">
                 <thead className="bg-paper text-left text-ink-muted">
                   <tr>
                     <th className="px-4 py-2 font-medium">Categoría</th>
@@ -170,13 +176,13 @@ export function Estadisticas() {
                   )}
                   {data.porCategoria.map((c) => (
                     <tr key={c.sport} className="border-t border-border">
-                      <td className="px-4 py-2">
+                      <td className="tt-titulo px-4 py-2">
                         {c.sport}
                         <span className="text-xs text-ink-muted"> · {c.unidadesCompradas} compradas / {c.unidadesVendidas} vendidas</span>
                       </td>
-                      <td className="px-4 py-2 text-right">{usd(c.comprasUsd)}</td>
-                      <td className="px-4 py-2 text-right">{usd(c.ventasUsd)}</td>
-                      <td className={`px-4 py-2 text-right ${c.gananciaUsd >= 0 ? "text-positive" : "text-negative"}`}>
+                      <td data-label="Compras" className="px-4 py-2 text-right">{usd(c.comprasUsd)}</td>
+                      <td data-label="Ventas" className="px-4 py-2 text-right">{usd(c.ventasUsd)}</td>
+                      <td data-label="Ganancia" className={`px-4 py-2 text-right ${c.gananciaUsd >= 0 ? "text-positive" : "text-negative"}`}>
                         {usd(c.gananciaUsd)}
                       </td>
                     </tr>

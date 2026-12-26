@@ -5,7 +5,7 @@ import { Modal } from "./Modal";
 import { CamposComprador } from "./CamposComprador";
 import { useComprador } from "./useComprador";
 import { accionDeVenta } from "./accionDeVenta";
-import { CURRENCY_SYMBOL, montoExacto, montoCorto } from "../format";
+import { CURRENCY_SYMBOL, montoCompleto, montoCorto } from "../format";
 
 /** Unidades que quedan sin reservar (una carta: 1; un producto con stock: varias). */
 const disponiblesDe = (c: Product) =>
@@ -181,7 +181,7 @@ export function VenderVariasModal({
         </ul>
 
         <div className="text-sm text-right">
-          Total: <b>{CURRENCY_SYMBOL[currency]} {montoExacto(total)}</b>
+          Total: <b>{CURRENCY_SYMBOL[currency]} {montoCompleto(total)}</b>
         </div>
 
         {err && <p className="text-negative text-sm">{err}</p>}

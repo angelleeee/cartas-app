@@ -199,7 +199,7 @@ export function RecalcularModal({
                         {l.noLlegaron > 0 && ` · ${l.noLlegaron} no llegaron`}
                       </div>
                     </td>
-                    <td className="px-3 py-2 text-xs text-ink-muted whitespace-nowrap">
+                    <td className="px-3 py-2 text-xs text-ink-muted md:whitespace-nowrap">
                       {fechaCorta(l.purchaseDate)} · x{l.cantidad}
                       {deQuien(l.vendedor)}
                     </td>
@@ -218,7 +218,7 @@ export function RecalcularModal({
                       <div>{c.player || c.name}</div>
                       <div className="text-xs text-ink-muted">{detalle(c)}</div>
                     </td>
-                    <td className="px-3 py-2 text-xs text-ink-muted whitespace-nowrap">
+                    <td className="px-3 py-2 text-xs text-ink-muted md:whitespace-nowrap">
                       {fechaCorta(c.purchaseDate)}
                       {c.quantity > 1 && ` · x${c.quantity}`}
                       {deQuien(c.vendedor)}

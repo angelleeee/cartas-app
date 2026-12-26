@@ -82,10 +82,121 @@
   .bg-surface.border.rounded-lg {
     box-shadow: var(--shadow-card);
   }
+  /* Fondo de las tarjetas del celular (ver más abajo); acá, para que una fila
+     con color propio (elegida, completada) lo conserve. */
+  @media (width < 48rem) {
+    .tabla-tarjetas > :is(tbody, tfoot) > tr {
+      background-color: var(--color-surface);
+    }
+  }
   /* Botones: el cambio de color al pasar el mouse es suave. */
   button,
   a {
     transition-property: color, background-color, border-color, opacity;
     transition-duration: 120ms;
+  }
+}
+
+/* Celular: las tablas anchas se dibujan como tarjetas, una por fila, sin
+   scroll horizontal. Es la misma tabla: desde md queda como siempre. Va fuera
+   de las capas para ganarles a las clases de Tailwind de cada celda.
+     data-label="Costo"  dato con su nombre a la izquierda
+     tt-titulo           el encabezado de la tarjeta
+     tt-acciones         los botones, abajo y a lo ancho
+     tt-check            la casilla, arriba a la derecha
+     tt-vacia            no se muestra en el celular */
+@media (width < 48rem) {
+  /* Una opción larga no ensancha la página. */
+  select {
+    max-width: 100%;
+  }
+  .overflow-x-auto:has(> .tabla-tarjetas) {
+    overflow: visible;
+    background: none;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .tabla-tarjetas,
+  .tabla-tarjetas > :is(tbody, tfoot),
+  .tabla-tarjetas > :is(tbody, tfoot) > tr,
+  .tabla-tarjetas > :is(tbody, tfoot) > tr > td {
+    display: block;
+    width: auto;
+  }
+  .tabla-tarjetas > thead {
+    display: none;
+  }
+  .tabla-tarjetas > tfoot {
+    background: none;
+    border: 0;
+  }
+  /* Aunque en la tabla vayan en otro orden: título, datos y, al final, botones. */
+  .tabla-tarjetas > :is(tbody, tfoot) > tr {
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    margin-bottom: 0.625rem;
+    padding: 0.625rem 0.875rem;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-card);
+  }
+  .tabla-tarjetas > :is(tbody, tfoot) > tr > td {
+    padding: 0.25rem 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .tabla-tarjetas > :is(tbody, tfoot) > tr > td[data-label] {
+    display: flow-root;
+    text-align: right;
+  }
+  .tabla-tarjetas > :is(tbody, tfoot) > tr > td[data-label]::before {
+    content: attr(data-label);
+    float: left;
+    margin-right: 1rem;
+    color: var(--color-ink-muted);
+    font-size: 0.75rem;
+    font-weight: 400;
+    line-height: 1.25rem;
+  }
+  .tabla-tarjetas > :is(tbody, tfoot) > tr > td[data-label] > .flex-col {
+    align-items: flex-end;
+  }
+  .tabla-tarjetas > :is(tbody, tfoot) > tr > td.tt-titulo {
+    order: -1;
+    text-align: left;
+    font-weight: 500;
+  }
+  .tabla-tarjetas > :is(tbody, tfoot) > tr:has(> .tt-check) > td.tt-titulo {
+    padding-right: 2.25rem;
+  }
+  .tabla-tarjetas > :is(tbody, tfoot) > tr > td.tt-check {
+    position: absolute;
+    top: 0.375rem;
+    right: 0.5rem;
+    padding: 0.375rem;
+    z-index: 1;
+  }
+  .tabla-tarjetas > :is(tbody, tfoot) > tr > td.tt-acciones {
+    order: 1;
+    margin-top: 0.375rem;
+    padding-top: 0.625rem;
+    border-top: 1px solid var(--color-border);
+    text-align: left;
+  }
+  .tabla-tarjetas > :is(tbody, tfoot) > tr > td.tt-acciones .flex {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 0.5rem;
+  }
+  .tabla-tarjetas > :is(tbody, tfoot) > tr > td.tt-vacia {
+    display: none;
+  }
+  /* Botones cómodos para el dedo. */
+  .tabla-tarjetas > :is(tbody, tfoot) > tr > td.tt-acciones button {
+    min-height: 2.25rem;
+    min-width: 2.25rem;
+    padding-inline: 0.75rem;
   }
 }

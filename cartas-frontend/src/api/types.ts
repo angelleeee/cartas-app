@@ -49,6 +49,14 @@ export interface ProductSaleItem {
   };
 }
 
+/** Hace cuánto está una carta sin vender. Solo tiene días lo que ya llegó. */
+export interface Antiguedad {
+  situacion: "EN_ARGENTINA" | "EN_CAMINO" | "NO_LLEGO";
+  dias: number | null;
+  desde: "LLEGADA" | "COMPRA" | "CARGA" | null;
+  fecha: string | null;
+}
+
 export interface Product {
   id: string;
   type: ProductType;
@@ -70,6 +78,8 @@ export interface Product {
   envio?: { id: string; date: string; seller: { name: string } | null } | null;
   // Envío marítimo (barco) en el que viaja la compra de la carta.
   barco?: { id: string; name: string } | null;
+  // Hace cuánto está sin vender (null: ya se vendió).
+  antiguedad?: Antiguedad | null;
   // Lo que costó una unidad, con el envío (y gastos propios) ya repartidos.
   costo?: { compraUsd: number; envioUsd: number; gastosUsd: number; costoRealUnitarioUsd: number };
   insertName?: string | null;
@@ -164,6 +174,11 @@ export interface StatsResponse {
   gastosPorCategoria: { category: string; usd: number; cny: number }[];
 }
 
+interface CuantoStock {
+  cartas: number;
+  usd: number;
+}
+
 export interface DashboardSummary {
   productosEnInventario: number;
   // Cartas + envíos del mes (cada envío una sola vez).
@@ -174,6 +189,15 @@ export interface DashboardSummary {
   gananciaDelMesUsd: number;
   // Gastos que no son envíos (los envíos ya están en compras).
   gastosDelMesUsd: number;
+  // Lo no vendido, a costo real. `sinCargar` ya está adentro; `noLlegaron`, no.
+  inmovilizado: CuantoStock & {
+    enCamino: CuantoStock;
+    disponible: CuantoStock;
+    reservado: CuantoStock;
+    sinCargar: CuantoStock;
+    noLlegaron: CuantoStock;
+    viejas: CuantoStock & { productos: number; dias: number };
+  };
   // Ventas anotadas que todavía no se cobraron, por cliente (el que más espera primero).
   porCobrar: {
     clientes: number;

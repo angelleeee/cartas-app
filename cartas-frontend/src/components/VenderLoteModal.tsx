@@ -2,7 +2,7 @@ import { useState } from "react";
 import { api } from "../api/client";
 import type { Currency } from "../api/types";
 import { Modal } from "./Modal";
-import { CURRENCY_SYMBOL, montoCorto, montoExacto } from "../format";
+import { CURRENCY_SYMBOL, montoCorto, montoCompleto } from "../format";
 
 /**
  * Vender un lote entero en una sola venta: todas sus cartas libres se van
@@ -132,7 +132,7 @@ export function VenderLoteModal({
           </div>
           {monto > 0 && (
             <div>
-              Precio: {CURRENCY_SYMBOL[currency]} {montoExacto(monto)} ·{" "}
+              Precio: {CURRENCY_SYMBOL[currency]} {montoCompleto(monto)} ·{" "}
               {CURRENCY_SYMBOL[currency]} {montoCorto(porCarta)} por carta
               {gananciaUsd != null && (
                 <>

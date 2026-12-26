@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { Modal } from "./Modal";
+import { enMoneda } from "../format";
 import {
   armarMensaje,
   CANTIDAD_DE_SALUDOS,
   CIERRE_DEFAULT,
-  conMoneda,
   ENTREGA_DEFAULT,
   fechaEntregaTexto,
   linkWhatsapp,
@@ -197,7 +197,7 @@ export function AvisoModal({
           <div className="text-xs text-ink-muted border-t border-border pt-2">
             {items.length} ítem(s) ·{" "}
             <b className="text-ink">
-              {totales.map(([moneda, monto]) => conMoneda(monto, moneda)).join(" + ")}
+              {totales.map(([moneda, monto]) => enMoneda(monto, moneda)).join(" + ")}
             </b>
           </div>
         </div>

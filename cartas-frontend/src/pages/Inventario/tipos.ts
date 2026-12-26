@@ -1,4 +1,4 @@
-import type { Product, ProductStatus } from "../../api/types";
+import type { Antiguedad, Product, ProductStatus } from "../../api/types";
 import type { Precio } from "../../components/PrecioModal";
 
 export interface Facets {
@@ -24,6 +24,8 @@ export interface FilaLote {
   compradas: number | null;
   porCargar: number | null; // las que faltan cargar en Compras
   estados: Partial<Record<ProductStatus, number>>;
+  // La de su carta más vieja (null: sin cartas cargadas).
+  antiguedad: Antiguedad | null;
   disponibles: number;
   costoUsd: number;
   // Las cartas de todo el lote sin ninguna venta (las que se van con «Vender

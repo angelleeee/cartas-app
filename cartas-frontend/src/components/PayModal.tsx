@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import { traerTasa } from "../api/tasas";
 import type { Currency } from "../api/types";
-import { CURRENCY_SYMBOL, montoExacto, pesosAUsd } from "../format";
+import { CURRENCY_SYMBOL, montoCompleto, pesosAUsd } from "../format";
 import { Modal } from "./Modal";
 
 /**
@@ -141,10 +141,10 @@ export function PayModal({
             ) : tasa.pesosPorDolar ? (
               <>
                 <div>
-                  Equivale a <b className="text-sm">US$ {amountUsd != null ? montoExacto(amountUsd) : "—"}</b>
+                  Equivale a <b className="text-sm">US$ {amountUsd != null ? montoCompleto(amountUsd) : "—"}</b>
                 </div>
                 <div className="text-ink-muted mt-0.5">
-                  1 USD = $ {tasa.pesosPorDolar.toLocaleString("es-AR")} ·{" "}
+                  1 USD = $ {montoCompleto(tasa.pesosPorDolar)} ·{" "}
                   {tasa.deDolarhoy ? (
                     <>
                       dólar blue venta de{" "}

@@ -106,6 +106,12 @@ const TIPOS_GASTO = [
 const tipoLabel = (c: string) => TIPOS_GASTO.find((t) => t.value === c)?.label ?? c.replace(/_/g, " ");
 
 const usd = (n: number) => `US$ ${montoCorto(n)}`;
+
+/** Cómo va el barco: lo que falta para recuperar lo invertido o, si ya se superó, la ganancia. */
+const recupero = (r: { resultadoUsd: number }) =>
+  r.resultadoUsd < 0
+    ? { label: "Falta recuperar", valor: usd(-r.resultadoUsd) }
+    : { label: "Ganancia", valor: usd(r.resultadoUsd) };
 const hoy = () => new Date().toISOString().slice(0, 10);
 const inputCls =
   "border border-border rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gold/40";
@@ -190,8 +196,8 @@ export function EnviosMaritimos() {
                 <span>{usd(r.invertidoUsd)}</span>
               </div>
               <div className="flex justify-between text-sm">
-                <span className="text-ink-muted">Resultado</span>
-                <span className={r.resultadoUsd >= 0 ? "text-positive" : "text-negative"}>{usd(r.resultadoUsd)}</span>
+                <span className="text-ink-muted">{recupero(r).label}</span>
+                <span className={r.resultadoUsd > 0 ? "text-positive" : ""}>{recupero(r).valor}</span>
               </div>
             </button>
           );
@@ -328,10 +334,10 @@ function DetalleEnvio({ id, onChanged, onDeleted }: { id: string; onChanged: () 
           hint="Venta − costo real (con su parte del barco)"
         />
         <StatCard
-          label="Resultado del barco"
-          value={usd(r.resultadoUsd)}
-          tone={r.resultadoUsd >= 0 ? "positive" : "negative"}
-          hint={r.resultadoUsd >= 0 ? "Ya se recuperó lo invertido" : "Falta vender para recuperar lo invertido"}
+          label={recupero(r).label}
+          value={recupero(r).valor}
+          tone={r.resultadoUsd > 0 ? "positive" : "default"}
+          hint={r.resultadoUsd >= 0 ? "Ya se recuperó lo invertido" : "Invertido − vendido"}
         />
       </div>
 
@@ -348,7 +354,7 @@ function DetalleEnvio({ id, onChanged, onDeleted }: { id: string; onChanged: () 
           </button>
         </div>
         <div className="bg-surface border border-border rounded-lg overflow-x-auto">
-          <table className="w-full text-sm">
+          <table className="tabla-tarjetas w-full text-sm">
             <thead className="bg-paper border-b border-border text-left text-ink-muted">
               <tr>
                 <th className="px-3 py-2.5 font-medium">Carta</th>
@@ -429,7 +435,7 @@ function CompraFilas({ compra: c, onSacar }: { compra: CompraDelEnvio; onSacar: 
       ) : (
         c.items.map((i) => (
         <tr key={i.itemId} className="border-b border-border last:border-0">
-          <td className="px-3 py-2 pl-6">
+          <td className="tt-titulo px-3 py-2 pl-6">
             <div>
               {i.player || i.name}
               {i.quantity > 1 && <span className="text-ink-muted"> ×{i.quantity}</span>}
@@ -438,13 +444,14 @@ function CompraFilas({ compra: c, onSacar }: { compra: CompraDelEnvio; onSacar: 
               {[i.set, i.insertName, i.parallel].filter(Boolean).join(" · ")}
             </div>
           </td>
-          <td className="px-3 py-2 text-right whitespace-nowrap">{usd(i.compraUsd)}</td>
-          <td className="px-3 py-2 text-right whitespace-nowrap text-ink-muted">{usd(i.barcoUsd)}</td>
-          <td className="px-3 py-2 text-right whitespace-nowrap font-medium">{usd(i.costoRealUsd)}</td>
-          <td className="px-3 py-2 text-right whitespace-nowrap">
+          <td data-label="Compra" className="px-3 py-2 text-right whitespace-nowrap">{usd(i.compraUsd)}</td>
+          <td data-label="Barco" className="px-3 py-2 text-right whitespace-nowrap text-ink-muted">{usd(i.barcoUsd)}</td>
+          <td data-label="Costo real" className="px-3 py-2 text-right whitespace-nowrap font-medium">{usd(i.costoRealUsd)}</td>
+          <td data-label="Venta" className="px-3 py-2 text-right whitespace-nowrap">
             {i.vendidas > 0 ? usd(i.vendidoUsd) : i.reservada ? <span className="text-xs text-ink-muted">Reservada</span> : "—"}
           </td>
           <td
+            data-label="Ganancia"
             className={`px-3 py-2 text-right whitespace-nowrap ${
               i.gananciaUsd == null ? "text-ink-muted" : i.gananciaUsd >= 0 ? "text-positive" : "text-negative"
             }`}
@@ -471,7 +478,7 @@ function FilaResumenLote({ items }: { items: CartaDelEnvio[] }) {
   const ganancia = conGanancia.reduce((a, i) => a + (i.gananciaUsd ?? 0), 0);
   return (
     <tr className="border-b border-border last:border-0">
-      <td className="px-3 py-2 pl-6">
+      <td className="tt-titulo px-3 py-2 pl-6">
         <div>{cartas} carta(s) cargadas</div>
         <div className="text-xs text-ink-muted">
           {[vendidas > 0 && `${vendidas} vendida(s)`, reservadas > 0 && `${reservadas} reservada(s)`]
@@ -479,11 +486,12 @@ function FilaResumenLote({ items }: { items: CartaDelEnvio[] }) {
             .join(" · ") || "Ninguna vendida todavía"}
         </div>
       </td>
-      <td className="px-3 py-2 text-right whitespace-nowrap">{usd(sumar((i) => i.compraUsd))}</td>
-      <td className="px-3 py-2 text-right whitespace-nowrap text-ink-muted">{usd(sumar((i) => i.barcoUsd))}</td>
-      <td className="px-3 py-2 text-right whitespace-nowrap font-medium">{usd(sumar((i) => i.costoRealUsd))}</td>
-      <td className="px-3 py-2 text-right whitespace-nowrap">{vendidas > 0 ? usd(sumar((i) => i.vendidoUsd)) : "—"}</td>
+      <td data-label="Compra" className="px-3 py-2 text-right whitespace-nowrap">{usd(sumar((i) => i.compraUsd))}</td>
+      <td data-label="Barco" className="px-3 py-2 text-right whitespace-nowrap text-ink-muted">{usd(sumar((i) => i.barcoUsd))}</td>
+      <td data-label="Costo real" className="px-3 py-2 text-right whitespace-nowrap font-medium">{usd(sumar((i) => i.costoRealUsd))}</td>
+      <td data-label="Venta" className="px-3 py-2 text-right whitespace-nowrap">{vendidas > 0 ? usd(sumar((i) => i.vendidoUsd)) : "—"}</td>
       <td
+        data-label="Ganancia"
         className={`px-3 py-2 text-right whitespace-nowrap ${
           conGanancia.length === 0 ? "text-ink-muted" : ganancia >= 0 ? "text-positive" : "text-negative"
         }`}
@@ -662,7 +670,7 @@ function GastosDelEnvio({
       </form>
 
       <div className="bg-surface border border-border rounded-lg overflow-x-auto">
-        <table className="w-full text-sm">
+        <table className="tabla-tarjetas w-full text-sm">
           <thead className="bg-paper border-b border-border text-left text-ink-muted">
             <tr>
               <th className="px-3 py-2.5 font-medium">Fecha</th>
@@ -683,9 +691,9 @@ function GastosDelEnvio({
             {envio.gastos.map((g) => {
               return (
                 <tr key={g.id} className="border-b border-border last:border-0">
-                  <td className="px-3 py-2 whitespace-nowrap">{fechaCorta(g.date)}</td>
-                  <td className="px-3 py-2">{tipoLabel(g.category)}</td>
-                  <td className="px-3 py-2 text-ink-muted">
+                  <td data-label="Fecha" className="px-3 py-2 whitespace-nowrap">{fechaCorta(g.date)}</td>
+                  <td className="tt-titulo px-3 py-2">{tipoLabel(g.category)}</td>
+                  <td data-label="Descripción" className="px-3 py-2 text-ink-muted">
                     {g.description ?? "—"}
                     {g.extras.map((x) => (
                       <div key={x.id} className="text-xs">
@@ -693,13 +701,13 @@ function GastosDelEnvio({
                       </div>
                     ))}
                   </td>
-                  <td className="px-3 py-2 text-right whitespace-nowrap">
+                  <td data-label="Monto" className="px-3 py-2 text-right whitespace-nowrap">
                     {montoConAdicionales(Number(g.amount), g.currency, g.extras)}
                     {(g.currency !== "USD" || g.extras.some((x) => (x.currency ?? g.currency) !== "USD")) && (
                       <div className="text-xs text-ink-muted">≈ {usd(Number(g.amountUsd))}</div>
                     )}
                   </td>
-                  <td className="px-3 py-2 text-right whitespace-nowrap">
+                  <td className="tt-acciones px-3 py-2 text-right whitespace-nowrap">
                     <button
                       onClick={() => mover(g.id, null, "Gasto sacado del envío (queda en Gastos)")}
                       className="text-xs text-ink-muted hover:text-ink px-1"
@@ -718,11 +726,11 @@ function GastosDelEnvio({
           {envio.gastos.length > 0 && (
             <tfoot>
               <tr className="border-t border-border">
-                <td colSpan={3} className="px-3 py-2 text-right text-ink-muted">
+                <td colSpan={3} className="tt-vacia px-3 py-2 text-right text-ink-muted">
                   Total
                 </td>
-                <td className="px-3 py-2 text-right font-medium">{usd(total)}</td>
-                <td />
+                <td data-label="Total" className="px-3 py-2 text-right font-medium">{usd(total)}</td>
+                <td className="tt-vacia" />
               </tr>
             </tfoot>
           )}

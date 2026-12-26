@@ -1,10 +1,9 @@
 import { useState } from "react";
 import { api } from "../../../api/client";
 import type { Currency } from "../../../api/types";
-import { montoExacto, pesosAUsd } from "../../../format";
+import { enMoneda, montoCompleto, pesosAUsd } from "../../../format";
 import { AvisoSinLlegar } from "../../../components/PayModal";
 import { Modal } from "../../../components/Modal";
-import { conMoneda } from "../../../aviso";
 import type { GrupoCliente } from "../tipos";
 import { filasDe } from "../filas";
 
@@ -69,10 +68,10 @@ export function CobrarTodo({
                 {p.titulo}
               </span>
               <span className="text-right whitespace-nowrap">
-                <span>{conMoneda(p.acordado, p.sale.currency)}</span>
+                <span>{enMoneda(p.acordado, p.sale.currency)}</span>
                 {p.sale.currency !== "USD" && (
                   <span className="block text-xs text-ink-muted">
-                    {p.usd != null ? `≈ US$ ${montoExacto(p.usd)}` : `falta tasa ${p.sale.currency}`}
+                    {p.usd != null ? `≈ US$ ${montoCompleto(p.usd)}` : `falta tasa ${p.sale.currency}`}
                   </span>
                 )}
               </span>
@@ -82,10 +81,10 @@ export function CobrarTodo({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div>
-              Total: <b>US$ {montoExacto(totalUsd)}</b>
+              Total: <b>US$ {montoCompleto(totalUsd)}</b>
             </div>
             {tasaArs && pagos.some((p) => p.sale.currency === "ARS") && (
-              <div className="text-xs text-ink-muted">1 USD = $ {tasaArs.toLocaleString("es-AR")} · dólar blue venta</div>
+              <div className="text-xs text-ink-muted">1 USD = $ {montoCompleto(tasaArs)} · dólar blue venta</div>
             )}
           </div>
           <input

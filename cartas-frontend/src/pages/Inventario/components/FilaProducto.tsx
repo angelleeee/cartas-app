@@ -5,6 +5,7 @@ import { STATUS_LABEL } from "../constantes";
 import type { AccionesFila } from "../tipos";
 import { ventaDe, unidadesDe, esConStock, sePuedeVender, seReserva, precioDe } from "../unidades";
 import { CeldaCosto, CeldaPrecio, CeldaEnvio } from "./Celdas";
+import { Antiguedad } from "./Antiguedad";
 import { SaleCell } from "./SaleCell";
 import { VentasConStock } from "./VentasConStock";
 
@@ -33,7 +34,7 @@ export const FilaProducto = memo(function FilaProducto({
         elegida ? "bg-gold-soft/30" : enLote ? "bg-paper/40 hover:bg-paper/70" : "hover:bg-paper/60"
       }`}
     >
-      <td className="pl-4 py-2.5">
+      <td className={`pl-4 py-2.5 ${sePuedeVender(p) ? "tt-check" : "tt-vacia"}`}>
         {sePuedeVender(p) && (
           <input
             type="checkbox"
@@ -43,7 +44,7 @@ export const FilaProducto = memo(function FilaProducto({
           />
         )}
       </td>
-      <td className={`px-4 py-2.5 ${enLote ? "pl-9" : ""}`}>
+      <td className={`tt-titulo px-4 py-2.5 ${enLote ? "pl-9" : ""}`}>
         {p.name}
         <button
           onClick={() => acciones.current.editar(p.id)}
@@ -78,7 +79,7 @@ export const FilaProducto = memo(function FilaProducto({
           </span>
         )}
       </td>
-      <td className="px-4 py-2.5 whitespace-nowrap">
+      <td data-label="Detalles" className={`px-4 py-2.5 whitespace-nowrap ${p.type === "CARTA" ? "" : "tt-vacia"}`}>
         {p.type === "CARTA" ? (
           <BotonDetalles
             productId={p.id}
@@ -90,7 +91,7 @@ export const FilaProducto = memo(function FilaProducto({
           <span className="text-xs text-ink-muted">—</span>
         )}
       </td>
-      <td className="px-4 py-2.5 whitespace-nowrap">
+      <td data-label="Cantidad" className={`px-4 py-2.5 whitespace-nowrap ${stock ? "" : "tt-vacia"}`}>
         {stock ? (
           <>
             <div>
@@ -106,22 +107,23 @@ export const FilaProducto = memo(function FilaProducto({
           <span className="text-ink-muted">1</span>
         )}
       </td>
-      <td className="px-4 py-2.5 whitespace-nowrap">
+      <td data-label="Estado" className="px-4 py-2.5 whitespace-nowrap">
         <span className="text-xs whitespace-nowrap inline-block bg-gold-soft text-gold-dark px-2 py-1 rounded">
           {STATUS_LABEL[p.status]}
         </span>
+        <Antiguedad datos={p.antiguedad} />
       </td>
-      <td className="px-4 py-2.5 whitespace-nowrap">
+      <td data-label="Costo" className="px-4 py-2.5 whitespace-nowrap">
         {p.isGift ? <span className="text-xs text-ink-muted whitespace-nowrap">🎁 Regalo</span> : <CeldaCosto costo={p.costo} />}
       </td>
-      <td className="px-4 py-2.5 whitespace-nowrap">
+      <td data-label="Precio" className={`px-4 py-2.5 whitespace-nowrap ${p.status === "VENDIDO" ? "tt-vacia" : ""}`}>
         <CeldaPrecio
           precio={p.status === "VENDIDO" ? undefined : precioDe(p)}
           tasa={tasa}
           onAnotar={() => acciones.current.anotarPrecio(p)}
         />
       </td>
-      <td className="px-4 py-2.5">
+      <td className="tt-acciones px-4 py-2.5">
         {stock ? (
           <VentasConStock p={p} cardName={cardName} disponibles={stock.disponibles} acciones={acciones} />
         ) : (
@@ -137,7 +139,7 @@ export const FilaProducto = memo(function FilaProducto({
           />
         )}
       </td>
-      <td className="px-4 py-2.5 whitespace-nowrap">
+      <td data-label="Envío" className={`px-4 py-2.5 whitespace-nowrap ${p.envio || p.barco ? "" : "tt-vacia"}`}>
         <CeldaEnvio envio={p.envio} barco={p.barco} />
       </td>
     </tr>

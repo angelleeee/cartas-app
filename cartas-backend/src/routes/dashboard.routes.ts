@@ -4,6 +4,7 @@ import { asyncHandler } from "../middleware/errorHandler";
 import { ProductStatus } from "../generated/prisma/client";
 import { toUsd } from "../services/currency.service";
 import { ENVIO_CATEGORIES } from "./stats.routes";
+import { plataInmovilizada } from "../services/inmovilizado.service";
 import { resumenDePendientes } from "../services/pendientes.service";
 
 export const dashboardRouter = Router();
@@ -16,7 +17,7 @@ dashboardRouter.get(
     const now = new Date();
     const startOfMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
 
-    const [productosEnInventario, purchasesThisMonth, saleItems, expensesThisMonth] = await Promise.all([
+    const [productosEnInventario, purchasesThisMonth, saleItems, expensesThisMonth, inmovilizado] = await Promise.all([
       prisma.product.count({ where: { status: { not: ProductStatus.VENDIDO } } }),
       prisma.purchase.findMany({
         where: { date: { gte: startOfMonth } },
@@ -29,6 +30,7 @@ dashboardRouter.get(
         include: { sale: { select: { date: true, paidDate: true } } },
       }),
       prisma.expense.findMany({ where: { date: { gte: startOfMonth }, isPersonal: false } }),
+      plataInmovilizada(),
     ]);
 
     const salesThisMonth = saleItems.filter((si) => (si.sale.paidDate ?? si.sale.date) >= startOfMonth);
@@ -57,8 +59,9 @@ dashboardRouter.get(
       comprasCartasUsd: r2(cartasUsd),
       comprasEnviosUsd: r2(enviosUsd),
       ventasDelMesUsd: r2(salesThisMonth.reduce((a, i) => a + i.quantity * Number(i.unitPriceUsd), 0)),
-      gananciaDelMesUsd: r2(salesThisMonth.reduce((a, i) => a + Number(i.profitUsd), 0)),
+      gananciaDelMesUsd: r2(salesThisMonth.reduce((a, i) => a + i.quantity * Number(i.profitUsd), 0)),
       gastosDelMesUsd: r2(gastosUsd),
+      inmovilizado,
       ...(await resumenDePendientes()),
     });
   })
@@ -83,7 +86,7 @@ dashboardRouter.get(
     const compras = purchaseItems.reduce((a, i) => a + i.quantity * Number(i.unitPriceUsd), 0);
     const ventas = saleItems.reduce((a, i) => a + i.quantity * Number(i.unitPriceUsd), 0);
     const gastos = expenses.reduce((a, e) => a + Number(e.amountUsd), 0);
-    const ganancia = saleItems.reduce((a, i) => a + Number(i.profitUsd), 0);
+    const ganancia = saleItems.reduce((a, i) => a + i.quantity * Number(i.profitUsd), 0);
 
     res.json({
       periodo: { desde: desde ?? null, hasta: hasta ?? null },

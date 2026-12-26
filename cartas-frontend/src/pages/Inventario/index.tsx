@@ -25,7 +25,8 @@ import { EditarCartaModal } from "../Compras/components/EditarCartaModal";
 import { Paginacion } from "../../components/Paginacion";
 import { usePaginacion, type Paginado } from "../../usePaginacion";
 import { useSearchParams } from "react-router-dom";
-import { STATUS_LABEL } from "./constantes";
+import { numero } from "../../format";
+import { ANTIGUEDADES, STATUS_LABEL } from "./constantes";
 import type { Facets, FilaLote, FilaInventario, AccionesFila } from "./tipos";
 import { esLote, sePuedeVender, precioDe } from "./unidades";
 import { FilaProducto } from "./components/FilaProducto";
@@ -87,10 +88,21 @@ export function Inventario() {
       else p.delete("vendidas");
       return p;
     });
+  // También en la URL: el Dashboard abre Inventario con esto ya puesto.
+  const diasUrl = Number(urlParams.get("dias"));
+  const dias = (ANTIGUEDADES as readonly number[]).includes(diasUrl) ? diasUrl : null;
+  const antiguasPrimero = urlParams.get("orden") === "antiguas";
+  const ponerEnUrl = (clave: "dias" | "orden", valor: string) =>
+    setUrlParams((prev) => {
+      const p = new URLSearchParams(prev);
+      if (valor) p.set(clave, valor);
+      else p.delete(clave);
+      return p;
+    });
   // Cuántas de las que coinciden con los filtros están vendidas.
   const [vendidas, setVendidas] = useState(0);
 
-  const filtros = { search, type, status, mes, player, sport, set, insertName, parallel, mostrarVendidas };
+  const filtros = { search, type, status, mes, player, sport, set, insertName, parallel, mostrarVendidas, dias, antiguasPrimero };
   const pag = usePaginacion(JSON.stringify(filtros));
 
   function paramsDeFiltros() {
@@ -104,6 +116,8 @@ export function Inventario() {
     if (set) params.set("set", set);
     if (insertName) params.set("insertName", insertName);
     if (parallel) params.set("parallel", parallel);
+    if (dias) params.set("masDeDias", String(dias));
+    if (antiguasPrimero) params.set("orden", "antiguas");
     if (!mostrarVendidas) params.set("ocultarVendidas", "true");
     return params;
   }
@@ -263,7 +277,7 @@ export function Inventario() {
     const t = setTimeout(load, tipeando ? 250 : 0);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search, type, status, mes, player, sport, set, insertName, parallel, mostrarVendidas, pag.page, pag.pageSize]);
+  }, [search, type, status, mes, player, sport, set, insertName, parallel, mostrarVendidas, dias, antiguasPrimero, pag.page, pag.pageSize]);
 
   // Las filas reciben siempre esta misma referencia, así tipear o elegir una
   // carta solo vuelve a dibujar la fila que cambió y no toda la tabla.
@@ -296,8 +310,9 @@ export function Inventario() {
     setSet("");
     setInsertName("");
     setParallel("");
+    if (dias) ponerEnUrl("dias", "");
   };
-  const hayFiltros = !!(search || type || status || mes || player || sport || set || insertName || parallel);
+  const hayFiltros = !!(search || type || status || mes || player || sport || set || insertName || parallel || dias);
 
   // Alinea estado y cantidad de las cartas con lo cargado en Compras (para
   // datos viejos; lo nuevo ya se sincroniza solo).
@@ -329,7 +344,7 @@ export function Inventario() {
           // estaba vacio hasta que llegaba la respuesta.
           loading
             ? "Cargando..."
-            : `${totalProductos} productos · tocá ✎ para editar una carta`
+            : `${numero(totalProductos)} productos · tocá ✎ para editar una carta`
         }
         action={
           <div className="flex flex-wrap gap-2">
@@ -436,6 +451,26 @@ export function Inventario() {
               className={`${claseFiltro(!!mes)} !px-2`}
             />
           </Filtro>
+          <Filtro nombre="Sin vender hace">
+            <select value={dias ?? ""} onChange={(e) => ponerEnUrl("dias", e.target.value)} className={claseFiltro(!!dias)}>
+              <option value="">Cualquier tiempo</option>
+              {ANTIGUEDADES.map((d) => (
+                <option key={d} value={d}>
+                  Más de {d} días
+                </option>
+              ))}
+            </select>
+          </Filtro>
+          <Filtro nombre="Orden">
+            <select
+              value={antiguasPrimero ? "antiguas" : ""}
+              onChange={(e) => ponerEnUrl("orden", e.target.value)}
+              className={claseFiltro(antiguasPrimero)}
+            >
+              <option value="">Últimas cargadas</option>
+              <option value="antiguas">Más antiguas primero</option>
+            </select>
+          </Filtro>
         </div>
 
         {(hayFiltros || (!status && (vendidas > 0 || mostrarVendidas))) && (
@@ -502,8 +537,15 @@ export function Inventario() {
         onPage={pag.setPage}
         onPageSize={pag.setPageSize}
       />
+      {/* En el celular no está el encabezado de la tabla, con su casilla. */}
+      {vendiblesVisibles.length > 0 && (
+        <label className="md:hidden flex items-center gap-2 mb-3 text-sm text-ink-muted">
+          <input type="checkbox" checked={todasElegidas} onChange={alternarTodas} />
+          Elegir todas las de esta página
+        </label>
+      )}
       <div className="bg-surface border border-border rounded-lg overflow-x-auto">
-        <table className="w-full text-sm">
+        <table className="tabla-tarjetas w-full text-sm">
           <thead className="bg-paper border-b border-border text-left text-ink-muted">
             <tr>
               <th className="pl-4 py-2.5 w-px">

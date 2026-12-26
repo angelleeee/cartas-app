@@ -1,4 +1,5 @@
 import { useRef } from "react";
+import { numero } from "../format";
 import { TAMANIOS_PAGINA } from "../usePaginacion";
 
 /**
@@ -75,9 +76,9 @@ export function Paginacion({
             <>
               Mostrando{" "}
               <b className="text-ink font-medium">
-                {desde}–{hasta}
+                {numero(desde)}–{numero(hasta)}
               </b>{" "}
-              de <b className="text-ink font-medium">{total}</b>
+              de <b className="text-ink font-medium">{numero(total)}</b>
               {unidad ? ` ${unidad}` : ""}
             </>
           )}

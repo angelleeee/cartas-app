@@ -1,4 +1,5 @@
 import type { LineaAviso } from "../../aviso";
+import { porcentaje } from "../../format";
 import { juntarPorCarta } from "../../lineasVenta";
 import type { SaleRow, Fila, GrupoCliente } from "./tipos";
 
@@ -66,9 +67,9 @@ export function lineasDeAviso(grupo: GrupoCliente): LineaAviso[] {
   );
 }
 
-// En la tabla de detalle los montos van siempre con 2 decimales, para que los
-// puntos queden en columna (montoCorto saca el ".00" y desalinea).
-export const dosDecimales = (n: number) => (Math.round(n * 100) / 100).toFixed(2);
+// En la tabla de detalle los montos van siempre con 2 decimales, para que las
+// comas queden en columna (montoCorto saca el ",00" y desalinea).
+export const dosDecimales = (n: number) => n.toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: "always" });
 
 export const margen = (gananciaUsd: number, cobradoUsd: number) =>
-  cobradoUsd > 0 ? `${((gananciaUsd / cobradoUsd) * 100).toFixed(1)}%` : "—";
+  cobradoUsd > 0 ? porcentaje((gananciaUsd / cobradoUsd) * 100) : "—";

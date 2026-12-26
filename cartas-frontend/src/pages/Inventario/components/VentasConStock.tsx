@@ -1,6 +1,6 @@
 import type { RefObject } from "react";
 import type { Product } from "../../../api/types";
-import { montoExacto, CURRENCY_SYMBOL } from "../../../format";
+import { montoCompleto, CURRENCY_SYMBOL } from "../../../format";
 import { AVISO_RESERVA } from "../constantes";
 import type { AccionesFila } from "../tipos";
 import { esPendiente, sumar, seReserva, claseVender, precioDe } from "../unidades";
@@ -39,7 +39,7 @@ export function VentasConStock({
         <div key={v.id} className="flex flex-col gap-0.5">
           <span className="text-xs text-gold-dark whitespace-nowrap">
             ⏳ {v.sale.buyerName} · {v.quantity > 1 ? `${v.quantity} × ` : ""}
-            {CURRENCY_SYMBOL[v.sale.currency]} {montoExacto(v.unitPriceOriginal)}
+            {CURRENCY_SYMBOL[v.sale.currency]} {montoCompleto(v.unitPriceOriginal)}
           </span>
           <div className="flex items-center gap-1.5">
             <button
@@ -68,7 +68,7 @@ export function VentasConStock({
         <span
           className="text-xs text-positive"
           title={cobradas
-            .map((v) => `${v.sale.buyerName ?? "Sin comprador"}: ${v.quantity} × US$ ${montoExacto(v.unitPriceUsd)}`)
+            .map((v) => `${v.sale.buyerName ?? "Sin comprador"}: ${v.quantity} × US$ ${montoCompleto(v.unitPriceUsd)}`)
             .join("\n")}
         >
           ✓ {sumar(cobradas)} cobrada{sumar(cobradas) === 1 ? "" : "s"}

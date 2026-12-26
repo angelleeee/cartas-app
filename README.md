@@ -67,15 +67,19 @@ Las rutas salen de `cartas-frontend/src/App.tsx`.
 
 | Página | Ruta | Para qué |
 |---|---|---|
-| **Dashboard** | `/` | Ventas, ganancia, compras y gastos del mes; qué falta cobrar, últimas ventas, lotes por cargar, barcos sin llegar y compras por vendedor. |
-| **Estadísticas** | `/estadisticas` | Resumen mensual de compras, ventas, gastos y ganancia neta. |
-| **Inventario** | `/inventario` | Las cartas y productos, de a una página. Búsqueda y filtros (sin importar tildes), filtro por mes de compra, edición de cada carta (✎), venta suelta, de varias o de un lote entero. |
+| **Dashboard** | `/` | Ventas, ganancia, compras y gastos del mes; la plata inmovilizada en lo que no se vendió; qué falta cobrar, últimas ventas, lotes por cargar, barcos sin llegar y compras por vendedor. |
+| **Estadísticas** | `/estadisticas` | Resumen mensual de compras, ventas, gastos (con envíos) y ganancia neta. Las ventas se cuentan por mes de compra o de cobro, según lo que se elija, y cada tarjeta lo dice. |
+| **Inventario** | `/inventario` | Las cartas y productos, de a una página. Búsqueda y filtros (sin importar tildes), filtro por mes de compra, hace cuánto está sin vender cada carta (con filtro de más de 30, 60, 90 o 180 días y orden «Más antiguas primero»), edición de cada carta (✎), venta suelta, de varias o de un lote entero. |
 | **Compras** | `/compras` | Carga de cartas por vendedor, lotes (completos o sin detalle) y accesorios, con sugerencias de colección, insert y paralela. Estado de llegada de cada compra. Al cargar la última carta de un lote sin detalle, sus cartas pasan a ser individuales. |
-| **Envíos marítimos** | `/envios` | Cada barco junta sus compras y sus gastos, y muestra lo invertido y lo recuperado. |
+| **Envíos marítimos** | `/envios` | Cada barco junta sus compras y sus gastos, y muestra lo invertido y cuánto falta recuperar o, si ya lo superó, la ganancia. |
 | **Vendedores** | `/vendedores` | Alta y edición. Con el ID de Card Hobby, el nombre abre su perfil. |
 | **Ventas** | `/ventas` | *A concretar*: un renglón por cliente, con el detalle, el cobro y el aviso por WhatsApp. *Concretadas*: por cliente, con costo, cobrado y ganancia. *Regalos*: ventas de cartas que te regalaron, sin costo; se cargan ahí mismo. |
 | **Gastos** | `/gastos` | Envíos de Card Hobby y de Página amarilla (se reparten entre las cartas), seguimiento y llegadas, y demás gastos. |
 | **Clientes** | `/clientes` | Historial, bloqueo y lista de deseos: «Para ofrecer» arma el mensaje con las cartas que busca cada uno. |
+
+En el celular (menos de 768 px) las tablas se ven como tarjetas, una por fila y con todos sus botones. Es la misma tabla: la clase `tabla-tarjetas` de `index.css`, con el nombre de cada dato en `data-label`.
+
+Los números se muestran en formato argentino (84.000 y 561,84) con las funciones de `cartas-frontend/src/format.ts`.
 
 ## API
 
@@ -125,6 +129,22 @@ Primero se anota la venta (queda **pendiente** y la carta **reservada**) y despu
 
 Las cartas vendidas no se muestran en Inventario salvo que se marque **Mostrar vendidas**.
 
+### Plata inmovilizada
+
+La tarjeta del Dashboard suma el costo real de todo lo que no se vendió, incluido lo reservado, y lo separa en **en camino**, **en Argentina disponible** y **reservado**.
+
+- «En Argentina» es lo marcado como **Llegó**; el estado del barco no cuenta.
+- Los productos con stock suman por unidad y los regalos valen 0.
+- De los lotes sin terminar de cargar entra también la parte que falta cargar.
+- Las cartas marcadas como que no llegaron no suman: se muestran aparte.
+- No incluye los gastos que todavía no se repartieron.
+
+### Antigüedad del stock
+
+Los días se cuentan desde que la carta llegó a Argentina (el momento en que se la marcó como llegada). Si ese dato no existe, por ejemplo porque la compra se cargó directamente como llegada, se cuentan desde la fecha de compra y se aclara «desde la compra». Lo que no llegó todavía dice «en camino». Un lote tiene la antigüedad de su carta más vieja.
+
+«Más de 90 días», en el Dashboard, cuenta solo cartas cargadas, para coincidir con la lista de Inventario que abre.
+
 ## Exportar a Google Sheets
 
 Desde Inventario se elige un mes y las cartas compradas ese mes se guardan en una planilla propia, *"Inventario cartas AAAA-MM"*, en la carpeta *Cartas - Exportaciones* de Drive. Volver a exportar el mismo mes actualiza esa planilla.
@@ -165,9 +185,9 @@ docker cp cartas-db:/tmp/cartas.dump ./cartas.dump
 
 ## Tests, CI y ramas
 
-Los tests del backend usan el runner de Node (`node:test` con `ts-node`) y están al lado de lo que prueban (`src/**/*.test.ts`): la plata (reparto de envíos, costo real, lotes, ventas, conversión de monedas), búsqueda, llegadas, lista de deseos y paginación. No necesitan la base.
+Los tests del backend usan el runner de Node (`node:test` con `ts-node`) y están al lado de lo que prueban (`src/**/*.test.ts`): la plata (reparto de envíos, costo real, lotes, ventas, conversión de monedas), búsqueda, llegadas, lista de deseos, paginación, plata inmovilizada y antigüedad del stock. No necesitan la base.
 
-Aparte están los tests de integración (`src/**/*.dbtest.ts`): prueban los flujos enteros contra la API (`crearApp()`, entrando con una clave de prueba) y una base PostgreSQL **de prueba**: cargar una compra, reservar una venta, cobrarla (costo congelado y ganancia), anularla y cargar un lote sin detalle. Se corren con:
+Aparte están los tests de integración (`src/**/*.dbtest.ts`): prueban los flujos enteros contra la API (`crearApp()`, entrando con una clave de prueba) y una base PostgreSQL **de prueba**: cargar una compra, reservar una venta, cobrarla (costo congelado y ganancia), anularla, cargar un lote sin detalle, la plata inmovilizada, la antigüedad del stock y la ganancia de ventas de varias unidades. Se corren con:
 
 ```bash
 cd cartas-backend

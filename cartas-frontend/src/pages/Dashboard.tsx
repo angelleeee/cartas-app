@@ -3,14 +3,15 @@ import { Link } from "react-router-dom";
 import { api } from "../api/client";
 import type { Currency, DashboardSummary } from "../api/types";
 import { TopBar } from "../components/TopBar";
+import { PlataInmovilizada } from "../components/PlataInmovilizada";
 import { StatCard } from "../components/StatCard";
 import { Icono, type NombreIcono } from "../components/Iconos";
-import { CURRENCY_SYMBOL, fechaCorta, montoCorto } from "../format";
+import { CURRENCY_SYMBOL, fechaCorta, montoCorto, numero } from "../format";
 import { NombreVendedor } from "../components/NombreVendedor";
 
 const usd = (n: number) => `US$ ${montoCorto(n)}`;
 
-/** "US$ 138.98 + $ 282500": lo pendiente se muestra en la moneda acordada, sin convertir. */
+/** "US$ 138,98 + $ 282.500": lo pendiente se muestra en la moneda acordada, sin convertir. */
 const enMonedas = (totales: Partial<Record<Currency, number>>) =>
   (Object.entries(totales) as [Currency, number][]).map(([m, n]) => `${CURRENCY_SYMBOL[m]} ${montoCorto(n)}`).join(" + ") ||
   "—";
@@ -57,25 +58,27 @@ export function Dashboard() {
               icono="subida"
             />
             <StatCard
-              label="Compras del mes"
+              label="Compras del mes (con envíos)"
               value={usd(data.comprasDelMesUsd)}
               hint={`Cartas ${usd(data.comprasCartasUsd)} + envíos ${usd(data.comprasEnviosUsd)}`}
               icono="compras"
             />
             <StatCard
-              label="Gastos del mes"
+              label="Otros gastos (sin envíos)"
               value={usd(data.gastosDelMesUsd)}
               tone={data.gastosDelMesUsd > 0 ? "negative" : "default"}
-              hint="Sin envíos (ya están en compras)"
+              hint="Del mes. Los envíos están en Compras del mes"
               icono="gastos"
             />
             <StatCard
               label="Productos en inventario"
-              value={String(data.productosEnInventario)}
+              value={numero(data.productosEnInventario)}
               hint="Sin contar los vendidos"
               icono="inventario"
             />
           </div>
+
+          <PlataInmovilizada datos={data.inmovilizado} />
 
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-3 md:gap-4 mt-4">
             <Panel
@@ -212,8 +215,8 @@ function ComprasPorVendedor({ vendedores }: { vendedores: DashboardSummary["vend
       {vendedores.length === 0 ? (
         <p className="px-5 py-6 text-sm text-ink-muted">Todavía no hay compras cargadas.</p>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
+        <div className="overflow-x-auto max-md:p-3">
+          <table className="tabla-tarjetas w-full text-sm">
             <thead className="bg-paper border-b border-border text-ink-muted">
               <tr>
                 <th className="px-5 py-2 text-left font-medium">Vendedor</th>
@@ -227,10 +230,10 @@ function ComprasPorVendedor({ vendedores }: { vendedores: DashboardSummary["vend
             <tbody>
               {visibles.map((v) => (
                 <tr key={v.id} className="border-b border-border last:border-0">
-                  <td className="px-5 py-2">
+                  <td className="tt-titulo px-5 py-2">
                     <NombreVendedor seller={v} />
                   </td>
-                  <td className="px-3 py-2 hidden sm:table-cell">
+                  <td className="tt-vacia px-3 py-2 hidden sm:table-cell">
                     <div className="flex items-center gap-2">
                       <div className="flex-1 h-2 rounded-full bg-paper overflow-hidden">
                         <div className="h-full rounded-full bg-gold" style={{ width: `${(v[criterio] / maximo) * 100}%` }} />
@@ -240,10 +243,10 @@ function ComprasPorVendedor({ vendedores }: { vendedores: DashboardSummary["vend
                       </span>
                     </div>
                   </td>
-                  <td className="px-3 py-2 text-right">{v.compras}</td>
-                  <td className="px-3 py-2 text-right">{v.cartas}</td>
-                  <td className="px-3 py-2 text-right whitespace-nowrap">{usd(v.gastadoUsd)}</td>
-                  <td className="px-5 py-2 text-right whitespace-nowrap text-ink-muted hidden md:table-cell">
+                  <td data-label="Compras" className="px-3 py-2 text-right">{v.compras}</td>
+                  <td data-label="Cartas" className="px-3 py-2 text-right">{numero(v.cartas)}</td>
+                  <td data-label="Gastado" className="px-3 py-2 text-right whitespace-nowrap">{usd(v.gastadoUsd)}</td>
+                  <td data-label="Última compra" className="px-5 py-2 text-right whitespace-nowrap text-ink-muted hidden md:table-cell">
                     {fechaCorta(v.ultima)}
                   </td>
                 </tr>

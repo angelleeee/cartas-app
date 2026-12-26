@@ -1,5 +1,5 @@
 import type { ProductSaleItem } from "../../../api/types";
-import { montoExacto, CURRENCY_SYMBOL } from "../../../format";
+import { montoCompleto, CURRENCY_SYMBOL } from "../../../format";
 import { AVISO_RESERVA } from "../constantes";
 import { claseVender } from "../unidades";
 
@@ -36,7 +36,7 @@ export function SaleCell({
     return (
       <div className="flex flex-col gap-1">
         <span className="text-xs text-gold-dark">
-          ⏳ {sale.buyerName} · {CURRENCY_SYMBOL[sale.currency]} {montoExacto(venta.unitPriceOriginal)}
+          ⏳ {sale.buyerName} · {CURRENCY_SYMBOL[sale.currency]} {montoCompleto(venta.unitPriceOriginal)}
         </span>
         <div className="flex items-center gap-1.5">
           <button
@@ -60,7 +60,7 @@ export function SaleCell({
   return (
     <div className="flex items-center gap-1.5">
       <span className="text-xs text-positive">
-        ✓ {sale.buyerName ?? "Vendida"} · US$ {montoExacto(venta.unitPriceUsd)}
+        ✓ {sale.buyerName ?? "Vendida"} · US$ {montoCompleto(venta.unitPriceUsd)}
       </span>
       <button onClick={onCancel} className="text-xs text-ink-muted hover:text-negative" title="Anular venta">
         ✕

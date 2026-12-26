@@ -9,6 +9,7 @@ import { costoCompraUsd } from "../services/maritimo.service";
 import { calcularCostoReal, costoVacio, costosReales } from "../services/distribution.service";
 import { PRODUCT_STATUS_FOR, PURCHASE_STATUS_FOR, removeIfOrphan, syncProductFromPurchase } from "../services/inventory-sync.service";
 import { GASTOS_REPARTIBLES } from "../services/lots.service";
+import { antiguedades, type Antiguedad } from "../services/antiguedad.service";
 
 export const productsRouter = Router();
 
@@ -36,6 +37,24 @@ type ProductoBase = Prisma.ProductGetPayload<{ select: typeof PRODUCT_SELECT }>;
 
 /** Los filtros de Inventario (y `lote`: solo las cartas de esa compra). */
 async function filtrosDeInventario(q: Record<string, string>): Promise<Prisma.ProductWhereInput> {
+  const where = await filtrosDeLaCarta(q);
+  const dias = masDeDias(q);
+  if (dias === null) return where;
+  // Los días sin vender salen del historial: se calculan acá y se sigue la
+  // consulta con las que pasan, así la paginación y los totales ya las cuentan.
+  const edades = await antiguedades(where);
+  return { id: { in: [...edades].filter(([, a]) => a.dias !== null && a.dias > dias).map(([id]) => id) } };
+}
+
+/** `masDeDias=90`: solo lo que lleva más de 90 días en Argentina sin venderse. */
+function masDeDias(q: Record<string, string>): number | null {
+  if (!q.masDeDias) return null;
+  const dias = Number(q.masDeDias);
+  if (!Number.isInteger(dias) || dias < 0) throw httpError(400, "Los días tienen que ser un número entero.");
+  return dias;
+}
+
+async function filtrosDeLaCarta(q: Record<string, string>): Promise<Prisma.ProductWhereInput> {
   const { type, status, lote, mes } = q;
   const base: Prisma.ProductWhereInput = {
     // Por mes de compra (YYYY-MM).
@@ -73,7 +92,8 @@ async function filtrosDeInventario(q: Record<string, string>): Promise<Prisma.Pr
  * con los filtros. Inventario lista cartas, así que sin esto no figuraban.
  */
 async function lotesSinCartas(q: Record<string, string>) {
-  if (q.lote || (q.type && q.type !== "CARTA")) return [];
+  // La antigüedad es de cada carta: un lote sin cartas cargadas no la tiene.
+  if (q.lote || q.masDeDias || (q.type && q.type !== "CARTA")) return [];
   const lotes = await prisma.purchase.findMany({
     where: {
       isLot: true,
@@ -115,6 +135,12 @@ async function lotesSinCartas(q: Record<string, string>) {
 const ORDEN_INVENTARIO = [{ createdAt: "desc" as const }, { id: "asc" as const }];
 
 /**
+ * Para `orden=antiguas`: primero lo que más días lleva; lo que no tiene días
+ * (en camino, no llegó, vendido) va al final, en el orden de siempre.
+ */
+const masAntiguaPrimero = (a: number | null, b: number | null) => (b ?? -1) - (a ?? -1);
+
+/**
  * Lo que cuelga de cada carta (ventas, envío de Card Hobby, barco y costo), traído
  * aparte, tabla por tabla. Con `soloEstas` se pide solo lo de esas cartas; sin
  * eso, todo sin filtrar (pedirlo "por estas ids" con cientos de ids era más lento).
@@ -122,7 +148,7 @@ const ORDEN_INVENTARIO = [{ createdAt: "desc" as const }, { id: "asc" as const }
 async function enriquecer(products: ProductoBase[], soloEstas: boolean) {
   const ids = products.map((p) => p.id);
   const deEstas = soloEstas ? { productId: { in: ids } } : {};
-  const [saleItems, enviosRepartidos, enviosDeLote, costos, enBarco] = await Promise.all([
+  const [saleItems, enviosRepartidos, enviosDeLote, costos, enBarco, edades] = await Promise.all([
     // La venta viaja con la carta: Inventario es donde se gestiona qué pasa
     // con ella después de comprada (disponible / reservada / vendida).
     prisma.saleItem.findMany({
@@ -157,6 +183,7 @@ async function enriquecer(products: ProductoBase[], soloEstas: boolean) {
       select: { productId: true, purchase: { select: { date: true, shipment: { select: { id: true, name: true } } } } },
       orderBy: { purchase: { date: "desc" } },
     }),
+    antiguedades(soloEstas ? { id: { in: ids } } : {}),
   ]);
 
   const ventasDe = new Map<string, Omit<(typeof saleItems)[number], "productId">[]>();
@@ -184,8 +211,14 @@ async function enriquecer(products: ProductoBase[], soloEstas: boolean) {
     costo: costos.get(p.id) ?? costoVacio,
     envio: envioDe.get(p.id) ?? null,
     barco: barcoDe.get(p.id) ?? null,
+    // null: vendida.
+    antiguedad: edades.get(p.id) ?? null,
   }));
 }
+
+/** Un lote lleva los días de su carta más vieja (o si no tiene ninguna acá, el estado de las demás). */
+const antiguedadDelLote = (cartas: Antiguedad[]): Antiguedad | null =>
+  [...cartas].sort((a, b) => masAntiguaPrimero(a.dias, b.dias))[0] ?? null;
 
 /**
  * La fila de un lote en Inventario: el título del lote y cómo están las cartas
@@ -203,7 +236,7 @@ async function filasDeLotes(lotes: { purchaseId: string; ids: string[]; vendidas
     select: { purchaseId: true, productId: true, product: { select: { quantity: true, status: true, _count: { select: { saleItems: true } } } } },
   });
   const libres = itemsDeLotes.filter((i) => i.product.quantity > 0 && i.product._count.saleItems === 0);
-  const [compras, productos, ventas, costos, costosLibres] = await Promise.all([
+  const [compras, productos, ventas, costos, costosLibres, edades] = await Promise.all([
     prisma.purchase.findMany({
       where: { id: { in: lotes.map((l) => l.purchaseId) } },
       select: {
@@ -233,6 +266,7 @@ async function filasDeLotes(lotes: { purchaseId: string; ids: string[]; vendidas
     }),
     costosReales(todas),
     costosReales(libres.map((i) => i.productId)),
+    antiguedades({ id: { in: todas } }),
   ]);
   const libresDe = new Map<string, { cartas: number; costoUsd: number; sinLlegar: number }>();
   for (const i of libres) {
@@ -281,6 +315,7 @@ async function filasDeLotes(lotes: { purchaseId: string; ids: string[]; vendidas
       compradas: c.lotQuantity,
       porCargar: c.lotQuantity == null ? null : Math.max(c.lotQuantity - c._count.items - c.lotMissingQty, 0),
       estados,
+      antiguedad: antiguedadDelLote(l.ids.flatMap((id) => edades.get(id) ?? [])),
       disponibles,
       costoUsd: Math.round(costoUsd * 100) / 100,
       // Las que se venderían con «Vender lote» y lo que costaron.
@@ -307,7 +342,9 @@ async function filasDeLotes(lotes: { purchaseId: string; ids: string[]; vendidas
  * `totalProductos` es cuántas cartas coinciden.
  * Con `lote=<id de compra>`, solo las cartas de ese lote (para desplegarlo).
  * Con `ocultarVendidas=true` las vendidas no se listan (salvo que se filtre
- * por un estado); `vendidas` dice cuántas de las que coinciden están vendidas.
+ * por un estado). `masDeDias=90` deja lo que lleva más de 90 días en Argentina
+ * sin venderse y `orden=antiguas` pone primero lo más viejo (sin eso, lo último
+ * cargado). `vendidas` dice cuántas de las que coinciden están vendidas.
  */
 productsRouter.get(
   "/",
@@ -315,17 +352,34 @@ productsRouter.get(
     const q = req.query as Record<string, string>;
     const where = await filtrosDeInventario(q);
     const ocultar = q.ocultarVendidas === "true" && !q.status;
+    const antiguas = q.orden === "antiguas";
     // Para las consultas que listan directo (sin agrupar por lote).
     const visibles: Prisma.ProductWhereInput = ocultar ? { AND: [where, { status: { not: "VENDIDO" } }] } : where;
 
     if (!pidePagina(req.query)) {
       const products = await prisma.product.findMany({ where: visibles, select: PRODUCT_SELECT, orderBy: ORDEN_INVENTARIO });
-      return res.json(await enriquecer(products, !!q.lote));
+      const lista = await enriquecer(products, !!q.lote);
+      if (antiguas) lista.sort((a, b) => masAntiguaPrimero(a.antiguedad?.dias ?? null, b.antiguedad?.dias ?? null));
+      return res.json(lista);
     }
 
     if (q.agruparLotes !== "true") {
       const total = await prisma.product.count({ where: visibles });
       const pagina = ajustarPagina(leerPagina(req.query), total);
+      if (antiguas) {
+        // Los días no están en la base: se ordenan los ids y se trae la página.
+        const [todas, edades] = await Promise.all([
+          prisma.product.findMany({ where: visibles, select: { id: true }, orderBy: ORDEN_INVENTARIO }),
+          antiguedades(visibles),
+        ]);
+        const ids = todas
+          .sort((a, b) => masAntiguaPrimero(edades.get(a.id)?.dias ?? null, edades.get(b.id)?.dias ?? null))
+          .slice(pagina.skip, pagina.skip + pagina.take)
+          .map((p) => p.id);
+        const deLaPagina = await prisma.product.findMany({ where: { id: { in: ids } }, select: PRODUCT_SELECT });
+        deLaPagina.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+        return res.json(paginado(await enriquecer(deLaPagina, true), total, pagina));
+      }
       const products = await prisma.product.findMany({
         where: visibles,
         select: PRODUCT_SELECT,
@@ -338,6 +392,7 @@ productsRouter.get(
 
     // Todas las que coinciden, livianas, con su lote si es un lote sin
     // desarmar. El lote ocupa el lugar de su carta más nueva.
+    const edades = antiguas ? await antiguedades(where) : null;
     const livianas = await prisma.product.findMany({
       where,
       select: {
@@ -353,8 +408,8 @@ productsRouter.get(
       orderBy: ORDEN_INVENTARIO,
     });
     // `fecha` ordena las filas: la de la carta, o la de la más nueva del lote.
-    type Lote = { tipo: "lote"; purchaseId: string; ids: string[]; vendidas: number; ocultas: number; fecha: Date };
-    type Unidad = { tipo: "producto"; id: string; fecha: Date } | Lote;
+    type Lote = { tipo: "lote"; purchaseId: string; ids: string[]; vendidas: number; ocultas: number; fecha: Date; dias: number | null };
+    type Unidad = { tipo: "producto"; id: string; fecha: Date; dias: number | null } | Lote;
     const unidades: Unidad[] = [];
     const loteDe = new Map<string, Lote>();
     let vendidas = 0;
@@ -364,17 +419,19 @@ productsRouter.get(
       if (vendida) vendidas++;
       const oculta = vendida && ocultar;
       if (!oculta) mostradas++;
+      const dias = edades?.get(p.id)?.dias ?? null;
       const purchaseId = p.purchaseItems[0]?.purchaseId;
       if (!purchaseId) {
-        if (!oculta) unidades.push({ tipo: "producto", id: p.id, fecha: p.createdAt });
+        if (!oculta) unidades.push({ tipo: "producto", id: p.id, fecha: p.createdAt, dias });
         continue;
       }
       let lote = loteDe.get(purchaseId);
       if (!lote) {
-        lote = { tipo: "lote", purchaseId, ids: [], vendidas: 0, ocultas: 0, fecha: p.createdAt };
+        lote = { tipo: "lote", purchaseId, ids: [], vendidas: 0, ocultas: 0, fecha: p.createdAt, dias };
         loteDe.set(purchaseId, lote);
         unidades.push(lote);
       }
+      if (masAntiguaPrimero(dias, lote.dias) < 0) lote.dias = dias;
       if (vendida) lote.vendidas++;
       if (oculta) lote.ocultas++;
       else lote.ids.push(p.id);
@@ -383,9 +440,9 @@ productsRouter.get(
     const filas = unidades.filter((u) => u.tipo === "producto" || u.ids.length > 0);
     // Los lotes sin cartas cargadas van en su lugar por fecha de carga.
     for (const l of await lotesSinCartas(q)) {
-      filas.push({ tipo: "lote", purchaseId: l.id, ids: [], vendidas: 0, ocultas: 0, fecha: l.createdAt });
+      filas.push({ tipo: "lote", purchaseId: l.id, ids: [], vendidas: 0, ocultas: 0, fecha: l.createdAt, dias: null });
     }
-    filas.sort((a, b) => b.fecha.getTime() - a.fecha.getTime());
+    filas.sort((a, b) => (antiguas && masAntiguaPrimero(a.dias, b.dias)) || b.fecha.getTime() - a.fecha.getTime());
 
     const pagina = ajustarPagina(leerPagina(req.query), filas.length);
     const enPagina = filas.slice(pagina.skip, pagina.skip + pagina.take);

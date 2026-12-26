@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import { traerTasa } from "../api/tasas";
 import type { Customer } from "../api/types";
-import { CURRENCY_SYMBOL, montoExacto, pesosAUsd } from "../format";
+import { CURRENCY_SYMBOL, montoCompleto, pesosAUsd } from "../format";
 import { CardFields } from "../pages/Compras/components/CardFields";
 import { esPokemon } from "../pages/Compras/cartas";
 import { useSugerenciasDeCarta } from "../pages/Compras/hooks/useOpcionesDeCarta";
@@ -126,7 +126,7 @@ export function VenderRegaloModal({ onClose, onDone }: { onClose: () => void; on
             Ya me la pagó
             {pagada && currency === "ARS" && monto > 0 && amountUsd != null && (
               <span className="text-xs text-ink-muted">
-                {CURRENCY_SYMBOL.ARS} {montoExacto(monto)} ≈ US$ {montoExacto(amountUsd)}
+                {CURRENCY_SYMBOL.ARS} {montoCompleto(monto)} ≈ US$ {montoCompleto(amountUsd)}
               </span>
             )}
           </label>

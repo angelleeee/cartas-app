@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { STATUS_LABEL } from "../constantes";
 import type { FilaLote } from "../tipos";
 import { claseVender } from "../unidades";
+import { Antiguedad } from "./Antiguedad";
 import { CeldaPrecio, CeldaEnvio } from "./Celdas";
 
 /**
@@ -35,7 +36,7 @@ export function FilaDeLote({
   const filtradas = hayFiltros && lote.cartas + lote.ocultas < lote.cartasDelLote;
   return (
     <tr className={`border-b border-border ${abierto ? "bg-gold-soft/15" : "hover:bg-paper/60"}`}>
-      <td className="pl-4 py-2.5">
+      <td className={`pl-4 py-2.5 ${sinCartas ? "tt-vacia" : "tt-check"}`}>
         {!sinCartas && (
           <button
             onClick={onAlternar}
@@ -47,7 +48,7 @@ export function FilaDeLote({
           </button>
         )}
       </td>
-      <td className="px-4 py-2.5" colSpan={2}>
+      <td className="tt-titulo px-4 py-2.5" colSpan={2}>
         {sinCartas ? (
           <span className="font-medium">📦 Lote «{lote.lotName}»</span>
         ) : (
@@ -65,10 +66,10 @@ export function FilaDeLote({
             .join(" · ")}
         </div>
       </td>
-      <td className="px-4 py-2.5">
+      <td className="tt-vacia px-4 py-2.5">
         <span className="text-xs text-ink-muted">—</span>
       </td>
-      <td className="px-4 py-2.5 whitespace-nowrap">
+      <td data-label="Cantidad" className="px-4 py-2.5 whitespace-nowrap">
         {sinCartas ? (
           <div>{lote.compradas != null ? `${lote.compradas} cartas` : "—"}</div>
         ) : (
@@ -85,7 +86,7 @@ export function FilaDeLote({
           </Link>
         )}
       </td>
-      <td className="px-4 py-2.5">
+      <td data-label="Estado" className="px-4 py-2.5">
         <div className="flex flex-col items-start gap-1">
           {estados.map(([estado, n]) => (
             <span
@@ -96,9 +97,10 @@ export function FilaDeLote({
               {estados.length > 1 && ` · ${n}`}
             </span>
           ))}
+          <Antiguedad datos={lote.antiguedad} deLote />
         </div>
       </td>
-      <td className="px-4 py-2.5 whitespace-nowrap">
+      <td data-label="Costo" className="px-4 py-2.5 whitespace-nowrap">
         US$ {montoCorto(lote.costoUsd)}
         {lote.cartas > 0 && (
           <span className="block text-xs text-ink-muted">US$ {montoCorto(lote.costoUsd / lote.cartas)} c/u</span>
@@ -109,7 +111,7 @@ export function FilaDeLote({
           </span>
         )}
       </td>
-      <td className="px-4 py-2.5 whitespace-nowrap">
+      <td data-label="Precio" className={`px-4 py-2.5 whitespace-nowrap ${lote.libres > 0 ? "" : "tt-vacia"}`}>
         {lote.libres > 0 ? (
           <CeldaPrecio
             precio={lote.precio}
@@ -122,7 +124,9 @@ export function FilaDeLote({
           <span className="text-xs text-ink-muted">—</span>
         )}
       </td>
-      <td className="px-4 py-2.5 text-xs whitespace-nowrap">
+      <td
+        className={`px-4 py-2.5 text-xs whitespace-nowrap ${lote.libres + reservadas + vendidas > 0 ? "tt-acciones" : "tt-vacia"}`}
+      >
         <div className="flex flex-col items-start gap-1">
           {lote.libres > 0 && (
             <button
@@ -142,7 +146,7 @@ export function FilaDeLote({
           {lote.libres === 0 && reservadas === 0 && vendidas === 0 && <span className="text-ink-muted">—</span>}
         </div>
       </td>
-      <td className="px-4 py-2.5 whitespace-nowrap">
+      <td data-label="Envío" className={`px-4 py-2.5 whitespace-nowrap ${lote.envio || lote.barco ? "" : "tt-vacia"}`}>
         <CeldaEnvio envio={lote.envio} barco={lote.barco} />
       </td>
     </tr>

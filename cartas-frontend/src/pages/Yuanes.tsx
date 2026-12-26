@@ -19,7 +19,7 @@ const inputCls = "border border-border rounded-md px-3 py-2 text-sm bg-surface w
 const hoy = () => new Date().toISOString().slice(0, 10);
 const tasa = tasaCorta;
 /** Con separador de miles, para leer rápido los montos grandes: 220.000. */
-const miles = (n: number) => n.toLocaleString("es-AR", { maximumFractionDigits: 2 });
+const miles = montoCorto;
 
 type Modo = "tasa" | "pesos";
 
@@ -420,7 +420,7 @@ export function Yuanes() {
         <div className="mb-6">
           <h2 className="font-medium mb-2">Por contacto</h2>
           <div className="bg-surface border border-border rounded-lg overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="tabla-tarjetas w-full text-sm">
               <thead className="text-ink-muted text-left border-b border-border">
                 <tr>
                   <th className="px-3 py-2 font-normal">Contacto</th>
@@ -435,16 +435,16 @@ export function Yuanes() {
               <tbody>
                 {datos.contactos.map((c, i) => (
                   <tr key={c.contacto} className="border-b border-border last:border-0">
-                    <td className="px-3 py-2">
+                    <td className="tt-titulo px-3 py-2">
                       {c.contacto}
                       {i === 0 && datos.contactos.length > 1 && (
                         <span className="ml-2 text-[11px] text-positive">mejor tasa</span>
                       )}
                     </td>
-                    <td className="px-3 py-2 text-right">{c.cambios}</td>
-                    <td className="px-3 py-2 text-right">¥ {miles(c.yuan)}</td>
-                    <td className="px-3 py-2 text-right">US$ {miles(c.costoUsd)}</td>
-                    <td className="px-3 py-2 text-right font-medium">{tasa(c.unitsPerUsd)}</td>
+                    <td data-label="Cambios" className="px-3 py-2 text-right">{c.cambios}</td>
+                    <td data-label="Yuanes" className="px-3 py-2 text-right">¥ {miles(c.yuan)}</td>
+                    <td data-label="Pagado" className="px-3 py-2 text-right">US$ {miles(c.costoUsd)}</td>
+                    <td data-label="¥ por USD (promedio)" className="px-3 py-2 text-right font-medium">{tasa(c.unitsPerUsd)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -458,7 +458,7 @@ export function Yuanes() {
         <p className="text-sm text-ink-muted">Todavía no cargaste ningún cambio. El primero es tu saldo inicial.</p>
       ) : (
         <div className="bg-surface border border-border rounded-lg overflow-x-auto">
-          <table className="w-full text-sm">
+          <table className="tabla-tarjetas w-full text-sm">
             <thead className="text-ink-muted text-left border-b border-border">
               <tr>
                 <th className="px-3 py-2 font-normal">Fecha</th>
@@ -477,19 +477,19 @@ export function Yuanes() {
                   className={`border-b border-border last:border-0 ${c.cuenta ? "" : "text-ink-muted"}`}
                   title={c.cuenta ? undefined : "Anterior al saldo inicial: no suma al saldo ni al promedio"}
                 >
-                  <td className="px-3 py-2 whitespace-nowrap">
+                  <td className="tt-titulo px-3 py-2 whitespace-nowrap">
                     {fechaCorta(c.date)}
                     {c.isInitial && <span className="ml-2 text-[11px] text-gold-dark">saldo inicial</span>}
                     {!c.cuenta && <span className="ml-2 text-[11px] text-amber-700">no suma (antes del inicial)</span>}
                   </td>
-                  <td className="px-3 py-2">{c.contact}</td>
-                  <td className="px-3 py-2 text-right">¥ {miles(c.yuan)}</td>
-                  <td className="px-3 py-2 text-right">{tasa(c.unitsPerUsd)}</td>
-                  <td className="px-3 py-2 text-ink-muted">
+                  <td data-label="Contacto" className="px-3 py-2">{c.contact}</td>
+                  <td data-label="Yuanes" className="px-3 py-2 text-right">¥ {miles(c.yuan)}</td>
+                  <td data-label="¥ por USD" className="px-3 py-2 text-right">{tasa(c.unitsPerUsd)}</td>
+                  <td data-label="Pago en pesos" className={`px-3 py-2 text-ink-muted ${c.pesos != null ? "" : "tt-vacia"}`}>
                     {c.pesos != null ? `$ ${miles(c.pesos)} · blue ${miles(c.blue ?? 0)}` : "—"}
                   </td>
-                  <td className="px-3 py-2 text-right">{miles(c.usd)}</td>
-                  <td className="px-3 py-2 text-right whitespace-nowrap">
+                  <td data-label="US$" className="px-3 py-2 text-right">{miles(c.usd)}</td>
+                  <td className="tt-acciones px-3 py-2 text-right whitespace-nowrap">
                     <button
                       onClick={() => setEditando({ id: c.id, form: formDe(c) })}
                       title="Editar cambio"

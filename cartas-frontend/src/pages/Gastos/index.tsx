@@ -170,7 +170,7 @@ export function Gastos() {
 
   return (
     <div>
-      <TopBar title="Gastos" subtitle={`Gastos del negocio: US$ ${montoCorto(totalNegocio)}`} />
+      <TopBar title="Gastos" subtitle={`Todos los gastos del negocio (con envíos): US$ ${montoCorto(totalNegocio)}`} />
       <p className="text-xs text-ink-muted -mt-4 mb-4">
         Los gastos del envío marítimo (flete, embalaje, aduana...) se anotan dentro de cada envío, en{" "}
         <Link to="/envios" className="text-gold-dark hover:underline">
@@ -290,7 +290,7 @@ export function Gastos() {
         onPageSize={pag.setPageSize}
       />
       <div className="bg-surface border border-border rounded-lg overflow-x-auto">
-        <table className="w-full text-sm">
+        <table className="tabla-tarjetas w-full text-sm">
           <thead className="bg-paper border-b border-border text-left text-ink-muted">
             <tr>
               <th className="px-4 py-2.5 font-medium">Fecha</th>
@@ -319,8 +319,8 @@ export function Gastos() {
                 }`}
                 title={e.arrivalsCompletedAt ? "Envío completado desde Llegadas" : undefined}
               >
-                <td className="px-4 py-2.5 whitespace-nowrap">{fechaCorta(e.date)}</td>
-                <td className="px-4 py-2.5">
+                <td data-label="Fecha" className="px-4 py-2.5 whitespace-nowrap">{fechaCorta(e.date)}</td>
+                <td className="tt-titulo px-4 py-2.5">
                   {tipoLabel(e.category)}
                   {e.isPersonal && <span className="ml-2 text-xs text-ink-muted">(personal)</span>}
                   {e.seller && <div className="text-xs text-ink-muted">{e.seller.name}</div>}
@@ -331,13 +331,16 @@ export function Gastos() {
                   )}
                 </td>
                 <DescripcionYMonto expense={e} />
-                <td className="px-4 py-2.5">
+                <td data-label="Seguimiento" className="px-4 py-2.5">
                   <Seguimiento expense={e} onSaved={(msg) => { load(); avisar(msg); }} onError={setError} />
                 </td>
-                <td className="px-4 py-2.5 text-ink-muted">
+                <td
+                  data-label="Reparto"
+                  className={`px-4 py-2.5 text-ink-muted ${SE_REPARTEN.includes(e.category) ? "" : "tt-vacia"}`}
+                >
                   {SE_REPARTEN.includes(e.category) ? <Reparto expense={e} /> : "—"}
                 </td>
-                <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                <td className="tt-acciones px-4 py-2.5 text-right whitespace-nowrap">
                   <div className="flex items-center justify-end gap-1.5">
                     {SE_REPARTEN.includes(e.category) && (
                       <button
@@ -402,7 +405,7 @@ export function Gastos() {
             </span>
           </h2>
           <div className="bg-surface border border-border rounded-lg overflow-x-auto">
-            <table className="w-full text-sm">
+            <table className="tabla-tarjetas w-full text-sm">
               <thead className="bg-paper border-b border-border text-left text-ink-muted">
                 <tr>
                   <th className="px-4 py-2.5 font-medium">Fecha</th>
@@ -415,12 +418,12 @@ export function Gastos() {
               <tbody>
                 {chinaArgentina.map((e) => (
                   <tr key={e.id} className="border-b border-border last:border-0">
-                    <td className="px-4 py-2.5 whitespace-nowrap">
+                    <td className="tt-titulo px-4 py-2.5 whitespace-nowrap">
                       {fechaCorta(e.date)}
                       {e.isPersonal && <span className="ml-2 text-xs text-ink-muted">(personal)</span>}
                     </td>
                     <DescripcionYMonto expense={e} />
-                    <td className="px-4 py-2.5">
+                    <td data-label="Envío marítimo" className="px-4 py-2.5">
                       {e.shipment ? (
                         <Link to={`/envios?id=${e.shipment.id}`} className="text-xs text-gold-dark hover:underline">
                           🚢 {e.shipment.name}
@@ -429,7 +432,7 @@ export function Gastos() {
                         <span className="text-ink-muted">—</span>
                       )}
                     </td>
-                    <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                    <td className="tt-acciones px-4 py-2.5 text-right whitespace-nowrap">
                       <button
                         onClick={() => setEditar(e)}
                         className="text-ink-muted hover:text-ink px-1"

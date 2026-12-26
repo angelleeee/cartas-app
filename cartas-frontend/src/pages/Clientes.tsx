@@ -167,7 +167,7 @@ export function Clientes() {
       <ParaOfrecer matches={paraOfrecer} />
 
       <div className="bg-surface border border-border rounded-lg overflow-x-auto mt-4">
-        <table className="w-full text-sm">
+        <table className="tabla-tarjetas w-full text-sm">
           <thead className="bg-paper border-b border-border text-left text-ink-muted">
             <tr>
               <th className="px-4 py-2.5 font-medium">Nombre</th>
@@ -182,16 +182,16 @@ export function Clientes() {
           <tbody>
             {customers.map((c) => (
               <tr key={c.id} className="border-b border-border last:border-0">
-                <td className="px-4 py-2.5">{c.name}</td>
-                <td className="px-4 py-2.5 text-ink-muted">{c.contact ?? "—"}</td>
-                <td className="px-4 py-2.5">
+                <td className="tt-titulo px-4 py-2.5">{c.name}</td>
+                <td data-label="Contacto" className="px-4 py-2.5 text-ink-muted">{c.contact ?? "—"}</td>
+                <td data-label="Estado" className="px-4 py-2.5">
                   {c.blocked ? (
                     <span className="text-xs bg-negative-soft text-negative px-2 py-0.5 rounded">Bloqueado</span>
                   ) : (
                     <span className="text-xs bg-positive-soft text-positive px-2 py-0.5 rounded">Activo</span>
                   )}
                 </td>
-                <td className="px-4 py-2.5">
+                <td data-label="Compras concretadas" className="px-4 py-2.5">
                   {c.resumen ? (
                     <>
                       {c.resumen.ventasConcretadas}{" "}
@@ -203,8 +203,8 @@ export function Clientes() {
                     "—"
                   )}
                 </td>
-                <td className="px-4 py-2.5 text-ink-muted">{c.resumen?.ventasPendientes ?? 0}</td>
-                <td className="px-4 py-2.5">
+                <td data-label="Reservas" className="px-4 py-2.5 text-ink-muted">{c.resumen?.ventasPendientes ?? 0}</td>
+                <td data-label="Busca" className="px-4 py-2.5">
                   <button
                     onClick={() => setDeseosDe(c)}
                     className="text-xs border border-border rounded-md px-2 py-1 text-ink-muted hover:text-ink whitespace-nowrap"
@@ -213,7 +213,7 @@ export function Clientes() {
                     {c.deseos ? `${c.deseos} carta(s)` : "+ Anotar"}
                   </button>
                 </td>
-                <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                <td className="tt-acciones px-4 py-2.5 text-right whitespace-nowrap">
                   <div className="flex items-center justify-end gap-1.5">
                     <button
                       onClick={() => verHistorial(c)}
@@ -322,7 +322,7 @@ function HistorialModal({ detalle, onClose }: { detalle: CustomerDetail; onClose
         ) : (
           <>
             <div className="border border-border rounded-md overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className="tabla-tarjetas w-full text-sm">
                 <thead className="bg-paper text-left text-ink-muted">
                   <tr>
                     <th className="px-3 py-2 font-medium">Fecha</th>
@@ -334,15 +334,15 @@ function HistorialModal({ detalle, onClose }: { detalle: CustomerDetail; onClose
                   {concretadas.flatMap((s) =>
                     juntarPorCarta(s.items).map((item, i) => (
                       <tr key={`${s.id}-${i}`} className="border-t border-border">
-                        <td className="px-3 py-2 whitespace-nowrap">
+                        <td data-label="Fecha" className="px-3 py-2 whitespace-nowrap">
                           {fechaCorta(s.paidDate ?? s.date)}
                         </td>
-                        <td className="px-3 py-2">
+                        <td className="tt-titulo px-3 py-2">
                           {item.quantity > 1 && `${item.quantity} × `}
                           {item.product.player || item.product.name}
                           {item.product.set && <span className="text-ink-muted"> · {item.product.set}</span>}
                         </td>
-                        <td className="px-3 py-2 text-right whitespace-nowrap">
+                        <td data-label="Cobrado" className="px-3 py-2 text-right whitespace-nowrap">
                           US$ {montoCorto(Number(item.unitPriceUsd) * item.quantity)}
                         </td>
                       </tr>

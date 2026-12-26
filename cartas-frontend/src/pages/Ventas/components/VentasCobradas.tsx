@@ -23,7 +23,7 @@ export function VentasCobradas({ ventas, onAnular }: { ventas: SaleRow[]; onAnul
 
   return (
     <div className="border border-border rounded-lg overflow-x-auto bg-surface">
-      <table className="w-full text-sm">
+      <table className="tabla-tarjetas w-full text-sm">
         <thead className="bg-paper border-b border-border text-xs text-ink-muted">
           <tr>
             <th className="px-3 py-2 text-left font-medium">Fecha</th>
@@ -40,21 +40,21 @@ export function VentasCobradas({ ventas, onAnular }: { ventas: SaleRow[]; onAnul
         <tbody>
           {filas.map(({ s, f }) => (
             <tr key={f.key} className="border-b border-border last:border-0 align-top">
-              <td className="px-3 py-2 whitespace-nowrap">
+              <td data-label="Fecha" className="px-3 py-2 whitespace-nowrap">
                 <div>{fechaCorta(s.date)}</div>
                 <div className="text-xs text-ink-muted">{CHANNEL_LABEL[s.channel] ?? s.channel}</div>
               </td>
-              <td className="px-3 py-2">
+              <td className="tt-titulo px-3 py-2">
                 <div>{f.titulo}</div>
                 <div className="text-xs text-ink-muted truncate max-w-xs" title={f.detalle}>
                   {f.detalle}
                 </div>
               </td>
-              <td className={`${num} text-ink-muted`}>US$ {dosDecimales(f.costoUsd)}</td>
-              <td className={num}>US$ {dosDecimales(f.cobradoUsd)}</td>
-              <td className={`${num} ${colorGanancia(f.gananciaUsd)}`}>US$ {dosDecimales(f.gananciaUsd)}</td>
-              <td className={`${num} ${colorGanancia(f.gananciaUsd)}`}>{margen(f.gananciaUsd, f.cobradoUsd)}</td>
-              <td className="px-3 py-2 text-right">
+              <td data-label="Costo" className={`${num} text-ink-muted`}>US$ {dosDecimales(f.costoUsd)}</td>
+              <td data-label="Cobrado" className={num}>US$ {dosDecimales(f.cobradoUsd)}</td>
+              <td data-label="Ganancia" className={`${num} ${colorGanancia(f.gananciaUsd)}`}>US$ {dosDecimales(f.gananciaUsd)}</td>
+              <td data-label="Margen" className={`${num} ${colorGanancia(f.gananciaUsd)}`}>{margen(f.gananciaUsd, f.cobradoUsd)}</td>
+              <td className={`px-3 py-2 text-right ${f.acciones ? "tt-acciones" : "tt-vacia"}`}>
                 {f.acciones && (
                   <button
                     onClick={() => onAnular(s.id)}
@@ -74,13 +74,13 @@ export function VentasCobradas({ ventas, onAnular }: { ventas: SaleRow[]; onAnul
               <td className="px-3 py-2" colSpan={2}>
                 Total
               </td>
-              <td className={`${num} text-ink-muted`}>US$ {dosDecimales(total.costoUsd)}</td>
-              <td className={num}>US$ {dosDecimales(total.cobradoUsd)}</td>
-              <td className={`${num} ${colorGanancia(total.gananciaUsd)}`}>US$ {dosDecimales(total.gananciaUsd)}</td>
-              <td className={`${num} ${colorGanancia(total.gananciaUsd)}`}>
+              <td data-label="Costo" className={`${num} text-ink-muted`}>US$ {dosDecimales(total.costoUsd)}</td>
+              <td data-label="Cobrado" className={num}>US$ {dosDecimales(total.cobradoUsd)}</td>
+              <td data-label="Ganancia" className={`${num} ${colorGanancia(total.gananciaUsd)}`}>US$ {dosDecimales(total.gananciaUsd)}</td>
+              <td data-label="Margen" className={`${num} ${colorGanancia(total.gananciaUsd)}`}>
                 {margen(total.gananciaUsd, total.cobradoUsd)}
               </td>
-              <td></td>
+              <td className="tt-vacia"></td>
             </tr>
           </tfoot>
         )}

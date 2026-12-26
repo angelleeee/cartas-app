@@ -1,7 +1,7 @@
 import type { Currency } from "../../../api/types";
-import { fechaCorta, montoCorto } from "../../../format";
+import { enMoneda, fechaCorta, montoCorto } from "../../../format";
 import { Modal } from "../../../components/Modal";
-import { conMoneda, telefonoWhatsapp } from "../../../aviso";
+import { telefonoWhatsapp } from "../../../aviso";
 import type { SaleRow, Fila, GrupoCliente } from "../tipos";
 import { filasDe } from "../filas";
 
@@ -53,7 +53,7 @@ export function DetalleCliente({
               <div className="flex flex-wrap items-center justify-between gap-2 bg-paper px-3 py-2 border-b border-border">
                 <span className="text-xs text-ink-muted">
                   Venta del {fechaCorta(s.date)} ·{" "}
-                  {conMoneda(total, s.currency)}
+                  {enMoneda(total, s.currency)}
                 </span>
                 <div className="flex items-center gap-1.5">
                   <button
@@ -80,7 +80,7 @@ export function DetalleCliente({
                         <div className="text-xs text-ink-muted">{f.detalle}</div>
                       </td>
                       <td className="px-3 py-2 text-right whitespace-nowrap align-top">
-                        <div>{conMoneda(f.acordado, s.currency)}</div>
+                        <div>{enMoneda(f.acordado, s.currency)}</div>
                         {s.currency !== "USD" && (
                           <div className="text-xs text-ink-muted">
                             {tasaDe(s.currency)
@@ -100,7 +100,7 @@ export function DetalleCliente({
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border mt-4 pt-3">
         <span className="font-medium">
-          Total: {grupo.totales.map(([moneda, monto]) => conMoneda(monto, moneda)).join(" + ")}
+          Total: {grupo.totales.map(([moneda, monto]) => enMoneda(monto, moneda)).join(" + ")}
         </span>
         <div className="flex items-center gap-2">
           <button onClick={onClose} className="text-sm px-4 py-2 rounded-md border border-border hover:bg-paper">

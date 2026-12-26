@@ -5,7 +5,7 @@ import type { ExpenseRow } from "../tipos";
 export function DescripcionYMonto({ expense: e }: { expense: ExpenseRow }) {
   return (
     <>
-      <td className="px-4 py-2.5 text-ink-muted">
+      <td data-label="Descripción" className={`px-4 py-2.5 text-ink-muted ${e.description || e.extras.length > 0 ? "" : "tt-vacia"}`}>
         <div>{e.description ?? "—"}</div>
         {e.extras.length > 0 && (
           <ul className="text-xs mt-0.5">
@@ -18,7 +18,7 @@ export function DescripcionYMonto({ expense: e }: { expense: ExpenseRow }) {
           </ul>
         )}
       </td>
-      <td className="px-4 py-2.5 whitespace-nowrap">
+      <td data-label="Monto" className="px-4 py-2.5 whitespace-nowrap">
         {montoConAdicionales(Number(e.amount), e.currency, e.extras)}
         {(e.currency !== "USD" || e.extras.some((x) => (x.currency ?? e.currency) !== "USD")) && (
           <div className="text-xs text-ink-muted">≈ US$ {montoCorto(Number(e.amountUsd))}</div>

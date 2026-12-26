@@ -205,7 +205,7 @@ statsRouter.get(
       if (!salePaid(si) || !sportMatch(si.product?.sport)) continue;
       const b = ensure(saleMonth(si));
       b.ventasUsd += si.quantity * Number(si.unitPriceUsd);
-      b.gananciaUsd += Number(si.profitUsd);
+      b.gananciaUsd += si.quantity * Number(si.profitUsd);
     }
 
     for (const e of expenses) {
@@ -266,7 +266,7 @@ statsRouter.get(
       if (!salePaid(si) || saleMonth(si) !== selMonth) continue;
       const c = catEnsure(si.product?.sport || "Sin categoría");
       c.ventasUsd += si.quantity * Number(si.unitPriceUsd);
-      c.gananciaUsd += Number(si.profitUsd);
+      c.gananciaUsd += si.quantity * Number(si.profitUsd);
       c.unidadesVendidas += si.quantity;
     }
     const porCategoria = Object.entries(catMap)

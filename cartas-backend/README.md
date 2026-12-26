@@ -63,6 +63,8 @@ Servicios:
 | `customers.service.ts` | Bloqueo de clientes (da de baja sus ventas pendientes) |
 | `wishes.service.ts` | Lista de deseos de clientes |
 | `busqueda.service.ts` | Filtros de texto sin distinguir tildes |
+| `inmovilizado.service.ts` | Plata inmovilizada: costo real de lo no vendido, por situación |
+| `antiguedad.service.ts` | Hace cuántos días está cada carta sin vender |
 | `pendientes.service.ts` | Paneles del Dashboard |
 | `sheets.service.ts` | Exportación a Google Sheets por el Apps Script |
 
@@ -94,7 +96,7 @@ Con `page` y `pageSize` devuelven `{ items, total, page, pageSize }`:
 
 | Ruta | Notas |
 |---|---|
-| `GET /products` | `agruparLotes=true` junta cada lote en una fila; `ocultarVendidas=true`; `mes=AAAA-MM`; `lote=<id>` |
+| `GET /products` | `agruparLotes=true` junta cada lote en una fila; `ocultarVendidas=true`; `mes=AAAA-MM`; `lote=<id>`; `masDeDias=N` (sin vender hace más de N días); `orden=antiguas` (más antiguas primero) |
 | `GET /purchases/items?month=AAAA-MM` | Una fila por carta, con el resumen del mes |
 | `GET /sales/concretadas` | Agrupadas por cliente |
 | `GET /expenses` | `focus=<id>` salta a la página de ese gasto |

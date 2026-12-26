@@ -132,7 +132,7 @@ export const ListadoCompras = memo(function ListadoCompras({
       onPageSize={setPageSize}
     />
     <div className="bg-surface border border-border rounded-lg overflow-x-auto">
-      <table className="w-full text-sm">
+      <table className="tabla-tarjetas w-full text-sm">
         <thead className="bg-paper border-b border-border text-left text-ink-muted">
           <tr>
             <th className="px-3 py-2.5 font-medium">Fecha</th>
@@ -164,19 +164,19 @@ export const ListadoCompras = memo(function ListadoCompras({
             const envioOriginal = envioUsd / tasa;
             return (
               <tr key={item.id} className="border-b border-border last:border-0">
-                <td className="px-3 py-2.5 whitespace-nowrap">{fechaCorta(p.date)}</td>
-                <td className="px-3 py-2.5">
+                <td data-label="Fecha" className="px-3 py-2.5 whitespace-nowrap">{fechaCorta(p.date)}</td>
+                <td data-label="Vendedor" className="px-3 py-2.5">
                   <NombreVendedor seller={p.seller} />
                   {p.shipment && <div className="text-xs text-ink-muted">🚢 {p.shipment.name}</div>}
                 </td>
-                <td className="px-3 py-2.5">
+                <td data-label="Deporte" className="px-3 py-2.5">
                   {item.product.type === "ACCESORIO" ? (
                     <span className="text-xs text-ink-muted">Accesorio</span>
                   ) : (
                     item.product.sport ?? "—"
                   )}
                 </td>
-                <td className="px-3 py-2.5">
+                <td className="tt-titulo px-3 py-2.5">
                   <div>
                     {cardName}
                     {item.quantity > 1 && <span className="text-ink-muted"> · x{item.quantity}</span>}
@@ -214,7 +214,7 @@ export const ListadoCompras = memo(function ListadoCompras({
                     </button>
                   )}
                 </td>
-                <td className="px-3 py-2.5 whitespace-nowrap">
+                <td data-label="Costo c/envío" className="px-3 py-2.5 whitespace-nowrap">
                   {CURRENCY_SYMBOL[p.currency]} {montoCorto(compraOriginal + envioOriginal)}
                   {envioUsd > 0 && (
                     <div className="text-xs text-ink-muted">
@@ -222,7 +222,7 @@ export const ListadoCompras = memo(function ListadoCompras({
                     </div>
                   )}
                 </td>
-                <td className="px-3 py-2.5 whitespace-nowrap">
+                <td data-label="USD c/envío" className="px-3 py-2.5 whitespace-nowrap">
                   US$ {montoCorto(compraUsd + envioUsd)}
                   {envioUsd > 0 && (
                     <div className="text-xs text-ink-muted">
@@ -230,7 +230,7 @@ export const ListadoCompras = memo(function ListadoCompras({
                     </div>
                   )}
                 </td>
-                <td className="px-3 py-2.5 text-right whitespace-nowrap">
+                <td className="tt-acciones px-3 py-2.5 text-right whitespace-nowrap">
                   <button
                     onClick={() => acciones.current.setEditarItem({ p, item })}
                     className="text-ink-muted hover:text-ink mr-3"
