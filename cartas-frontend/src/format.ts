@@ -99,3 +99,13 @@ export function leerNumero(texto: string, conMiles = true): number {
   const n = Number(normal);
   return Number.isFinite(n) ? n : NaN;
 }
+
+/**
+ * La cotización que vale para un pago: lo que se escribió o, si no se tocó
+ * (null), la del día. null si lo escrito no es un número mayor a 0.
+ */
+export function cotizacionElegida(texto: string | null, delDia: number | null): number | null {
+  if (texto === null) return delDia;
+  const n = leerNumero(texto);
+  return n > 0 ? n : null;
+}

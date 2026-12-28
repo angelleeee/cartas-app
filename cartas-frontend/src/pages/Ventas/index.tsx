@@ -475,6 +475,7 @@ export function Ventas() {
         <CobrarTodo
           grupo={grupoCobrarTodo}
           tasaDe={tasaDe}
+          deDolarhoy={deDolarhoy.ARS ?? false}
           onClose={() => setCobrarTodoA(null)}
           onDone={(n) => {
             setCobrarTodoA(null);

@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import { traerTasa } from "../api/tasas";
 import type { Currency } from "../api/types";
-import { CURRENCY_SYMBOL, montoCompleto, pesosAUsd } from "../format";
+import { CURRENCY_SYMBOL, cotizacionElegida, montoCompleto, pesosAUsd } from "../format";
+import { CotizacionDolar } from "./CotizacionDolar";
 import { Modal } from "./Modal";
 
 /**
@@ -32,9 +33,9 @@ export function AvisoSinLlegar({ nombres }: { nombres: string[] }) {
 
 /**
  * "Me pagó": cierra una venta pendiente. Viene completo con lo acordado; si fue
- * en pesos se pasa solo a USD con el dólar blue (venta) del día. Se puede
- * cambiar si pagó otro monto o en otra moneda. Recién en ese momento la venta
- * cuenta como ingreso y se calcula la ganancia.
+ * en pesos se pasa solo a USD con el dólar blue (venta) del día, que se puede
+ * cambiar. También el monto y la moneda, si pagó distinto. Recién en ese
+ * momento la venta cuenta como ingreso y se calcula la ganancia.
  */
 export function PayModal({
   card,
@@ -52,6 +53,8 @@ export function PayModal({
   const [moneda, setMoneda] = useState<"USD" | "ARS">("ARS");
   const [monto, setMonto] = useState("");
   const [tasa, setTasa] = useState<{ pesosPorDolar: number | null; deDolarhoy: boolean } | null>(null);
+  // La cotización escrita a mano para este pago; null = la del día.
+  const [cotizacion, setCotizacion] = useState<string | null>(null);
   const [paidDate, setPaidDate] = useState(new Date().toISOString().slice(0, 10));
   // Cartas de la venta que no figuran como llegadas: se marcan al cobrar.
   const [sinLlegar, setSinLlegar] = useState<string[]>([]);
@@ -83,12 +86,12 @@ export function PayModal({
 
   // 0 vale: una carta regalada o que no se cobró igual cierra la venta.
   const valor = monto.trim() === "" ? NaN : Number(monto);
-  const amountUsd =
-    moneda === "USD" ? valor : tasa?.pesosPorDolar && valor >= 0 ? pesosAUsd(valor, tasa.pesosPorDolar) : null;
+  const pesosPorDolar = cotizacionElegida(cotizacion, tasa?.pesosPorDolar ?? null);
+  const amountUsd = moneda === "USD" ? valor : pesosPorDolar && valor >= 0 ? pesosAUsd(valor, pesosPorDolar) : null;
 
   async function submit() {
     if (!(valor >= 0)) return setErr(`Poné el monto recibido en ${moneda === "USD" ? "dólares" : "pesos"}.`);
-    if (amountUsd == null) return setErr("No hay cotización del dólar para pasar los pesos a USD.");
+    if (amountUsd == null) return setErr("Poné la cotización del dólar para pasar los pesos a USD.");
     setSaving(true);
     setErr(null);
     try {
@@ -138,29 +141,18 @@ export function PayModal({
           <div className="bg-paper border border-border rounded-md px-3 py-2 text-xs">
             {!tasa ? (
               <span className="text-ink-muted">Buscando la cotización del dólar...</span>
-            ) : tasa.pesosPorDolar ? (
+            ) : (
               <>
-                <div>
+                <div className="mb-1.5">
                   Equivale a <b className="text-sm">US$ {amountUsd != null ? montoCompleto(amountUsd) : "—"}</b>
                 </div>
-                <div className="text-ink-muted mt-0.5">
-                  1 USD = $ {montoCompleto(tasa.pesosPorDolar)} ·{" "}
-                  {tasa.deDolarhoy ? (
-                    <>
-                      dólar blue venta de{" "}
-                      <a href="https://dolarhoy.com/" target="_blank" rel="noreferrer" className="text-gold-dark hover:underline">
-                        dolarhoy
-                      </a>
-                    </>
-                  ) : (
-                    "dolarhoy no respondió: es la última tasa cargada a mano"
-                  )}
-                </div>
+                <CotizacionDolar
+                  texto={cotizacion}
+                  delDia={tasa.pesosPorDolar}
+                  deDolarhoy={tasa.deDolarhoy}
+                  onChange={setCotizacion}
+                />
               </>
-            ) : (
-              <span className="text-negative">
-                No se pudo traer la cotización del dólar. Cargá el pago en dólares o probá de nuevo en un rato.
-              </span>
             )}
           </div>
         )}
