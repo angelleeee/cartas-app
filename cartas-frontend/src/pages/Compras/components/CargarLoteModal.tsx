@@ -1,10 +1,11 @@
-import { memo, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { api } from "../../../api/client";
 import { Modal } from "../../../components/Modal";
 import { CURRENCY_SYMBOL, montoCorto } from "../../../format";
+import { borrarBorradorLote, guardarBorradorLote, leerBorradorLote } from "../borrador";
 import { esPokemon, newCard, firmaDeListas } from "../cartas";
 import { MAX_CARTAS_LOTE, modalInputCls } from "../constantes";
-import { totalLote, divisorLote, lugarEnLote, aUsd, avisoSueltas } from "../lotes";
+import { totalLote, divisorLote, lugarEnLote, aUsd } from "../lotes";
 import type { PurchaseRow, CardValues, CardDraft, ChecklistOpts } from "../tipos";
 import { ListasCompartidas, CardFields } from "./CardFields";
 
@@ -14,6 +15,7 @@ import { ListasCompartidas, CardFields } from "./CardFields";
  * saca un espacio y lo anota como carta que no llegó: su parte del precio se
  * pierde, porque el lote se sigue dividiendo por la cantidad comprada.
  * Solo se guardan las filas con jugador; las vacías quedan para después.
+ * Lo escrito queda como borrador en el navegador: cerrar la ventana no lo pierde.
  */
 interface AccionesFilaLote {
   patch: (i: number, p: Partial<CardValues>) => void;
@@ -99,13 +101,27 @@ export function CargarLoteModal({
     : ultima
       ? { sport: ultima.sport ?? "", set: ultima.set ?? "" }
       : undefined;
-  const [cards, setCards] = useState<CardDraft[]>(() =>
-    Array.from({ length: lote.lotQuantity != null ? lugares : 1 }, () => newCard(base))
-  );
+  const filasVacias = () => Array.from({ length: lote.lotQuantity != null ? lugares : 1 }, () => newCard(base));
+  const [borrador] = useState(() => leerBorradorLote(lote.id, lote.lotQuantity != null ? lugares : null, base));
+  const [avisoBorrador, setAvisoBorrador] = useState(borrador != null);
+  const [cards, setCards] = useState<CardDraft[]>(() => borrador?.cards ?? filasVacias());
   // Celdas quitadas en esta carga = cartas que no llegaron.
-  const [noLlegaron, setNoLlegaron] = useState(0);
+  const [noLlegaron, setNoLlegaron] = useState(() => borrador?.noLlegaron ?? 0);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+
+  // Cada cambio queda guardado en el navegador hasta que se carguen las cartas.
+  useEffect(() => {
+    guardarBorradorLote(lote.id, { cards, noLlegaron }, base);
+    // `base` sale del lote, que no cambia con la ventana abierta.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lote.id, cards, noLlegaron]);
+
+  function descartarBorrador() {
+    setCards(filasVacias());
+    setNoLlegaron(0);
+    setAvisoBorrador(false);
+  }
 
   // Las filas reciben siempre este mismo objeto (solo usa los setters, que no
   // cambian): al escribir en una, solo esa se vuelve a dibujar. Con 40 filas,
@@ -151,15 +167,16 @@ export function CargarLoteModal({
     setErr(null);
     setSaving(true);
     try {
-      const guardado = await api.post<{ lotDisassembledAt: string | null }>(`/purchases/lots/${lote.id}/cards`, {
+      await api.post(`/purchases/lots/${lote.id}/cards`, {
         cards: completas.map(({ uid: _uid, ...c }) => c),
         noLlegaron,
       });
+      borrarBorradorLote(lote.id);
       const partes = [
         completas.length > 0 && `${completas.length} carta(s) agregadas`,
         noLlegaron > 0 && `${noLlegaron} anotada(s) como que no llegaron`,
       ].filter(Boolean);
-      onDone(`${partes.join(" y ")}.${avisoSueltas(lote, guardado)}`);
+      onDone(`${partes.join(" y ")}.`);
     } catch (e: any) {
       setErr(e.message);
       setSaving(false);
@@ -167,9 +184,8 @@ export function CargarLoteModal({
   }
 
   const sinLugar = lote.lotQuantity != null && lugares === 0;
-  // Con esta carga no queda ninguna por cargar: el lote sin detalle se termina.
+  // Con esta carga no queda ninguna por cargar.
   const seCompleta =
-    !lote.lotSet &&
     !lote.lotDisassembledAt &&
     lote.lotQuantity != null &&
     !sinLugar &&
@@ -192,6 +208,27 @@ export function CargarLoteModal({
           {lote.lotShipping ? ", más su parte del envío" : ""}. Solo se guardan las filas con jugador; las vacías quedan
           para la próxima.
         </p>
+
+        {avisoBorrador && (
+          <div className="flex flex-wrap items-center gap-3 bg-gold-soft/40 border border-gold-soft rounded-lg px-3 py-2 text-sm">
+            <span className="flex-1">Se restauró lo que estabas cargando.</span>
+            <button
+              type="button"
+              onClick={descartarBorrador}
+              className="text-xs border border-gold-soft rounded-md px-2 py-1 hover:bg-gold-soft"
+            >
+              Descartar y empezar de cero
+            </button>
+            <button
+              type="button"
+              onClick={() => setAvisoBorrador(false)}
+              className="text-ink-muted hover:text-ink"
+              title="Ocultar este aviso"
+            >
+              ✕
+            </button>
+          </div>
+        )}
 
         {lote.lotQuantity != null && (
           <div className="flex flex-wrap items-center gap-2">
@@ -250,13 +287,14 @@ export function CargarLoteModal({
 
         {seCompleta && (
           <p className="text-xs text-gold-dark">
-            Con estas no queda ninguna por cargar: al guardar, el lote sale de acá y sus cartas pasan a ser individuales.
+            Con estas no queda ninguna por cargar. El lote sigue en Compras hasta que toques «Desarmar lote».
           </p>
         )}
         {err && <p className="text-negative text-sm">{err}</p>}
-        <div className="flex justify-end gap-2 pt-1">
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+          <span className="text-xs text-ink-muted mr-auto">Lo que escribís queda guardado aunque cierres.</span>
           <button onClick={onClose} className="text-sm px-4 py-2 rounded-md border border-border hover:bg-paper">
-            Cancelar
+            Cerrar
           </button>
           <button
             onClick={guardar}

@@ -1,5 +1,5 @@
 import { emptyForm, newCard } from "./cartas";
-import type { CardDraft } from "./tipos";
+import type { CardDraft, CardValues } from "./tipos";
 
 // ---- Borrador del formulario ----
 // El formulario vive en el estado de React: cambiar de pestaña desmonta la
@@ -55,6 +55,77 @@ export function leerBorrador(): Draft | null {
 export function borrarBorrador() {
   try {
     localStorage.removeItem(DRAFT_KEY);
+  } catch {
+    // Sin localStorage no hay nada que borrar.
+  }
+}
+
+// ---- Borrador de «Cargar cartas» de un lote ----
+// Uno por lote: se puede dejar uno a medio cargar y seguir con otro.
+const claveLote = (loteId: string) => `cartas:lote:${loteId}:borrador`;
+
+export interface BorradorLote {
+  cards: CardDraft[];
+  noLlegaron: number;
+}
+
+const CAMPOS: (keyof CardValues)[] = ["player", "set", "cardNumber", "language", "insertName", "parallel", "sport"];
+
+/** Si en la fila se escribió algo, además de lo que ya venía puesto del lote. */
+const tieneAlgo = (c: CardDraft, base?: Partial<CardValues>) =>
+  CAMPOS.some((k) => (c[k] ?? "").trim() !== (base?.[k] ?? "").trim());
+
+export const valeLaPenaLote = (d: BorradorLote, base?: Partial<CardValues>) =>
+  d.noLlegaron > 0 || d.cards.some((c) => tieneAlgo(c, base));
+
+/**
+ * Lo que se estaba cargando en este lote. `lugares` son los espacios que le
+ * quedan hoy (null si el lote no tiene cantidad): si cambiaron desde que se
+ * guardó, se ajustan las filas vacías; lo escrito no se toca.
+ */
+export function leerBorradorLote(
+  loteId: string,
+  lugares: number | null,
+  base?: Partial<CardValues>
+): BorradorLote | null {
+  if (lugares === 0) return null;
+  try {
+    const raw = localStorage.getItem(claveLote(loteId));
+    if (!raw) return null;
+    const d = JSON.parse(raw) as Partial<BorradorLote>;
+    if (!Array.isArray(d.cards)) return null;
+    let cards = d.cards.map((c) => newCard(c));
+    let noLlegaron = Math.max(Number(d.noLlegaron) || 0, 0);
+    if (lugares !== null) {
+      const escritas = cards.filter((c) => tieneAlgo(c, base)).length;
+      noLlegaron = Math.min(noLlegaron, Math.max(lugares - escritas, 0));
+      let sobran = cards.length + noLlegaron - lugares;
+      for (let i = cards.length - 1; i >= 0 && sobran > 0; i--) {
+        if (tieneAlgo(cards[i], base)) continue;
+        cards = cards.filter((_, j) => j !== i);
+        sobran--;
+      }
+      while (cards.length + noLlegaron < lugares) cards.push(newCard(base));
+    }
+    const borrador = { cards, noLlegaron };
+    return valeLaPenaLote(borrador, base) ? borrador : null;
+  } catch {
+    return null;
+  }
+}
+
+export function guardarBorradorLote(loteId: string, d: BorradorLote, base?: Partial<CardValues>) {
+  try {
+    if (valeLaPenaLote(d, base)) localStorage.setItem(claveLote(loteId), JSON.stringify(d));
+    else localStorage.removeItem(claveLote(loteId));
+  } catch {
+    // Sin espacio o en modo privado no se puede guardar, pero la carga sigue.
+  }
+}
+
+export function borrarBorradorLote(loteId: string) {
+  try {
+    localStorage.removeItem(claveLote(loteId));
   } catch {
     // Sin localStorage no hay nada que borrar.
   }

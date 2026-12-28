@@ -3,7 +3,6 @@ import { api } from "../../../api/client";
 import { Modal } from "../../../components/Modal";
 import { CURRENCY_SYMBOL } from "../../../format";
 import { modalInputCls } from "../constantes";
-import { avisoSueltas } from "../lotes";
 import type { PurchaseRow } from "../tipos";
 
 /** Corregir los datos de un lote (precio, cantidad, nombre, fecha). */
@@ -31,17 +30,14 @@ export function EditarLoteModal({
     setErr(null);
     setSaving(true);
     try {
-      const guardado = await api.put<{ lotDisassembledAt: string | null }>(`/purchases/lots/${lote.id}`, {
+      await api.put(`/purchases/lots/${lote.id}`, {
         name,
         date,
         totalPrice: Number(price),
         quantity: Number(quantity),
         missingQty: Number(missing) || 0,
       });
-      onDone(
-        (lote.items.length > 0 ? "Lote actualizado: se volvió a repartir el costo." : "Lote actualizado.") +
-          avisoSueltas(lote, guardado)
-      );
+      onDone(lote.items.length > 0 ? "Lote actualizado: se volvió a repartir el costo." : "Lote actualizado.");
     } catch (e: any) {
       setErr(e.message);
       setSaving(false);

@@ -258,6 +258,29 @@ describe("cargar un lote sin detalle", () => {
     for (const i of cartas.body.items) assert.equal(n(i.unitPriceUsd), 12);
   });
 
+  it("al cargar la última carta sigue siendo un lote, hasta que se lo desarma", async () => {
+    const lote = (
+      await api.post("/purchases/lots", {
+        sellerId,
+        date: "2026-12-01",
+        currency: "USD",
+        exchangeRate: 1,
+        totalPrice: 20,
+        quantity: 2,
+      })
+    ).body;
+    const cargado = await api.post(`/purchases/lots/${lote.id}/cards`, {
+      cards: [{ player: "Di María", set: "Prizm", sport: "Fútbol" }],
+      noLlegaron: 1,
+    });
+    assert.equal(cargado.status, 201, JSON.stringify(cargado.body));
+    assert.equal(cargado.body.lotDisassembledAt, null);
+
+    const desarmado = await api.put(`/purchases/lots/${lote.id}/disassemble`, { disassembled: true });
+    assert.equal(desarmado.status, 200, JSON.stringify(desarmado.body));
+    assert.ok(desarmado.body.lotDisassembledAt);
+  });
+
   it("sin cantidad no se puede cargar", async () => {
     const r = await api.post("/purchases/lots", {
       sellerId,

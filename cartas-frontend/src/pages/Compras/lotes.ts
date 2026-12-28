@@ -80,7 +80,3 @@ export const lotePendiente = (p: PurchaseRow) =>
 // Un lote desarmado ya no se maneja como lote: sus cartas se venden sueltas.
 export const loteActivo = (p: PurchaseRow) =>
   !p.lotDisassembledAt && (lotePendiente(p) || cartasVendibles(p).length > 0);
-
-// Un lote sin detalle, al completarse, deja de ser lote: lo avisa al guardar.
-export const avisoSueltas = (antes: PurchaseRow, guardado: { lotDisassembledAt: string | null }) =>
-  !antes.lotDisassembledAt && guardado.lotDisassembledAt ? " Ya no falta ninguna: las cartas del lote ahora son individuales." : "";
