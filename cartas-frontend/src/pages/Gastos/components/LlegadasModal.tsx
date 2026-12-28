@@ -77,7 +77,8 @@ const origen = (data: ArrivalsResponse) =>
  * Modal de "Llegadas": las cartas y lotes que cubre este envío de Card Hobby o
  * de Página amarilla (las que quedaron tildadas en "Recalcular"), para marcar de una cuáles
  * llegaron. Lo normal es que llegue todo junto, así que está el botón "Llegó
- * todo" y después se corrigen las dos o tres que no aparecieron.
+ * todo" y después se corrigen las dos o tres que no aparecieron. Si no faltó
+ * nada, "Llegó todo y completar" además cierra el envío.
  */
 export function LlegadasModal({
   expenseId,
@@ -130,13 +131,13 @@ export function LlegadasModal({
 
   /**
    * Cada cambio se guarda en el momento: se muestra enseguida y, si el
-   * servidor lo rechaza, vuelve a como estaba.
+   * servidor lo rechaza, vuelve a como estaba. Devuelve si quedó guardado.
    */
-  async function marcar(nuevos: Record<string, EstadoLlegada>) {
+  async function marcar(nuevos: Record<string, EstadoLlegada>): Promise<boolean> {
     const ids = Object.keys(nuevos).filter((id) => guardados.current[id] !== nuevos[id]);
     const anteriores = Object.fromEntries(Object.keys(nuevos).map((id) => [id, estados[id]]));
     setEstados((prev) => ({ ...prev, ...nuevos }));
-    if (ids.length === 0) return;
+    if (ids.length === 0) return true;
     setErr(null);
     setGuardando((n) => n + 1);
     try {
@@ -145,9 +146,11 @@ export function LlegadasModal({
         lotes: ids.filter((id) => esLote.has(id)).map((purchaseId) => ({ purchaseId, status: nuevos[purchaseId] })),
       });
       for (const id of ids) guardados.current[id] = nuevos[id];
+      return true;
     } catch (e: any) {
       setErr(`No se pudo guardar: ${e.message}`);
       setEstados((prev) => ({ ...prev, ...anteriores }));
+      return false;
     } finally {
       setGuardando((n) => n - 1);
     }
@@ -175,14 +178,28 @@ export function LlegadasModal({
     )
       return;
     setCompletando(true);
+    await guardarCompletado(!completado, completado ? "El envío volvió a quedar abierto" : "Envío completado");
+  }
+
+  async function guardarCompletado(completed: boolean, mensaje: string) {
     setErr(null);
     try {
-      await api.put(`/expenses/${expenseId}/arrivals/completed`, { completed: !completado });
-      onDone(completado ? "El envío volvió a quedar abierto" : "Envío completado");
+      await api.put(`/expenses/${expenseId}/arrivals/completed`, { completed });
+      onDone(mensaje);
     } catch (e: any) {
       setErr(e.message);
       setCompletando(false);
     }
+  }
+
+  // Lo de siempre en un toque: marca todo como llegado y da el envío por
+  // completado. Si las llegadas no se pudieron guardar, no lo completa.
+  async function llegoTodoYCompletar() {
+    const noLlegaron = cuenta("NO_LLEGADO");
+    if (noLlegaron > 0 && !confirm(`Hay ${noLlegaron} marcada(s) como «No llegó». ¿Marcarlas también como llegadas?`)) return;
+    setCompletando(true);
+    if (await marcarTodo("RECIBIDO_DEPOSITO")) await guardarCompletado(true, "Llegó todo: envío completado");
+    else setCompletando(false);
   }
 
   const detalle = (c: ArrivalCard) =>
@@ -255,10 +272,22 @@ export function LlegadasModal({
         ) : (
           <>
             <div className="flex flex-wrap items-center gap-2">
+              {!completado && (
+                <button
+                  type="button"
+                  onClick={llegoTodoYCompletar}
+                  disabled={completando || guardando > 0}
+                  className="text-xs px-2.5 py-1 rounded-md bg-ink text-white font-medium hover:bg-ink-soft disabled:opacity-50"
+                  title="Marca todo como llegado y da el envío por completado"
+                >
+                  Llegó todo y completar
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => marcarTodo("RECIBIDO_DEPOSITO")}
-                className="text-xs px-2.5 py-1 rounded-md bg-ink text-white font-medium hover:bg-ink-soft"
+                className="text-xs px-2.5 py-1 rounded-md border border-border text-ink-muted hover:text-ink"
+                title="Marca todo como llegado y deja el envío abierto, para corregir lo que no vino"
               >
                 Llegó todo
               </button>
