@@ -568,6 +568,26 @@ purchasesRouter.put(
 );
 
 /**
+ * PUT /purchases/lots/:id/hidden
+ * body: { hidden: boolean }
+ * Oculta el lote de la sección de Lotes de Compras, o lo vuelve a mostrar. No
+ * cambia nada más: sigue armado, en Inventario y en los costos.
+ */
+purchasesRouter.put(
+  "/lots/:id/hidden",
+  asyncHandler(async (req, res) => {
+    const actual = await prisma.purchase.findUniqueOrThrow({ where: { id: req.params.id }, select: { isLot: true } });
+    if (!actual.isLot) throw httpError(400, "Esta compra no es un lote.");
+    const lote = await prisma.purchase.update({
+      where: { id: req.params.id },
+      data: { lotHiddenAt: req.body?.hidden ? new Date() : null },
+      select: { id: true, lotHiddenAt: true },
+    });
+    res.json(lote);
+  })
+);
+
+/**
  * PUT /purchases/lots/:id -> corrige los datos del lote (precio, cantidad,
  * nombre, vendedor, fecha, tasa) y vuelve a repartir el precio y el envío que
  * lo cubre (si cambia la cantidad, cambia el divisor).

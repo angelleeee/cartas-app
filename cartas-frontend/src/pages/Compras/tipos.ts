@@ -33,6 +33,8 @@ export interface PurchaseRow {
   lotMissingQty: number;
   // Lote desarmado: sus cartas se venden sueltas y ya no se muestra en Lotes.
   lotDisassembledAt: string | null;
+  // Lote oculto a mano: no se muestra en Lotes, pero sigue siendo un lote.
+  lotHiddenAt: string | null;
   // Precio anotado en Inventario para vender el lote entero.
   lotSalePrice?: number | string | null;
   lotSalePriceCurrency?: "ARS" | "USD" | null;
@@ -126,6 +128,7 @@ export interface AccionesListado {
   quitarItem: (p: CompraDeFila, item: ItemCompra) => void;
   marcarLlegadaLote: (lote: PurchaseRow, status: EstadoLlegadaLote) => void;
   desarmarLote: (lote: PurchaseRow, desarmar: boolean) => void;
+  ocultarLote: (lote: PurchaseRow, ocultar: boolean) => void;
   setCargarLote: (lote: PurchaseRow) => void;
   setEditarLote: (lote: PurchaseRow) => void;
   setVenderLote: (lote: PurchaseRow) => void;

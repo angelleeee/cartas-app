@@ -78,5 +78,6 @@ export const lotePendiente = (p: PurchaseRow) =>
 // Activo = queda algo por hacer con el lote: cartas por cargar, o cartas sin
 // vender (se puede vender entero). Si no, se oculta salvo que se pidan todos.
 // Un lote desarmado ya no se maneja como lote: sus cartas se venden sueltas.
+// Los que se ocultaron a mano tampoco se muestran.
 export const loteActivo = (p: PurchaseRow) =>
-  !p.lotDisassembledAt && (lotePendiente(p) || cartasVendibles(p).length > 0);
+  !p.lotDisassembledAt && !p.lotHiddenAt && (lotePendiente(p) || cartasVendibles(p).length > 0);

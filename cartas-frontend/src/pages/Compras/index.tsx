@@ -515,7 +515,7 @@ export function Compras() {
       desarmar &&
       !confirm(
         `¿Desarmar «${nombre}»? Sus cartas quedan para vender sueltas y el lote deja de aparecer acá. ` +
-          `Se puede volver a armar desde «Mostrar también los terminados».`
+          `Se puede volver a armar desde «Mostrar también los terminados y ocultos».`
       )
     )
       return;
@@ -529,6 +529,22 @@ export function Compras() {
     }
   }
 
+  async function ocultarLote(lote: PurchaseRow, ocultar: boolean) {
+    const nombre = lote.lotName || "Lote";
+    setError(null);
+    try {
+      await api.put(`/purchases/lots/${lote.id}/hidden`, { hidden: ocultar });
+      loadPurchases();
+      avisar(
+        ocultar
+          ? `«${nombre}» oculto: está en «Mostrar también los terminados y ocultos»`
+          : `«${nombre}» se vuelve a mostrar`
+      );
+    } catch (err: any) {
+      setError(err.message);
+    }
+  }
+
   // El listado recibe siempre esta misma referencia: tipear en el formulario
   // no lo vuelve a dibujar (con un mes cargado se notaba en cada tecla).
   const acciones = useRef<AccionesListado>(null!);
@@ -537,6 +553,7 @@ export function Compras() {
     quitarItem,
     marcarLlegadaLote,
     desarmarLote,
+    ocultarLote,
     setCargarLote,
     setEditarLote,
     setVenderLote,

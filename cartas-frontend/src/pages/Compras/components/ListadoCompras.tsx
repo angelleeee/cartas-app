@@ -65,18 +65,18 @@ export const ListadoCompras = memo(function ListadoCompras({
         <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
           <h2 className="font-medium">
             Lotes
-            <span className="text-sm text-ink-muted font-normal"> · {lotes.filter(lotePendiente).length} por cargar</span>
+            <span className="text-sm text-ink-muted font-normal"> · {lotes.filter((l) => lotePendiente(l) && !l.lotHiddenAt).length} por cargar</span>
           </h2>
           <label
             className="flex items-center gap-1.5 text-xs text-ink-muted"
-            title="Los lotes que ya no tienen cartas por cargar ni por vender"
+            title="Los lotes que ocultaste, los desarmados y los que ya no tienen cartas por cargar ni por vender"
           >
             <input type="checkbox" checked={verLotesCompletos} onChange={(e) => setVerLotesCompletos(e.target.checked)} />
-            Mostrar también los terminados
+            Mostrar también los terminados y ocultos
           </label>
         </div>
         {lotesVisibles.length === 0 ? (
-          <p className="text-sm text-ink-muted">No hay lotes con cartas por cargar ni por vender.</p>
+          <p className="text-sm text-ink-muted">No hay lotes a la vista con cartas por cargar ni por vender.</p>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-3">
             {lotesVisibles.map((p) => (
@@ -90,6 +90,7 @@ export const ListadoCompras = memo(function ListadoCompras({
                 onEstado={(status) => acciones.current.marcarLlegadaLote(p, status)}
                 marcando={marcandoLote === p.id}
                 onDesarmar={(desarmar) => acciones.current.desarmarLote(p, desarmar)}
+                onOcultar={(ocultar) => acciones.current.ocultarLote(p, ocultar)}
               />
             ))}
           </div>

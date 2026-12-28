@@ -281,6 +281,27 @@ describe("cargar un lote sin detalle", () => {
     assert.ok(desarmado.body.lotDisassembledAt);
   });
 
+  it("se puede ocultar y volver a mostrar, sin desarmarlo", async () => {
+    const { id } = (
+      await api.post("/purchases/lots", {
+        sellerId,
+        date: "2026-12-01",
+        currency: "USD",
+        exchangeRate: 1,
+        totalPrice: 20,
+        quantity: 2,
+      })
+    ).body;
+    const oculto = await api.put(`/purchases/lots/${id}/hidden`, { hidden: true });
+    assert.equal(oculto.status, 200, JSON.stringify(oculto.body));
+    assert.ok(oculto.body.lotHiddenAt);
+    const guardado = await prisma.purchase.findUniqueOrThrow({ where: { id } });
+    assert.equal(guardado.lotDisassembledAt, null);
+
+    const visible = await api.put(`/purchases/lots/${id}/hidden`, { hidden: false });
+    assert.equal(visible.body.lotHiddenAt, null);
+  });
+
   it("sin cantidad no se puede cargar", async () => {
     const r = await api.post("/purchases/lots", {
       sellerId,

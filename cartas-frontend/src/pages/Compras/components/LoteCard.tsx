@@ -1,6 +1,6 @@
 import { CURRENCY_SYMBOL, fechaCorta, montoCorto } from "../../../format";
 import { LLEGADAS_LOTE } from "../constantes";
-import { insertsDeLote, totalLote, divisorLote, lugarEnLote, aUsd, cartasVendibles, vendiblesSinLlegar, lotePendiente } from "../lotes";
+import { insertsDeLote, totalLote, divisorLote, lugarEnLote, aUsd, cartasVendibles, vendiblesSinLlegar, lotePendiente, loteActivo } from "../lotes";
 import type { PurchaseRow, EstadoLlegadaLote } from "../tipos";
 
 /** Tarjeta de un lote sin detalle: cuánto costó, cuántas cartas tiene y a cuánto sale cada una. */
@@ -13,6 +13,7 @@ export function LoteCard({
   onEstado,
   marcando,
   onDesarmar,
+  onOcultar,
 }: {
   lote: PurchaseRow;
   onCargar: () => void;
@@ -22,8 +23,10 @@ export function LoteCard({
   onEstado: (status: EstadoLlegadaLote) => void;
   marcando: boolean;
   onDesarmar: (desarmar: boolean) => void;
+  onOcultar: (ocultar: boolean) => void;
 }) {
   const desarmado = !!lote.lotDisassembledAt;
+  const oculto = !!lote.lotHiddenAt;
   // Se desarma con todas sus cartas cargadas: si no, quedarían lugares que ya
   // no se pueden completar.
   const sePuedeDesarmar = lote.lotQuantity != null && lugarEnLote(lote) === 0;
@@ -46,6 +49,7 @@ export function LoteCard({
           <p className="font-medium truncate">
             {lote.lotName || "Lote sin nombre"}
             {desarmado && <span className="ml-2 text-xs font-normal text-ink-muted">(desarmado)</span>}
+            {oculto && <span className="ml-2 text-xs font-normal text-ink-muted">(oculto)</span>}
           </p>
           <p className="text-xs text-ink-muted">
             {lote.seller.name} · {fechaCorta(lote.date)}
@@ -57,6 +61,20 @@ export function LoteCard({
           )}
         </div>
         <div className="flex items-center gap-3 shrink-0">
+          {/* Los terminados ya no están a la vista: no hace falta ocultarlos. */}
+          {(oculto || loteActivo(lote)) && (
+            <button
+              onClick={() => onOcultar(!oculto)}
+              className="text-xs border border-border rounded-md px-2 py-1 text-ink-muted hover:text-ink hover:border-ink/40"
+              title={
+                oculto
+                  ? "Volver a mostrarlo en Compras"
+                  : "Sacarlo de esta lista. Sigue siendo un lote y no cambia nada en Inventario"
+              }
+            >
+              {oculto ? "Mostrar" : "Ocultar"}
+            </button>
+          )}
           <button onClick={onEditar} className="text-ink-muted hover:text-ink text-sm" title="Editar lote">
             ✎
           </button>
